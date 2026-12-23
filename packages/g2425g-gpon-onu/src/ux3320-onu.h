@@ -20,6 +20,7 @@ struct g2425g_ux3320_ddm {
 	int temperature_mc;
 	u32 voltage_uv;
 	u32 bias_ua;
+	u16 tx_power_raw;	/* A2 0x66, 0.1 uW units */
 	u32 tx_power_uw;	/* 0.1 uW resolution rounded down */
 	u32 rx_power_nw;
 };
