@@ -1,0 +1,65 @@
+# Offer a child repository's release to its routers. A child calls it:
+#
+#   jobs:
+#     promote:
+#       uses: dtechterminal/DTTOS-wrt-main/.github/workflows/promote-child.yml@main
+#       permissions: { contents: write }
+#       with: { tag: <the release tag> }
+#
+# No build. The release must have a signature that verifies under the keys
+# the firmware at the tag trusts and the keys the routers on the current
+# latest release trust (tools/release/check.sh). Then it is marked latest.
+# A release from before signatures cannot pass (notes/release-pipeline.md).
+name: promote-child
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  promote:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write   # gh release edit
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - name: Check the tag name
+        run: |
+          case "$TAG" in v[0-9]*) ;; *) echo "not a release tag: $TAG"; exit 1;; esac
+          case "$TAG" in *[!A-Za-z0-9._+-]*) echo "bad tag name: $TAG"; exit 1;; esac
+
+      # every tag: check.sh reads parent.lock (or, on older ones,
+      # configs/feeds.conf) of TAG and of the latest release
+      - uses: actions/checkout@v4
+        with:
+          path: child
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      # all history: the feeds.conf of any parent.lock commit
+      - uses: actions/checkout@v4
+        with:
+          repository: dtechterminal/DTTOS-wrt-main
+          path: parent
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      # ubuntu-24.04 has OpenSSL 3.0 (no ML-DSA): check.sh then runs the
+      # check in a pinned Alpine container (tools/release/lib.sh OPENSSL_IMAGE)
+      - name: Check the release signature
+        run: TAGS_DIR=$PWD/child parent/tools/release/check.sh "$TAG"
+
+      - name: Mark the release as the latest
+        run: |
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease=false --latest
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json tagName,isPrerelease,url

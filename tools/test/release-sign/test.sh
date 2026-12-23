@@ -346,6 +346,30 @@ f "check: a pin that is not a commit id is refused" "no cortex pin" sh "$R/check
 f "check: a tag that is not in the checkout is refused" "not in this checkout" \
 	env -u CHECK_FEEDS_DIR GH_TAG=v2026.12.99 sh "$R/check.sh" v2026.12.99
 
+# a child repository's tag names the parent commit in parent.lock, and the
+# feeds.conf is that commit's; an older tag still has its own feeds.conf
+PA=$T/parent CH=$T/child
+mkdir -p "$PA/tools/flash" "$PA/configs" "$CH/configs"
+cp -R "$TOP/ci" "$PA/"; cp -R "$TOP/tools/release" "$PA/tools/"
+cp "$TOP/tools/flash/common.h" "$PA/tools/flash/"
+cg() { d=$1; shift; git -C "$d" -c user.name=t -c user.email=t@example.net "$@"; }
+echo "src-git-full cortex file://$T/feed^$pin_old" >"$PA/configs/feeds.conf"
+cg "$PA" init -q; cg "$PA" add -A; cg "$PA" commit -qm parent
+cp "$PA/configs/feeds.conf" "$CH/configs/"
+cg "$CH" init -q; cg "$CH" add -A; cg "$CH" commit -qm old; cg "$CH" tag "$OLD"
+cg "$CH" rm -q configs/feeds.conf; cg "$PA" rev-parse HEAD >"$CH/parent.lock"
+cg "$CH" add -A; cg "$CH" commit -qm new; cg "$CH" tag "$TAG"
+childcheck() { env -u CHECK_FEEDS_DIR TAGS_DIR="$CH" sh "$PA/tools/release/check.sh" "$TAG"; }
+t "check: a child's tag, through parent.lock" childcheck
+t "check: and the last release from before the split" grep -q "boxes on $OLD" "$T/last.out"
+retag() { cg "$CH" add -A; cg "$CH" commit -qm x; cg "$CH" tag -f "$TAG" >/dev/null; }
+echo 1111111111111111111111111111111111111111 >"$CH/parent.lock"; retag
+f "check: a parent commit that is not there is refused" "is not in" childcheck
+echo main >"$CH/parent.lock"; retag
+f "check: a parent.lock that is not a commit id is refused" "not one commit id" childcheck
+cg "$CH" rm -q parent.lock; retag
+f "check: a tag with neither file is refused" "neither configs/feeds.conf nor parent.lock" childcheck
+
 # rotation: firmware TAG trusts only the new keys, the boxes on OLD the old
 feeds "$TAG" "$pin_new"; feeds "$OLD" "$pin_old"
 f "check: signed with the old keys only, TAG trusts the new: refused" "under the keys of the firmware at $TAG" \
