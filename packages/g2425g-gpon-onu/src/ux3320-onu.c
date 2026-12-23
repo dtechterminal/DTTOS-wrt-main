@@ -140,7 +140,8 @@ static void ux3320_onu_decode(const u8 ddm[16], struct g2425g_ux3320_ddm *d)
 	d->temperature_mc = (s16)get_unaligned_be16(ddm) * 1000 / 256;
 	d->voltage_uv = get_unaligned_be16(ddm + 2) * 100;
 	d->bias_ua = get_unaligned_be16(ddm + 4) * 2;
-	d->tx_power_uw = get_unaligned_be16(ddm + 6) / 10;
+	d->tx_power_raw = get_unaligned_be16(ddm + 6);
+	d->tx_power_uw = d->tx_power_raw / 10;
 	d->rx_power_nw = get_unaligned_be16(ddm + 8) * 100;
 }
 

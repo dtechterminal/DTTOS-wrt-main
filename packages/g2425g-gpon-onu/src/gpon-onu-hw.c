@@ -2238,7 +2238,7 @@ static void onu_poll(struct work_struct *work)
 {
 	struct gpon_onu *o = container_of(to_delayed_work(work), struct gpon_onu, poll);
 	struct onu_readings r;
-	bool slow, hook;
+	bool slow, hook, halted;
 
 	mutex_lock(&o->lock);
 	if (o->stopping) {
@@ -2251,7 +2251,17 @@ static void onu_poll(struct work_struct *work)
 	onu_read(o, &r, slow);
 	if (o->optics_fail >= ONU_OPTICS_FAIL_MAX)
 		onu_ctl_halt(&o->ctl, "optics unreadable");
+	halted = o->ctl.halted;
 	onu_ctl_tick(&o->ctl, &r);
+	/*
+	 * The sample this halt was decided on: the next read replaces it in
+	 * status. A raw TX power of 0xffff is the register's end stop, not a
+	 * measured level (issue #178).
+	 */
+	if (!halted && o->ctl.halted && r.optics_valid)
+		dev_warn(o->dev, "optics at the halt: TX power raw 0x%04x, bias %u uA, %d mC, %u uV, status 0x%02x\n",
+			 o->ddm.tx_power_raw, o->ddm.bias_ua, o->ddm.temperature_mc,
+			 o->ddm.voltage_uv, o->ddm.status);
 	onu_drain_ploam(o);
 	onu_try_pending_arm(o);
 	if (slow && !o->omci_set_link)
