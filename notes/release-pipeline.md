@@ -1,5 +1,11 @@
 # Release pipeline: design decisions
 
+> Since 2026-12-23 each router has its own repository, and the workflows are
+> `build-child.yml` and `promote-child.yml` here, called by the child's
+> `release.yml`. A change on `main` here makes the tag and the pre-release;
+> nobody pushes tags by hand. Signing, the promote check and the README pull
+> request work as described below.
+
 The owner was away when this was built (2026-12-01), so the choices are recorded here.
 
 ## Pieces
