@@ -343,6 +343,14 @@ elif grep -q 'does not contain the base commit' "$tmp/out"; then
 	ok "dev prepare with authorized_keys gets past the key check"
 else bad "dev prepare with authorized_keys (wrong error)"; fi
 
+# autoconf (host tool) takes a RELEASE from its environment as its version
+fresh; rm -rf -- "$ow"; mkdir -p "$ow"; : >"$ow/.config"
+printf 'download tools/install toolchain/install:\n\t@echo "make sees [$$RELEASE]"\n.PHONY: download tools/install toolchain/install\n' >"$ow/Makefile"
+if run env RELEASE=dev-0123456789 OPENWRT_DIR="$ow" "$tmp/t/ci/build.sh" toolchain &&
+	grep -qF 'make sees []' "$tmp/out" && ! grep -qF 'make sees [dev' "$tmp/out"; then
+	ok "the release name stays out of the build's environment"
+else bad "the release name stays out of the build's environment"; fi
+
 # --- check stage (check_image) on fixture images ---
 if command -v mksquashfs >/dev/null && command -v unsquashfs >/dev/null; then
 	DEV=nokia_g-2425g

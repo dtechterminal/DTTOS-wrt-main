@@ -105,6 +105,9 @@ if [ -z "${RELEASE:-}" ]; then
 		RELEASE=dev-$(git -C "$TOP" rev-parse --short=10 HEAD)
 	fi
 fi
+# Not for the programs we build: autoconf's maint.mk takes RELEASE as its own
+# version, and libtool refuses an autoconf that calls itself "dev-..."
+export -n RELEASE
 # where the assets of release tag $1 are downloaded (cortex-update's
 # update.uc release_base() builds the same URL on the box)
 release_url() { printf 'https://github.com/%s/releases/download/%s' "$REPO" "$1"; }
