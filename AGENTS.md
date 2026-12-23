@@ -1,9 +1,9 @@
 # Working on DTTOS-wrt-main
 
 Instructions for anyone, human or AI agent, who changes this repository.
-This repo is the OpenWrt port for the Nokia G-2425G: the image overlay
-(`configs/files`), the router's own packages (`packages/`), OpenWrt patches,
-the installer and the flash tools. The web UI and the `cortex-*` services
+This repo is what every DTTOS router shares: the image overlay
+(`configs/files`), the packages (`packages/`), the OpenWrt patches, and the
+Nokia G-2425G's installer and flash tools. The web UI and the `cortex-*` services
 live in a separate repo, [luci-cortex](https://github.com/dtechterminal/luci-cortex),
 pinned by commit in `configs/feeds.conf`. Its `AGENTS.md` has the UI rules.
 
@@ -22,8 +22,11 @@ repository (`ci/children.tsv`) with its `device/` directory and `parent.lock`.
   top-level directory that is not firmware must be added to its skip list.
 - Nothing is released from this repository, and it gets no `v*` tags. The
   ones here are the Nokia's, from before the split.
-- Until the Nokia moves here, its releases come from g2425g-openwrt. A shared
-  fix must go into both. Sections 2 and 5 below are still about the Nokia.
+- The shared config and files are the Nokia G-2425G's, the first router. Its
+  child (g2425g-openwrt) has only its name, its README, install guide and
+  release notes. Never rename that repository: installed routers refuse
+  downloads from any other address.
+- Section 2 is about the Nokia, the only router with a unit to test on.
 
 ## 1. Single source of truth
 
@@ -181,17 +184,17 @@ ucode notes:
   update.
 - After luci-cortex pull requests merge, bump the pin in
   `configs/feeds.conf` in its own pull request.
-- `main` is protected on both repos: every change goes through a pull
+- `main` is protected on this repo, g2425g-openwrt and luci-cortex: every change goes through a pull
   request whose `test` check passes, merged by rebase. No force pushes.
-- Releases are daily (owner's decision, 2026-12-21): fixes merge during the
-  day and go out together in one release at 14:00 IST, when `main` has
-  more than notes and README since the last tag. A fix is not released on
-  its own; an urgent one (a regression that breaks routers) is the owner's
-  call.
-- Releases (tags) are made by the owner, or by the scheduled repo monitor
-  (below). After a CI release the workflow opens a pull request (branch
-  `readme/<tag>`) with the README one-liner; merge it after checking the
-  release.
+- Every firmware change here builds a pre-release for each child by itself
+  (owner's decision, 2026-12-23). No router is offered a pre-release.
+- The Nokia's routers are offered one release a day (owner's decision,
+  2026-12-21): the newest pre-release is tested, signed and promoted at
+  14:00 IST. A fix is not promoted on its own; an urgent one (a regression
+  that breaks routers) is the owner's call.
+- Tags are made by the release workflow, in the router's own repository. For
+  the Nokia it then opens a pull request there (branch `readme/<tag>`) with
+  the README one-liner; merge it after the release is promoted.
 - Signing (`tools/release/sign.sh`) and promoting (`promote=<tag>`) need
   the owner's keys, which never touch GitHub, so a tag only makes a
   pre-release that no router is offered. The owner signs and promotes, or
@@ -213,11 +216,8 @@ the owner-only and router-test rules above for its own work:
 - merge **its own** pull requests by rebase once the `test` check passes,
   even for boot, flash, ONU identity, PPE or base changes it could not test
   on a router (it says so in the pull request);
-- push the daily `v*` tag, with `notes/releases/<tag>.md`, when fixes have
-  landed on `main` since the last tag (its tools allow one tag a day,
-  between 14:00 and 18:00 IST, unless the owner grants another);
-- ship its own release (owner's decision, 2026-12-21): install the
-  published pre-release on the owner's router with sysupgrade (settings
+- ship one Nokia release a day (owner's decision, 2026-12-21): install the
+  newest published pre-release on the owner's router with sysupgrade (settings
   kept, after a backup), check it comes back on that release with the fibre
   in O5 and SIP registered as before, and only then sign it with the
   owner's keys and promote it. A failed test stops the release and goes to
