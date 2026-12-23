@@ -1,0 +1,77 @@
+From 0109517ebfe292bcec4bcb8e17533c3f5f72ca46 Mon Sep 17 00:00:00 2001
+From: Ankur Pandey <ankurpandeyvns@gmail.com>
+Date: Thu, 24 Dec 2026 03:31:08 +0530
+Subject: [PATCH] econet: en7528: prefer the clock master role on the LAN ports
+
+On some cables the LAN ports negotiate gigabit with a switch but never
+link, because their receiver does not lock while the switch is the
+1000BASE-T clock master. Prefer the master role, as the stock firmware
+does. Seen on a 30 m cable to a UniFi Dream Machine SE.
+
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+ ...tek-prefer-the-master-role-on-EN7528.patch | 52 +++++++++++++++++++
+ 1 file changed, 52 insertions(+)
+ create mode 100644 target/linux/econet/patches-6.18/732-net-phy-mediatek-prefer-the-master-role-on-EN7528.patch
+
+diff --git a/target/linux/econet/patches-6.18/732-net-phy-mediatek-prefer-the-master-role-on-EN7528.patch b/target/linux/econet/patches-6.18/732-net-phy-mediatek-prefer-the-master-role-on-EN7528.patch
+new file mode 100644
+index 0000000..cc04a7a
+--- /dev/null
++++ b/target/linux/econet/patches-6.18/732-net-phy-mediatek-prefer-the-master-role-on-EN7528.patch
+@@ -0,0 +1,52 @@
++From: Ankur Pandey <ankurpandeyvns@gmail.com>
++Date: Thu, 24 Dec 2026 03:30:00 +0530
++Subject: [PATCH] net: phy: mediatek: prefer the master role on EN7528
++
++On a 30 m cable to an RTL8370B switch, the EN7528 PHY agrees on
++1000BASE-T but its receiver never locks when the switch is the clock
++master: the link drops and starts over for ever. As the master, the same
++port and cable link at 1 Gbps with no errors.
++
++The PHY leaves reset as a single-port device, so a switch on the other end
++always wins the master role. Set the multi-port bit, as the vendor driver
++does. Against a single-port device we are then the master at once; against
++another switch the roles are drawn at random and drawn again when the link
++does not come up.
++
++Signed-off-by: Ankur Pandey <ankurpandeyvns@gmail.com>
++---
++--- a/drivers/net/phy/mediatek/mtk-ge-soc.c
+++++ b/drivers/net/phy/mediatek/mtk-ge-soc.c
++@@ -1479,6 +1479,23 @@ static int an7583_phy_config_init(struct
++ 	return phy_clear_bits(phydev, MII_BMCR, BMCR_PDOWN);
++ }
++ 
+++static int en7528_phy_probe(struct phy_device *phydev)
+++{
+++	int ret;
+++
+++	ret = an7581_phy_probe(phydev);
+++	if (ret)
+++		return ret;
+++
+++	/* With some cables the receiver never locks when the link partner is
+++	 * the 1000BASE-T clock master, and the link keeps dropping. Ask for
+++	 * the master role, as the vendor driver does. ethtool can change it.
+++	 */
+++	phydev->master_slave_set = MASTER_SLAVE_CFG_MASTER_PREFERRED;
+++
+++	return 0;
+++}
+++
++ static int en7528_phy_config_init(struct phy_device *phydev)
++ {
++ 	/* The LED controller of the EN7528 powers up with its external
++@@ -1531,7 +1548,7 @@ static struct phy_driver mtk_socphy_driv
++ 		PHY_ID_MATCH_EXACT(MTK_GPHY_ID_EN7528),
++ 		.name		= "EcoNet EN7528 PHY",
++ 		.config_init	= en7528_phy_config_init,
++-		.probe		= an7581_phy_probe,
+++		.probe		= en7528_phy_probe,
++ 		.led_blink_set	= mt798x_phy_led_blink_set,
++ 		.led_brightness_set = mt798x_phy_led_brightness_set,
++ 		.led_hw_is_supported = mt798x_phy_led_hw_is_supported,
+-- 
+2.56.1
+
