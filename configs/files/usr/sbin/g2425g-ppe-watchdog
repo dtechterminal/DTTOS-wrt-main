@@ -4,7 +4,8 @@
 # recovered GRACE seconds after the start). A ping reply is not enough: an
 # earlier PPE wedge still answered ICMP but passed no TCP or UDP. Each check
 # needs a TCP connection (port 53, 80 or 443) to the default gateway (the one
-# on br-lan first) or an upstream DNS server. With neither there is nothing to
+# on br-lan first) or an upstream DNS server. A refused connection counts as
+# an answer: the refusal is TCP that came back. With neither there is nothing to
 # check, and no routed traffic for the PPE to break: that is logged once and
 # no clock runs until a target appears (GRACE starts with the first check
 # that has one).
@@ -13,7 +14,11 @@
 # neighbour entry is flushed and the gateway pinged, which makes the kernel
 # ARP for it again; an entry still left in REACHABLE or STALE state proves
 # nothing, as it outlives a gateway that has gone by up to ~45 s.
-# - wedge: the gateway answers that ping, or that fresh ARP, but not TCP.
+# - wedge: the gateway answers that ping, or that fresh ARP, but not TCP, and
+#   neither do the public servers in PPE_BEYOND. A firewall rule on the
+#   gateway can drop this router's TCP to the gateway itself while its
+#   traffic to the internet passes; that is not the PPE's fault, and the check
+#   counts as good.
 #   No good check within GRACE seconds of the first such check, or for
 #   LIMIT seconds after a good one, turns the PPE off and reboots.
 # - outage: no ping or ARP reply either, so the gateway is down or
@@ -24,8 +29,9 @@
 #   still turns the PPE off and reboots, because a wedge that also stops ARP
 #   looks the same.
 # A gateway that answers ARP or ping but no TCP on 53, 80 and 443 for LIMIT
-# seconds (one that is still starting its services, say) cannot be told
-# apart from a wedge, and is treated as one.
+# seconds, with nothing beyond it answering either (one that is still
+# starting its services, say), cannot be told apart from a wedge, and is
+# treated as one.
 #
 # Limits are measured in seconds of uptime, because a failed check itself
 # takes 12 s or more. The reboot always happens, even when the off switch
@@ -35,7 +41,7 @@
 # Recovery writes only /etc/econet-ppe; flow_offloading_hw stays set and fw4
 # falls back to the software flowtable. `echo on > /etc/econet-ppe; reboot`
 # brings hardware NAT back. Tunables: PPE_INTERVAL, PPE_GRACE, PPE_LIMIT,
-# PPE_OUTAGE_LIMIT, PPE_CALL_WAIT.
+# PPE_OUTAGE_LIMIT, PPE_CALL_WAIT, PPE_BEYOND.
 #
 # Must change together with /lib/preinit/05_wait_lan,
 # /lib/preinit/81_g2425g_ppe_latch, /etc/init.d/g2425g-ppe-watchdog,
@@ -52,6 +58,7 @@ GRACE=${PPE_GRACE:-180}               # seconds to the first good check
 LIMIT=${PPE_LIMIT:-60}                # seconds without a good check afterwards
 OUTAGE_LIMIT=${PPE_OUTAGE_LIMIT:-900} # seconds while the gateway is down too
 CALL_WAIT=${PPE_CALL_WAIT:-60}        # wait at most 10 min for a phone call to end
+BEYOND=${PPE_BEYOND-1.1.1.1 8.8.8.8}  # only asked when the gateway looks wedged
 
 # Sets now to the uptime in whole seconds, without a fork.
 uptime_now() {
@@ -73,11 +80,12 @@ targets() {
 }
 
 tcp_ok() {
-	local t port
+	local t port out
 
 	for t; do
 		for port in 53 80 443; do
-			timeout 3 nc "$t" "$port" </dev/null >/dev/null 2>&1 && return 0
+			out=$(timeout 3 nc "$t" "$port" </dev/null 2>&1 >/dev/null) && return 0
+			case $out in *refused*) return 0 ;; esac
 		done
 	done
 	return 1
@@ -139,6 +147,7 @@ since=      # start of the outage clock: last good check or first failure
 ref=        # start of the wedge clock; empty while it looks like an outage
 gap=0       # outage checks since the last wedge check
 quiet=      # "nothing to check" already logged
+blocked=    # "only servers beyond the gateway answer" already logged
 while :; do
 	uptime_now
 	t0=$now
@@ -150,10 +159,14 @@ while :; do
 			check=no-target
 		elif tcp_ok $list; then
 			check=ok
-		elif wedged $list; then
-			check=wedge
-		else
+		elif ! wedged $list; then
 			check=outage
+		elif tcp_ok $BEYOND; then
+			check=ok
+			[ -n "$blocked" ] || logger -t g2425g-ppe 'the gateway drops our TCP, but the internet answers: the PPE is fine'
+			blocked=1
+		else
+			check=wedge
 		fi
 	fi
 	uptime_now
