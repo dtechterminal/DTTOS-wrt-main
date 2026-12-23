@@ -12,8 +12,8 @@
 #   copies in installer/install.sh, /lib/g2425g/bootflag.sh and
 #   g2425g-slot.uc (the boot-flag parsers, AGENTS.md section 1);
 # - the release LAN address: 99-g2425g-slotb-test (the box's only writer,
-#   not touched here) against the installers, README, the install guide and
-#   ci/build.sh's release notes;
+#   not touched here) against the installers and ci/build.sh's release notes
+#   (the Nokia's README and install guide: ci/build.sh lint_nokia_pages);
 # - the airoha_voip source pin: only in packages/en75xx-voip/airoha-voip.mk,
 #   which asterisk-chan-en75xx and en75xx-voip include;
 # - the Asterisk version of the codec modules against the telephony feed's
@@ -84,7 +84,7 @@ ips=$(sed -n "s/^set network\.lan\.ipaddr='\([0-9.]*\)'.*/\1/p" "$d" | sort -u)
 [ "$(printf '%s\n' "$ips" | grep -c .)" = 1 ] || no "$d: want one network.lan.ipaddr, found: $ips"
 ip=$(printf '%s' "$ips" | head -n 1)
 re=$(printf '%s' "$ip" | sed 's/\./\\./g')
-for f in installer/install.sh README.md notes/install-guide.md ci/build.sh; do
+for f in installer/install.sh ci/build.sh; do
 	grep -q "https://$re/" "$f" || no "$f does not open https://$ip/ (LAN address in $d)"
 done
 grep -q "^[[:space:]]*\$OpenWrtIP = '$re'" installer/install-from-pc.ps1 ||

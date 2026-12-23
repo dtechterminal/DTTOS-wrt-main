@@ -7,13 +7,17 @@
 #
 # The child holds device/ (ci/build.sh DEVICE_DIR), parent.lock (the parent
 # commit its last release was built from) and, if it likes, device/release.md
-# (text for the top of every release).
+# (text for the top of every release), notes/releases/<tag>.md (what is new,
+# by hand) and a README with ci/build.sh readme's one-liner markers: that gets
+# a pull request after each release (the caller grants pull-requests: write).
 #
 #   plan     take the newest parent commit whose tests passed. A parent
 #            change, a daily check: build only when it changes the firmware.
 #            A change in the child, or a run by hand: always build
 #   build    the image; no write token (hours of third-party build code)
 #   publish  commit the new parent.lock, tag it, and publish a PRE-RELEASE.
+#            Where main takes only pull requests, the commit is on the tag
+#            alone; the newest tag is what the next plan reads.
 #            Routers are only offered the latest full release, so nobody gets
 #            it until it is signed and promoted. A failed build publishes
 #            nothing and parent.lock stays on the last good parent
@@ -22,15 +26,14 @@ name: build-child
 on:
   workflow_call:
 
-permissions:
-  contents: read
-
 env:
   PARENT: dtechterminal/DTTOS-wrt-main
 
 jobs:
   plan:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
     outputs:
       build: ${{ steps.plan.outputs.build }}
       child: ${{ steps.plan.outputs.child }}
@@ -66,7 +69,12 @@ jobs:
             --status success --limit 1 --json headSha --jq '.[0].headSha // empty')
           printf '%s' "$new" | grep -Eqx '[0-9a-f]{40}' || { echo "::error::no tested commit on the parent's main"; exit 1; }
           git -C parent merge-base --is-ancestor "$new" origin/main || { echo "::error::$new is not on the parent's main"; exit 1; }
+          # the newest release says what it was built from; main's copy can
+          # be older (a protected main), or newer (the first release)
           old=$(grep -Eo '^[0-9a-f]{40}$' child/parent.lock | head -1)
+          last=$(git -C child tag --sort=-v:refname --list 'v[0-9]*' | head -1)
+          lock=$(git -C child show "refs/tags/${last:-none}:parent.lock" 2>/dev/null | grep -Eox '[0-9a-f]{40}' || true)
+          if [ -n "$lock" ] && { [ -z "$old" ] || git -C parent merge-base --is-ancestor "$old" "$lock"; }; then old=$lock; fi
           # never go back to an older parent (a rerun of its tests)
           if [ -n "$old" ] && git -C parent merge-base --is-ancestor "$new" "$old"; then new=$old; fi
           build=yes
@@ -89,6 +97,8 @@ jobs:
     if: needs.plan.outputs.build == 'yes'
     runs-on: ubuntu-24.04
     timeout-minutes: 340
+    permissions:
+      contents: read
     env:
       OPENWRT_DIR: ${{ github.workspace }}/openwrt
       DIST: ${{ github.workspace }}/dist
@@ -228,8 +238,10 @@ jobs:
   publish:
     needs: [plan, build]
     runs-on: ubuntu-24.04
-    permissions:
-      contents: write   # the parent.lock commit, the tag and the release
+    # no permissions here: it has what the caller grants. contents: write for
+    # the parent.lock commit, the tag and the release; pull-requests: write
+    # for the README one-liner. Asking for more than a caller grants would
+    # stop its whole run
     env:
       GH_TOKEN: ${{ github.token }}
       TAG: ${{ needs.plan.outputs.tag }}
@@ -251,7 +263,7 @@ jobs:
 
       - name: Release notes
         run: |
-          prev=$(git describe --tags --abbrev=0 --match 'v[0-9]*' HEAD 2>/dev/null || true)
+          prev=$(git tag --sort=-v:refname --list 'v[0-9]*' | head -1)
           {
             if [ -f device/release.md ]; then cat device/release.md; echo; fi
             cat dist/release-notes.md
@@ -269,9 +281,9 @@ jobs:
           git diff --cached --quiet || git commit -qm "parent: ${NEW:0:10} (release $TAG)"
           git tag "$TAG"
           git push origin "refs/tags/$TAG"
-          # pushes with this token start no new run. When main moved on during
-          # the build, its own run is waiting and records the parent itself
-          git push origin "HEAD:refs/heads/$BRANCH" || echo "::notice::$BRANCH moved on during the build: parent.lock is on $TAG only"
+          # pushes with this token start no new run. Refused when main moved on
+          # during the build or takes only pull requests: the tag has it
+          git push origin "HEAD:refs/heads/$BRANCH" || echo "::notice::parent.lock is on $TAG only, not on $BRANCH"
 
       - name: Publish the pre-release
         run: |
@@ -289,3 +301,28 @@ jobs:
           # shellcheck disable=SC2086
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --latest=false \
             --title "DTTOS for the $PRODUCT $TAG" --notes-file ../notes.md -- $files SHA256SUMS
+
+      # The install one-liner pins install.sh by hash, so it changes with
+      # every release. Merge the pull request once the release is promoted.
+      - uses: actions/checkout@v4
+        if: hashFiles('dist/install.sh') != ''
+        with:
+          repository: ${{ env.PARENT }}
+          path: parent
+          ref: ${{ env.NEW }}
+          persist-credentials: false
+
+      - name: README one-liner pull request
+        if: hashFiles('dist/install.sh') != ''
+        continue-on-error: true   # the release is already out; don't mark it failed
+        run: |
+          git fetch -q origin "$BRANCH"
+          git checkout -q -B "readme/$TAG" FETCH_HEAD
+          DEVICE_DIR=$PWD/device DIST=$PWD/dist RELEASE=$TAG parent/ci/build.sh readme
+          if git diff --quiet README.md; then echo "README already current"; exit 0; fi
+          git commit -m "README: install one-liner for $TAG" README.md
+          git push origin "HEAD:refs/heads/readme/$TAG"
+          gh pr create --repo "$GITHUB_REPOSITORY" --base "$BRANCH" --head "readme/$TAG" \
+            --title "README: install one-liner for $TAG" \
+            --body "Points the README's install one-liner at $TAG (install.sh as uploaded). Merge after the release is signed and promoted." ||
+            echo "open it by hand: https://github.com/$GITHUB_REPOSITORY/compare/$BRANCH...readme/$TAG"

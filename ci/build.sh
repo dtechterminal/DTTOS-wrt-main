@@ -41,7 +41,11 @@
 #   DEVICE_DIR   the device directory of another router (a child repository's
 #                device/): device.sh (its facts), diffconfig (added to the
 #                G-2425G's), files.drop (shared overlay parts it must not
-#                have) and files/ (its own). Not set: the G-2425G
+#                have) and files/ (its own). Not set: the G-2425G.
+#                The G-2425G's own child names it in device.sh and has
+#                nothing else there: its config and files are the shared ones.
+#                Release notes written by hand (notes/releases/<tag>.md) and
+#                the README for the readme stage are next to device/
 #   CHANGES_FROM commit of this repository the last release was built from:
 #                the changelog starts there (default: the previous v* tag)
 #   RELEASE      release name (default: the tag, else dev-<commit>)
@@ -69,12 +73,18 @@ OPENWRT_BASE=dad8b7a1014e362f79dc80c8f76438d6b224a28b
 # Another router: DEVICE_DIR is its device directory (a child repository's
 # device/), and its device.sh sets DEVICE. Without one this is the G-2425G.
 DEVICE_DIR=${DEVICE_DIR:+$(realpath -m "$DEVICE_DIR")}
-DEVICE=nokia_g-2425g
+NOKIA=nokia_g-2425g
+DEVICE=$NOKIA
+# where the router's own pages are: its child repository
+CHILD=$TOP
 if [ -n "$DEVICE_DIR" ]; then
+	CHILD=$(dirname "$DEVICE_DIR")
 	[ -f "$DEVICE_DIR/device.sh" ] || { echo "ci/build.sh: no $DEVICE_DIR/device.sh" >&2; exit 1; }
 	DEVICE=
 	. "$DEVICE_DIR/device.sh"
 	[ -n "$DEVICE" ] || { echo "ci/build.sh: $DEVICE_DIR/device.sh sets no DEVICE" >&2; exit 1; }
+	# the shared config, files and image checks are the G-2425G's
+	if [ "$DEVICE" = "$NOKIA" ]; then DEVICE_DIR=; fi
 fi
 TARGET=econet/en7528
 IMG_PREFIX=openwrt-econet-en7528-$DEVICE
@@ -948,13 +958,24 @@ lint_contract() {
 EOF
 }
 
+# The G-2425G's pages are in its child repository, the values they quote here
+lint_nokia_pages() {
+	local m=$1 f ip
+	ip=$(sed -n "s/^set network\.lan\.ipaddr='\([0-9.]*\)'.*/\1/p" "$TOP/configs/files/etc/uci-defaults/99-g2425g-slotb-test" | sort -u)
+	for f in README.md notes/install-guide.md; do
+		grep -q "$m minutes" "$CHILD/$f" || die "$f does not say \"$m minutes\" (release LIMIT in sbin/g2425g-deadman)"
+		grep -qF "https://$ip/" "$CHILD/$f" || die "$f does not open https://$ip/ (LAN address in 99-g2425g-slotb-test)"
+	done
+}
+
 # Drift checks that need no OpenWrt tree (run by prepare, and on their own)
 stage_lint() {
 	local m f
 	m=$(deadman_minutes)
-	for f in installer/install.sh installer/install-from-pc.ps1 README.md notes/install-guide.md; do
+	for f in installer/install.sh installer/install-from-pc.ps1; do
 		grep -q "$m minutes" "$TOP/$f" || die "$f does not say \"$m minutes\" (release LIMIT in sbin/g2425g-deadman)"
 	done
+	if [ -z "$DEVICE_DIR" ] && [ "$CHILD" != "$TOP" ]; then lint_nokia_pages "$m"; fi
 	grep -q "$m min dead-man" "$TOP/configs/files/lib/g2425g/flavour.sh" ||
 		die "lib/g2425g/flavour.sh does not say \"$m min dead-man\" (release LIMIT in sbin/g2425g-deadman)"
 	grep -q "dead-man $m min" "$TOP/notes/release-pipeline.md" ||
@@ -990,9 +1011,9 @@ changelog() {
 	echo "$NOTES_HEADING in $RELEASE"
 	echo
 	# Hand-written, plain-language notes win: notes/releases/<tag>.md
-	# (of the G-2425G: another router's tags are its own)
-	if [ -z "$DEVICE_DIR" ] && [ -f "$TOP/notes/releases/$RELEASE.md" ]; then
-		sed -e '/^# /d' "$TOP/notes/releases/$RELEASE.md"
+	# in the router's own repository
+	if [ -f "$CHILD/notes/releases/$RELEASE.md" ]; then
+		sed -e '/^# /d' "$CHILD/notes/releases/$RELEASE.md"
 		echo
 		return
 	fi
@@ -1054,8 +1075,8 @@ write_notes() {
 	cat >> "$DIST/release-notes.md" <<EOF
 ## About
 
-OpenWrt for the Nokia G-2425G (EcoNet EN7528), installed into the second
-firmware slot. The stock firmware in slot A is never touched, and the first
+DTTOS for the Nokia G-2425G (EcoNet EN7528), based on OpenWrt, installed into
+the second firmware slot. The stock firmware in slot A is never touched, and the first
 boot is a one-shot trial: if you do not click **Keep OpenWrt** in the web UI
 within $mins minutes, or the box restarts, it goes back to stock by itself.
 
@@ -1146,7 +1167,7 @@ stage_readme() {
 	[ -f "$DIST/install.sh" ] || die "run the bundle stage first"
 	local isha
 	isha=$(sha256sum "$DIST/install.sh" | cut -d' ' -f1)
-	python3 - "$TOP/README.md" "$RELEASE" "$BASE_URL" "$(release_oneliner "$BASE_URL" "$isha")" <<'PYEOF'
+	python3 - "$CHILD/README.md" "$RELEASE" "$BASE_URL" "$(release_oneliner "$BASE_URL" "$isha")" <<'PYEOF'
 import re, sys
 p, rel, url, oneliner = sys.argv[1:]
 s = open(p).read()

@@ -12,15 +12,15 @@ set -euo pipefail
 # the v2026.12.33 build checked the real feeds.conf.default and failed the
 # two "upstream adds/drops a feed" cases. Cases that need a tree pass
 # OPENWRT_DIR themselves.
-unset GITHUB_REF_TYPE GITHUB_REF_NAME OPENWRT_DIR
+unset GITHUB_REF_TYPE GITHUB_REF_NAME OPENWRT_DIR DEVICE_DIR
 
 TOP=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 
 FILES="ci/build.sh tools/flash/common.h configs/files/sbin/g2425g-deadman
-installer/install.sh installer/install-from-pc.ps1 README.md notes/install-guide.md
-notes/release-pipeline.md configs/files/lib/g2425g/flavour.sh
+installer/install.sh installer/install-from-pc.ps1
+configs/files/etc/uci-defaults/99-g2425g-slotb-test notes/release-pipeline.md configs/files/lib/g2425g/flavour.sh
 packages/g2425g-voice/files/voice-paths.sh
 configs/files/usr/share/rpcd/ucode/g2425g-slot.uc configs/files/etc/rc.local
 configs/files/etc/init.d/g2425g-bootcount packages/g2425g-voice/files/g2425g-voice.run
@@ -66,6 +66,15 @@ EOF
 	# and a cortex feed package with a curl call that pins nothing
 	mkdir -p "$tmp/t/feed/packages/cortex-x/files" "$tmp/t/feed/packages/cortex-x/tests"
 	printf '%s\n' "let args = [ 'curl', '-s', '--tlsv1.2', url ];" >"$tmp/t/feed/packages/cortex-x/files/x.uc"
+}
+# the Nokia's child repository: device.sh and the two pages lint reads
+child() {
+	mkdir -p "$tmp/t/child/device" "$tmp/t/child/notes"
+	echo 'DEVICE=nokia_g-2425g' >"$tmp/t/child/device/device.sh"
+	for f in README.md notes/install-guide.md; do
+		echo 'Open https://192.168.1.254/ within 15 minutes.' >"$tmp/t/child/$f"
+	done
+	export DEVICE_DIR=$tmp/t/child/device
 }
 REL=test
 lint() { CORTEX_SIGVERIFY_C=$tmp/t/sigverify.c CORTEX_FEED=$tmp/t/feed CORTEX_UPDATE_UC=$tmp/t/update.uc CORTEX_UPDATE_JS=$tmp/t/update.js CORTEX_APP_MK=$tmp/t/app.mk RELEASE=$REL "$tmp/t/ci/build.sh" lint >"$tmp/out" 2>&1; }
@@ -180,8 +189,12 @@ REL=test
 fresh; sed -i 's/15 minutes/20 minutes/g' "$tmp/t/installer/install-from-pc.ps1"
 expect_fail "dead-man text drifted in install-from-pc.ps1" 'install-from-pc.ps1 does not say "15 minutes"'
 
-fresh; sed -i 's/15 minutes/20 minutes/g' "$tmp/t/notes/install-guide.md"
-expect_fail "dead-man text drifted in install-guide.md" 'install-guide.md does not say "15 minutes"'
+fresh; child; expect_pass "the Nokia's child: its pages agree"
+fresh; child; sed -i 's/15 minutes/20 minutes/g' "$tmp/t/child/notes/install-guide.md"
+expect_fail "dead-man text drifted in the child's install-guide.md" 'install-guide.md does not say "15 minutes"'
+fresh; child; sed -i 's/192\.168\.1\.254/192.168.1.1/' "$tmp/t/child/README.md"
+expect_fail "LAN address drifted in the child's README" 'README.md does not open https://192.168.1.254/'
+unset DEVICE_DIR
 
 fresh; sed -i 's/15 min dead-man/20 min dead-man/' "$tmp/t/configs/files/lib/g2425g/flavour.sh"
 expect_fail "dead-man text drifted in flavour.sh" 'flavour.sh does not say "15 min dead-man"'

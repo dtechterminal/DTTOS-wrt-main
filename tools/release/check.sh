@@ -16,8 +16,11 @@
 #     those boxes do not check signatures at all).
 # A firmware's trusted keys are luci-cortex's FEED_KEYS (lib.sh) at the
 # cortex pin in configs/feeds.conf of that tag (git show, so the tags must
-# be in this checkout: release.yml's promote job fetches them), fetched
-# with git and not copied into this repository. --keys DIR checks against
+# be in this checkout: promote-child.yml checks both repositories out), fetched
+# with git and not copied into this repository. A child repository's tag has
+# parent.lock instead of feeds.conf: that names the commit of this repository
+# to read it from. TAGS_DIR is the checkout with the tags (default: this one).
+# --keys DIR checks against
 # DIR alone instead (a check by hand).
 # verify.sh runs with the host openssl when it has ML-DSA, else in lib.sh
 # OPENSSL_IMAGE with docker (GitHub's ubuntu-24.04 runners have OpenSSL
@@ -26,6 +29,7 @@
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 TOP=$(cd "$HERE/../.." && pwd)
+TAGS_DIR=${TAGS_DIR:-$TOP}
 . "$HERE/lib.sh"
 
 die() { echo "check: $*" >&2; exit 1; }
@@ -81,14 +85,19 @@ verify() {
 # feed_keys TAG DIR: the keys the firmware at TAG trusts, into DIR; returns
 # 3 when that firmware has none (a cortex pin from before signatures)
 feed_keys() {
-	local t=$1 d=$2 conf=$w/feeds-$1 f url pin
+	local t=$1 d=$2 conf=$w/feeds-$1 f url pin lock
 	if [ -n "${CHECK_FEEDS_DIR:-}" ]; then
 		cp "$CHECK_FEEDS_DIR/$t" "$conf" 2>/dev/null || die "no $CHECK_FEEDS_DIR/$t"
 	else
-		git -C "$TOP" rev-parse -q --verify "refs/tags/$t^{commit}" >/dev/null ||
+		git -C "$TAGS_DIR" rev-parse -q --verify "refs/tags/$t^{commit}" >/dev/null ||
 			die "tag $t is not in this checkout (git fetch --tags)"
-		git -C "$TOP" show "refs/tags/$t:configs/feeds.conf" >"$conf" 2>/dev/null ||
-			die "tag $t has no configs/feeds.conf"
+		if ! git -C "$TAGS_DIR" show "refs/tags/$t:configs/feeds.conf" >"$conf" 2>/dev/null; then
+			lock=$(git -C "$TAGS_DIR" show "refs/tags/$t:parent.lock" 2>/dev/null) ||
+				die "tag $t has neither configs/feeds.conf nor parent.lock"
+			printf '%s\n' "$lock" | grep -Eqx '[0-9a-f]{40}' || die "$t: parent.lock is not one commit id"
+			git -C "$TOP" show "$lock:configs/feeds.conf" >"$conf" 2>/dev/null ||
+				die "$t: the parent commit $lock is not in $TOP"
+		fi
 	fi
 	f=$(RELEASE=$t FACTS_FEEDS=$conf bash "$TOP/ci/build.sh" facts) || die "ci/build.sh facts failed for $t"
 	url=$(printf '%s\n' "$f" | sed -n 's/^cortex_url=//p')

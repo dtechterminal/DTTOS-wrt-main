@@ -4,7 +4,7 @@
 #
 #   tools/release/sign.sh TAG [--dry-run] [--clobber]
 #
-# CI publishes a tag as a pre-release (release.yml). This downloads the
+# CI publishes a tag as a pre-release (build-child.yml). This downloads the
 # release's checksum file with gh (repository and asset names from
 # ci/build.sh facts), checks that it lists the sysupgrade image, signs its
 # exact bytes with every key pair in KEY_DIR (lib.sh key_privs: at least
