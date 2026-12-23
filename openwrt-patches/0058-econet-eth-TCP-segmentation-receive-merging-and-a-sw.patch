@@ -1,0 +1,737 @@
+From 9f1f1879621974052071cbe88de7ca73f3fd81bc Mon Sep 17 00:00:00 2001
+From: Ankur Pandey <ankurpandeyvns@gmail.com>
+Date: Thu, 24 Dec 2026 04:40:26 +0530
+Subject: [PATCH] econet-eth: TCP segmentation, receive merging and a switch
+ tag fix
+
+Three driver patches for traffic that goes through the router's CPU:
+
+- 120: scatter-gather and TCP segmentation in the QDMA. TCP sent by the
+  router went from 338 to 689 Mbit/s with one stream and from 374 to 862
+  with four, on a 1 Gbit/s link.
+- 121: set the GDM's switch tag bit also when DSA attaches after the
+  device was opened. Without it every TCP and UDP checksum is wrong and
+  the router only answers ping.
+- 122: GRO behind the switch tag, in the driver's NAPI instead of after
+  RPS.
+
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+ package/kernel/econet-eth/Makefile            |   2 +-
+ .../120-qdma-tx-scatter-gather-tso.patch      | 427 ++++++++++++++++++
+ .../patches/121-special-tag-late-dsa.patch    |  85 ++++
+ .../122-rx-gro-behind-switch-tag.patch        | 163 +++++++
+ 4 files changed, 676 insertions(+), 1 deletion(-)
+ create mode 100644 package/kernel/econet-eth/patches/120-qdma-tx-scatter-gather-tso.patch
+ create mode 100644 package/kernel/econet-eth/patches/121-special-tag-late-dsa.patch
+ create mode 100644 package/kernel/econet-eth/patches/122-rx-gro-behind-switch-tag.patch
+
+diff --git a/package/kernel/econet-eth/Makefile b/package/kernel/econet-eth/Makefile
+index 981df01..3fcdc86 100644
+--- a/package/kernel/econet-eth/Makefile
++++ b/package/kernel/econet-eth/Makefile
+@@ -1,7 +1,7 @@
+ include $(TOPDIR)/rules.mk
+ 
+ PKG_NAME:=econet-eth
+-PKG_RELEASE:=1
++PKG_RELEASE:=2
+ 
+ PKG_SOURCE_PROTO:=git
+ PKG_SOURCE_URL:=https://github.com/cjdelisle/econet_eth.git
+diff --git a/package/kernel/econet-eth/patches/120-qdma-tx-scatter-gather-tso.patch b/package/kernel/econet-eth/patches/120-qdma-tx-scatter-gather-tso.patch
+new file mode 100644
+index 0000000..b7cb6f9
+--- /dev/null
++++ b/package/kernel/econet-eth/patches/120-qdma-tx-scatter-gather-tso.patch
+@@ -0,0 +1,427 @@
++From: Ankur Pandey <ankurpandeyvns@gmail.com>
++Subject: [PATCH] econet-eth: scatter-gather and TCP segmentation on EN7528
++
++Every frame the CPU sent was copied into one linear buffer and cut to the
++MTU in software. EN7528's QDMA takes a frame as a chain of descriptors
++(NLS set on all but the last), and segments TCP itself: bit 28 of TX
++message word 1, with the MSS in the TCP checksum field. Only the last
++descriptor of a chain holds the skb; the engine reports each one done.
++
++Only plain TCP over IPv4 or IPv6 right behind the switch tag goes to the
++segmenter; the stack segments the rest in software. With an offloaded ETS
++or HTB qdisc the driver asks for linear, segmented frames as before,
++because the in-flight cap of a limited channel counts one descriptor per
++frame. "ethtool -K eth0 sg off" turns both off.
++
++TCP sent by the router over a 1 Gbit/s link, iperf3, hardware NAT off:
++338 -> 689 Mbit/s with one stream, 374 -> 862 with four.
++
++---
++--- a/econet_eth.c
+++++ b/econet_eth.c
++@@ -692,6 +692,7 @@
++ static const struct en75_soc_data en7528_soc_data = {
++ 	.dscp_byte_swap = false,
++ 	.qos_ticksel = true,
+++	.tx_tso = true,
++ };
++ 
++ static const struct of_device_id of_en75_match[] = {
++--- a/econet_eth.h
+++++ b/econet_eth.h
++@@ -18,6 +18,8 @@
++ 	bool dscp_byte_swap;
++ 	/* QDMA has the per-channel rate limiter tick select (EN7528) */
++ 	bool qos_ticksel;
+++	/* TX: chained descriptors (scatter-gather) and TCP segmentation */
+++	bool tx_tso;
++ };
++ 
++ /* Number of QDMA engines in this ethernet device. */
++@@ -206,6 +208,7 @@
++ void __iomem *en75_qdma_get_regs(struct en75_qdma *qdma);
++ int en75_qdma_get_id(struct en75_qdma *qdma);
++ bool en75_qdma_qos_ticksel(struct en75_qdma *qdma);
+++bool en75_qdma_tx_tso(struct en75_qdma *qdma);
++ void en75_port_tx_free(struct sk_buff *skb);
++ int en75_qdma_xmit(struct en75_qdma *qdma, struct sk_buff *skb,
++ 		   union desc_msg *msg, int qid, struct netdev_queue *txq);
++--- a/econet_port.c
+++++ b/econet_port.c
++@@ -7,6 +7,9 @@
++ 
++ #include <linux/skbuff.h>
++ #include <linux/etherdevice.h>
+++#include <linux/ip.h>
+++#include <linux/ipv6.h>
+++#include <linux/tcp.h>
++ #include <linux/netdevice.h>
++ #include <net/dsa.h>
++ #include <linux/platform_device.h>
++@@ -273,12 +276,55 @@
++ 	return 0;
++ }
++ 
+++/* The segmenter is only given plain TCP over IPv4 or IPv6, right behind the
+++ * Ethernet header and the switch tag. The stack segments anything else (VLAN
+++ * tags, PPPoE, tunnels, IP options, extension headers) in software.
+++ */
+++static bool en75_tso_ok(const struct sk_buff *skb, const struct net_device *dev)
+++{
+++	int nh = skb_network_offset(skb), th = skb_transport_offset(skb);
+++	unsigned int type = skb_shinfo(skb)->gso_type;
+++
+++	if (skb->encapsulation || skb_vlan_tag_present(skb) ||
+++	    nh != ETH_HLEN + (netdev_uses_dsa(dev) ? 4 : 0) ||
+++	    skb_headlen(skb) < th + sizeof(struct tcphdr) ||
+++	    skb_headlen(skb) < th + tcp_hdrlen(skb))
+++		return false;
+++
+++	if (type == SKB_GSO_TCPV4)
+++		return th == nh + sizeof(struct iphdr) &&
+++		       ip_hdr(skb)->protocol == IPPROTO_TCP;
+++	if (type == SKB_GSO_TCPV6)
+++		return th == nh + sizeof(struct ipv6hdr) &&
+++		       ipv6_hdr(skb)->nexthdr == IPPROTO_TCP;
+++	return false;
+++}
+++
+++static netdev_features_t en75_dev_features_check(struct sk_buff *skb,
+++						 struct net_device *dev,
+++						 netdev_features_t features)
+++{
+++	struct en75_gdm_port *port = netdev_priv(dev);
+++
+++	/* The in-flight cap of a rate-limited channel (econet_qos.h) counts
+++	 * frames as descriptors: keep it at one linear frame each.
+++	 */
+++	if (en75_qos_active(&port->qos))
+++		return features & ~(NETIF_F_SG | NETIF_F_GSO_MASK);
+++
+++	if (skb_is_gso(skb) && !en75_tso_ok(skb, dev))
+++		features &= ~NETIF_F_GSO_MASK;
+++
+++	return features;
+++}
+++
++ static netdev_tx_t en75_dev_xmit(struct sk_buff *skb, struct net_device *dev)
++ {
++ 	struct en75_gdm_port *port = netdev_priv(dev);
++ 	int qid, ch, hq, ret = 0, len = skb->len;
++ 	struct netdev_queue *txq;
++ 	union desc_msg msg = {0};
+++	__sum16 check = 0;
++ 
++ 	qid = skb_get_queue_mapping(skb);
++ 	en75_qos_hw_queue(&port->qos, skb, qid, &ch, &hq);
++@@ -298,17 +344,32 @@
++ 
++ 	txq = netdev_get_tx_queue(dev, qid);
++ 
++-	/* Non-linear skbs are unsupported, we shouldn't get them but
++-	 * if we do, we'll attempt to linearize. */
++-	if (skb_linearize(skb))
+++	/* Without chained descriptors a frame must be linear. The stack sees
+++	 * to that already, as NETIF_F_SG is off then.
+++	 */
+++	if ((!en75_qdma_tx_tso(port->qdma) || skb_has_frag_list(skb)) &&
+++	    skb_linearize(skb))
++ 		goto error;
++ 
+++	if (skb_is_gso(skb)) {
+++		if (skb_cow_head(skb, 0))
+++			goto error;
+++		msg.etx.bitfield_1 |= ETX_EN7528_TSO;
+++	}
+++
++ 	/* A rate-limited channel may only hold so many ring descriptors
++ 	 * (econet_qos.h); this also tags the skb for the completion.
++ 	 */
++ 	if (en75_qos_tx_admit(&port->qos, skb, ch, hq, txq))
++ 		return NETDEV_TX_BUSY;
++ 
+++	/* The segmenter takes the MSS from the TCP checksum field. */
+++	if (skb_is_gso(skb)) {
+++		check = tcp_hdr(skb)->check;
+++		tcp_hdr(skb)->check =
+++			(__force __sum16)htons(skb_shinfo(skb)->gso_size);
+++	}
+++
++ 	netdev_tx_sent_queue(txq, len);
++ 
++ 	ret = en75_qdma_xmit(port->qdma, skb, &msg, 0, txq);
++@@ -317,6 +378,8 @@
++ 		 * retries it once a TX completion wakes the queue. It must not
++ 		 * be freed here.
++ 		 */
+++		if (skb_is_gso(skb))
+++			tcp_hdr(skb)->check = check;
++ 		en75_qos_tx_unadmit(&port->qos, skb);
++ 		netdev_tx_completed_queue(txq, 1, len);
++ 		return NETDEV_TX_BUSY;
++@@ -628,6 +691,7 @@
++ 	.ndo_setup_tc		= en75_dev_setup_tc,
++ 	.ndo_select_queue	= en75_dev_select_queue,
++ 	.ndo_set_features	= en75_dev_set_features,
+++	.ndo_features_check	= en75_dev_features_check,
++ 	.ndo_get_stats64        = en75_dev_get_stats64,
++ 	.ndo_set_mac_address	= en75_dev_set_macaddr,
++ };
++@@ -705,8 +769,10 @@
++ 	 * This driver is meant to forward packets, not send/receive them.
++ 	 * Therefore most features are not that useful.
++ 	 *
++-	 * NETIF_F_TSO | NETIF_F_TSO6:
++-	 *   - Supported in EN751627, not in EN751221, not used in forwarding.
+++	 * NETIF_F_SG | NETIF_F_TSO | NETIF_F_TSO6:
+++	 *   - In EN751627 and EN7528, not in EN751221. For traffic the CPU
+++	 *     sends: the router's own, and TCP that GRO merged on its way
+++	 *     from Wi-Fi or a tunnel.
++ 	 *
++ 	 * NETIF_F_IP_CSUM | NETIF_F_IPV6_CSUM:
++ 	 *   - TX checksum generation via the ICO/UCO/TCO enables in the TX
++@@ -718,6 +784,8 @@
++ 	 *           TC_SETUP_BLOCK / TC_SETUP_FT for NAT flow-table offloading.
++ 	 */
++ 	ndev->hw_features = NETIF_F_IP_CSUM | NETIF_F_IPV6_CSUM;
+++	if (en75_qdma_tx_tso(qdma))
+++		ndev->hw_features |= NETIF_F_SG | NETIF_F_TSO | NETIF_F_TSO6;
++ 
++ 	ndev->features |= ndev->hw_features;
++ 	ndev->vlan_features = ndev->hw_features;
++--- a/econet_qdma.c
+++++ b/econet_qdma.c
++@@ -163,17 +163,22 @@
++ };
++ 
++ /* Stop the netdev TX queue when fewer free TX descriptors than this remain
++- * (headroom for xmits already running on other CPUs), and wake the queues
++- * once a quarter of the ring is free again.
+++ * (one frame with every fragment in use, and headroom for xmits already
+++ * running on other CPUs), and wake the queues once a quarter of the ring is
+++ * free again.
++  */
++-#define EN75_TX_STOP_THRESH		8
+++#define EN75_TX_STOP_THRESH		(MAX_SKB_FRAGS + 1 + 8)
++ #define EN75_TX_WAKE_THRESH(q)		((q)->ndesc / 4)
++ 
++-/* The non-dma part of TX packet descriptor */
+++/* The non-dma part of TX packet descriptor. A frame with fragments takes one
+++ * descriptor each for the head and the fragments; only the last one has @skb.
+++ * dma_len is 0 while the entry is free.
+++ */
++ struct en75_q_tx_ent {
++ 	struct sk_buff			*skb;
++ 	dma_addr_t			dma_addr;
++ 	u16				dma_len;
+++	bool				dma_page;
++ 	u16				freelist_next;
++ };
++ 
++@@ -658,6 +663,16 @@
++ #define IRQ_RING_IDX_MASK		GENMASK(20, 16)
++ #define IRQ_DESC_IDX_MASK		GENMASK(15, 0)
++ 
+++static void en75_tx_unmap(struct en75_qdma *qdma, struct en75_q_tx_ent *e)
+++{
+++	if (e->dma_page)
+++		dma_unmap_page(qdma->dev, e->dma_addr, e->dma_len,
+++			       DMA_TO_DEVICE);
+++	else
+++		dma_unmap_single(qdma->dev, e->dma_addr, e->dma_len,
+++				 DMA_TO_DEVICE);
+++}
+++
++ static int en75_poll_tx_complete(struct napi_struct *napi, int budget)
++ {
++ 	struct qregs_doneq_state state;
++@@ -713,12 +728,11 @@
++ 			continue;
++ 
++ 		e = &q->entry[index];
++-		skb = e->skb;
++-		if (WARN_ON_ONCE(!skb))
+++		if (WARN_ON_ONCE(!e->dma_len))
++ 			continue;
+++		skb = e->skb;
++ 
++-		dma_unmap_single(qdma->dev, e->dma_addr, e->dma_len,
++-				 DMA_TO_DEVICE);
+++		en75_tx_unmap(qdma, e);
++ 		memset(e, 0, sizeof(*e));
++ 
++ 		/* Completion ring can report out of order when hw QoS is
++@@ -731,6 +745,10 @@
++ 		q->freelist_tail = index;
++ 		q->nfree++;
++ 
+++		/* Not the last descriptor of its frame */
+++		if (!skb)
+++			continue;
+++
++ 		/* A PON client frame (en75_pon_xmit) has no netdev */
++ 		if (skb->dev) {
++ 			txq = netdev_get_tx_queue(skb->dev,
++@@ -792,6 +810,11 @@
++ 	return qdma->soc->qos_ticksel;
++ }
++ 
+++bool en75_qdma_tx_tso(struct en75_qdma *qdma)
+++{
+++	return qdma->soc->tx_tso;
+++}
+++
++ /*
++  * en75_qdma_xmit() - queue @skb on TX ring @qid.
++  *
++@@ -808,18 +831,13 @@
++ 		   union desc_msg *msg, int qid, struct netdev_queue *txq)
++ {
++ 	struct en75_q_tx *q = &qdma->q_tx[qid];
++-	int len = skb_headlen(skb);
+++	int i, n = 1 + skb_shinfo(skb)->nr_frags;
++ 	struct en75_q_tx_ent *e;
++-	u16 index, next_index;
++-	struct desc *desc;
++-	dma_addr_t addr;
++-	int ret;
+++	u16 index;
++ 
++ 	guard(spinlock_bh)(&q->lock_bh);
++ 
++-	index = q->freelist_head;
++-	next_index = index == 0xffff ? 0xffff : q->entry[index].freelist_next;
++-	if (next_index == 0xffff) {
+++	if (q->nfree < n) {
++ 		if (txq) {
++ 			netif_tx_stop_queue(txq);
++ 			q->txq_stopped = true;
++@@ -827,31 +845,54 @@
++ 		return -EBUSY;
++ 	}
++ 
++-	e = &q->entry[index];
+++	/* Map everything first: until the free list moves nothing has to be
+++	 * taken back but the mappings.
+++	 */
+++	index = q->freelist_head;
+++	for (i = 0; i < n; i++) {
+++		e = &q->entry[index];
+++		if (!i) {
+++			e->dma_len = skb_headlen(skb);
+++			e->dma_page = false;
+++			e->dma_addr = dma_map_single(qdma->dev, skb->data,
+++						     e->dma_len, DMA_TO_DEVICE);
+++		} else {
+++			const skb_frag_t *frag = &skb_shinfo(skb)->frags[i - 1];
+++
+++			e->dma_len = skb_frag_size(frag);
+++			e->dma_page = true;
+++			e->dma_addr = skb_frag_dma_map(qdma->dev, frag, 0,
+++						       e->dma_len,
+++						       DMA_TO_DEVICE);
+++		}
+++		if (unlikely(dma_mapping_error(qdma->dev, e->dma_addr)))
+++			goto unmap;
+++		index = e->freelist_next;
+++	}
++ 
++-	addr = dma_map_single(qdma->dev, skb->data, len, DMA_TO_DEVICE);
++-	ret = dma_mapping_error(qdma->dev, addr);
++-	if (unlikely(ret))
++-		return ret;
++-
++-	desc = &q->desc[index];
++-	WRITE_ONCE(desc->pkt_addr, addr);
++-	WRITE_ONCE(desc->info, ((struct desc_info) {
++-		.word = FIELD_PREP(DESC_INFO_PKT_LEN_MASK, len)
++-	}));
++-	WRITE_ONCE(desc->next_idx, next_index);
++-	for (int i = 0; i < ARRAY_SIZE(desc->msg.raw); i++)
++-		WRITE_ONCE(desc->msg.raw[i], msg->raw[i]);
++-
++-	e->skb = skb;
++-	e->dma_addr = addr;
++-	e->dma_len = len;
++-	q->freelist_head = next_index;
++-	q->nfree--;
+++	index = q->freelist_head;
+++	for (i = 0; i < n; i++) {
+++		struct desc *desc = &q->desc[index];
+++
+++		e = &q->entry[index];
+++		index = e->freelist_next;
+++		e->skb = i == n - 1 ? skb : NULL;
+++
+++		WRITE_ONCE(desc->pkt_addr, e->dma_addr);
+++		WRITE_ONCE(desc->info, ((struct desc_info) {
+++			.word = FIELD_PREP(DESC_INFO_PKT_LEN_MASK, e->dma_len) |
+++				(i == n - 1 ? 0 : DESC_INFO_NLS)
+++		}));
+++		WRITE_ONCE(desc->next_idx, index);
+++		for (int j = 0; j < ARRAY_SIZE(desc->msg.raw); j++)
+++			WRITE_ONCE(desc->msg.raw[j], msg->raw[j]);
+++	}
+++	q->freelist_head = index;
+++	q->nfree -= n;
++ 
++ 	skb_tx_timestamp(skb);
++ 
++-	en75_wreg((u32)next_index, &q->qchain_regs->tx_cpui);
+++	en75_wreg((u32)index, &q->qchain_regs->tx_cpui);
++ 
++ 	if (q->debug_tx_cnt) {
++ 		int chq;
++@@ -868,6 +909,19 @@
++ 	}
++ 
++ 	return 0;
+++
+++unmap:
+++	index = q->freelist_head;
+++	for (; i >= 0; i--) {
+++		e = &q->entry[index];
+++		index = e->freelist_next;
+++		if (i)
+++			en75_tx_unmap(qdma, e);
+++		e->dma_addr = 0;
+++		e->dma_len = 0;
+++	}
+++
+++	return -ENOMEM;
++ }
++ 
++ /**
++@@ -1463,13 +1517,14 @@
++ 			struct en75_q_tx_ent *e = &q->entry[j];
++ 
++ 			/* In the free list already */
++-			if (!e->dma_addr)
+++			if (!e->dma_len)
++ 				continue;
++ 
++-			dma_unmap_single(qdma->dev, e->dma_addr, e->dma_len,
++-					DMA_TO_DEVICE);
++-			en75_port_tx_free(e->skb);
++-			dev_kfree_skb_any(e->skb);
+++			en75_tx_unmap(qdma, e);
+++			if (e->skb) {
+++				en75_port_tx_free(e->skb);
+++				dev_kfree_skb_any(e->skb);
+++			}
++ 			memset(e, 0, sizeof(*e));
++ 
++ 			e->freelist_next = 0xffff;
++--- a/qdma_desc.h
+++++ b/qdma_desc.h
++@@ -130,6 +130,10 @@
++ #define ETX_UCO						BIT(30)
++ #define ETX_TCO						BIT(29)
++ #define ETX_SCO						BIT(28)
+++/* The same bit on EN7528: cut the frame into TCP segments. The MSS goes in
+++ * the TCP checksum field of the frame's header.
+++ */
+++#define ETX_EN7528_TSO					BIT(28)
++ #define ETX_UDF_PMAP_MASK				GENMASK(27, 22)
++ #define ETX_FPORT_MASK					GENMASK(21, 19)
++ #define ETX_VLAN_EN					BIT(18)
+diff --git a/package/kernel/econet-eth/patches/121-special-tag-late-dsa.patch b/package/kernel/econet-eth/patches/121-special-tag-late-dsa.patch
+new file mode 100644
+index 0000000..57ac727
+--- /dev/null
++++ b/package/kernel/econet-eth/patches/121-special-tag-late-dsa.patch
+@@ -0,0 +1,85 @@
++From: Ankur Pandey <ankurpandeyvns@gmail.com>
++Subject: [PATCH] econet-eth: tell the GDM about the switch tag when DSA attaches late
++
++en75_dev_open() sets the GDM's special tag bit only when DSA already uses
++the device. DSA registers the switch ports before it sets the conduit's
++dsa_ptr, so a port that is brought up in between opens the conduit too
++early. The bit then stays clear, the QDMA puts every TCP and UDP checksum
++at the wrong offset, and the router answers ping but no TCP or UDP until it
++restarts. Set the bit before the first tagged frame goes out as well.
++
++---
++--- a/econet_port.c
+++++ b/econet_port.c
++@@ -91,6 +91,9 @@
++ 
++ 	int qid;
++ 
+++	/* The GDM knows that frames carry the switch tag. */
+++	bool special_tag;
+++
++ 	/* QDMA hardware QoS (tc ETS / HTB offload), inert by default. */
++ 	struct en75_qos qos;
++ };
++@@ -204,6 +207,24 @@
++ 	return 0;
++ }
++ 
+++/* Behind a DSA switch, tell the GDM that frames carry the MTK special
+++ * tag (the vendor driver sets this bit in macEN7512STagEnable()).
+++ * Without it the QDMA computes TX checksums at the wrong offset and
+++ * the PPE cannot parse received frames.
+++ */
+++static void en75_port_set_special_tag(struct en75_gdm_port *port)
+++{
+++	u32 __iomem *vreg = (u32 __iomem *)&port->regs->vlan;
+++
+++	writel(readl(vreg) | BIT(0), vreg);
+++	/* stag_en makes the PPE parse the tag; only with the PPE on. */
+++	if (en75_hw_stag && !IS_ERR_OR_NULL(port->ppe))
+++		writel(1, &port->regs->stag_en);
+++	WRITE_ONCE(port->special_tag, true);
+++	netdev_info(port->dev, "special tag: vlan %08x stag_en %08x\n",
+++		    readl(vreg), readl(&port->regs->stag_en));
+++}
+++
++ static int en75_dev_open(struct net_device *dev)
++ {
++ 	struct en75_gdm_port *port = netdev_priv(dev);
++@@ -211,20 +232,8 @@
++ 
++ 	netif_tx_start_all_queues(dev);
++ 
++-	/* Behind a DSA switch, tell the GDM that frames carry the MTK special
++-	 * tag (the vendor driver sets this bit in macEN7512STagEnable()).
++-	 * Without it the QDMA computes TX checksums at the wrong offset and
++-	 * the PPE cannot parse received frames. */
++-	if (netdev_uses_dsa(dev)) {
++-		u32 __iomem *vreg = (u32 __iomem *)&port->regs->vlan;
++-
++-		writel(readl(vreg) | BIT(0), vreg);
++-		/* stag_en makes the PPE parse the tag; only with the PPE on. */
++-		if (en75_hw_stag && !IS_ERR_OR_NULL(port->ppe))
++-			writel(1, &port->regs->stag_en);
++-		netdev_info(dev, "special tag: vlan %08x stag_en %08x\n",
++-			    readl(vreg), readl(&port->regs->stag_en));
++-	}
+++	if (netdev_uses_dsa(dev))
+++		en75_port_set_special_tag(port);
++ 
++ 	// TODO DSA
++ 	// if (netdev_uses_dsa(dev))
++@@ -326,6 +335,13 @@
++ 	union desc_msg msg = {0};
++ 	__sum16 check = 0;
++ 
+++	/* DSA registers the switch ports before it marks this device as their
+++	 * conduit, so opening a port in between opens this device untagged:
+++	 * every TCP and UDP checksum sent would be wrong, and only ICMP pass.
+++	 */
+++	if (unlikely(!READ_ONCE(port->special_tag) && netdev_uses_dsa(dev)))
+++		en75_port_set_special_tag(port);
+++
++ 	qid = skb_get_queue_mapping(skb);
++ 	en75_qos_hw_queue(&port->qos, skb, qid, &ch, &hq);
++ 	set_etx_channel(&msg.etx, ch);
+diff --git a/package/kernel/econet-eth/patches/122-rx-gro-behind-switch-tag.patch b/package/kernel/econet-eth/patches/122-rx-gro-behind-switch-tag.patch
+new file mode 100644
+index 0000000..b1d4419
+--- /dev/null
++++ b/package/kernel/econet-eth/patches/122-rx-gro-behind-switch-tag.patch
+@@ -0,0 +1,163 @@
++From: Ankur Pandey <ankurpandeyvns@gmail.com>
++Subject: [PATCH] econet-eth: merge received frames behind the switch tag
++
++DSA takes the switch tag off in its packet handler, after RPS. So every
++received frame crossed to the RPS CPU by itself and GRO only ran there.
++Add a GRO handler for the tag, like the one for VLAN tags, so that frames
++merge in the driver's NAPI and cross as one.
++
++TCP received by the router over a 1 Gbit/s link, iperf3, four streams:
++729-753 -> 794-799 Mbit/s with software checksums (hardware NAT off), and
++852 -> 928-933 Mbit/s when the checksum is already verified, as the RX
++descriptor reports it with the PPE on (simulated with rx_csum_mode=0).
++rx_tag_gro=0 turns it off.
++
++---
++--- a/econet_eth.c
+++++ b/econet_eth.c
++@@ -710,7 +710,25 @@
++ 		.of_match_table = of_en75_match,
++ 	},
++ };
++-module_platform_driver(en75_driver);
+++
+++static int __init en75_init_module(void)
+++{
+++	int err;
+++
+++	dev_add_offload(&en75_tag_offload);
+++	err = platform_driver_register(&en75_driver);
+++	if (err)
+++		dev_remove_offload(&en75_tag_offload);
+++	return err;
+++}
+++module_init(en75_init_module);
+++
+++static void __exit en75_exit_module(void)
+++{
+++	platform_driver_unregister(&en75_driver);
+++	dev_remove_offload(&en75_tag_offload);
+++}
+++module_exit(en75_exit_module);
++ 
++ MODULE_LICENSE("GPL");
++ MODULE_AUTHOR("Caleb James DeLisle <cjd@cjdns.fr>");
++--- a/econet_eth.h
+++++ b/econet_eth.h
++@@ -209,6 +209,7 @@
++ int en75_qdma_get_id(struct en75_qdma *qdma);
++ bool en75_qdma_qos_ticksel(struct en75_qdma *qdma);
++ bool en75_qdma_tx_tso(struct en75_qdma *qdma);
+++extern struct packet_offload en75_tag_offload;
++ void en75_port_tx_free(struct sk_buff *skb);
++ int en75_qdma_xmit(struct en75_qdma *qdma, struct sk_buff *skb,
++ 		   union desc_msg *msg, int qid, struct netdev_queue *txq);
++--- a/econet_port.c
+++++ b/econet_port.c
++@@ -12,6 +12,7 @@
++ #include <linux/tcp.h>
++ #include <linux/netdevice.h>
++ #include <net/dsa.h>
+++#include <net/gro.h>
++ #include <linux/platform_device.h>
++ #include <linux/reset.h>
++ #include <linux/of_net.h>
++@@ -697,6 +698,98 @@
++ 	en75_qos_uninit(&port->qos);
++ }
++ 
+++static const struct net_device_ops en75_netdev_ops;
+++
+++/* GRO behind the switch tag
+++ *
+++ * DSA takes the tag off in its packet handler, which runs after RPS: without
+++ * this every frame crosses to the RPS CPU on its own and is only merged there.
+++ * Merge here instead, in the driver's NAPI, as the stack does for VLAN tags.
+++ * DSA then takes the tag off the merged frame.
+++ *
+++ * At this point the 14-byte Ethernet header is pulled. The 4-byte tag sits in
+++ * front of the EtherType, so its first half was taken for the EtherType (and
+++ * is compared with the rest of the MAC header by GRO itself), and the data
+++ * starts with this:
+++ */
+++struct en75_tag_rest {
+++	__be16 tag;
+++	__be16 proto;
+++};
+++
+++static bool rx_tag_gro = true;
+++module_param(rx_tag_gro, bool, 0644);
+++MODULE_PARM_DESC(rx_tag_gro, "Merge received frames (GRO) before the switch tag is taken off (default on)");
+++
+++static struct sk_buff *en75_tag_gro_receive(struct list_head *head,
+++					    struct sk_buff *skb)
+++{
+++	const struct packet_offload *ptype;
+++	struct en75_tag_rest *rest, *rest2;
+++	unsigned int hlen, off;
+++	struct sk_buff *pp = NULL;
+++	struct sk_buff *p;
+++	int flush = 1;
+++
+++	/* ETH_P_XDSA is any DSA conduit's: leave the others alone */
+++	if (skb->dev->netdev_ops != &en75_netdev_ops || !READ_ONCE(rx_tag_gro))
+++		goto out;
+++
+++	off = skb_gro_offset(skb);
+++	hlen = off + sizeof(*rest);
+++	rest = skb_gro_header(skb, hlen, off);
+++	if (unlikely(!rest))
+++		goto out;
+++
+++	NAPI_GRO_CB(skb)->network_offsets[NAPI_GRO_CB(skb)->encap_mark] = hlen;
+++
+++	ptype = gro_find_receive_by_type(rest->proto);
+++	if (!ptype)
+++		goto out;
+++
+++	flush = 0;
+++
+++	list_for_each_entry(p, head, list) {
+++		if (!NAPI_GRO_CB(p)->same_flow)
+++			continue;
+++
+++		rest2 = (struct en75_tag_rest *)(p->data + off);
+++		if (rest->tag != rest2->tag || rest->proto != rest2->proto)
+++			NAPI_GRO_CB(p)->same_flow = 0;
+++	}
+++
+++	skb_gro_pull(skb, sizeof(*rest));
+++	skb_gro_postpull_rcsum(skb, rest, sizeof(*rest));
+++
+++	pp = ptype->callbacks.gro_receive(head, skb);
+++
+++out:
+++	skb_gro_flush_final(skb, pp, flush);
+++
+++	return pp;
+++}
+++
+++static int en75_tag_gro_complete(struct sk_buff *skb, int nhoff)
+++{
+++	struct en75_tag_rest *rest = (struct en75_tag_rest *)(skb->data + nhoff);
+++	struct packet_offload *ptype;
+++
+++	ptype = gro_find_complete_by_type(rest->proto);
+++	if (!ptype)
+++		return -ENOENT;
+++
+++	return ptype->callbacks.gro_complete(skb, nhoff + sizeof(*rest));
+++}
+++
+++struct packet_offload en75_tag_offload __read_mostly = {
+++	.type = cpu_to_be16(ETH_P_XDSA),
+++	.priority = 10,
+++	.callbacks = {
+++		.gro_receive = en75_tag_gro_receive,
+++		.gro_complete = en75_tag_gro_complete,
+++	},
+++};
+++
++ static const struct net_device_ops en75_netdev_ops = {
++ 	.ndo_init		= en75_dev_init,
++ 	.ndo_uninit		= en75_dev_uninit,
+-- 
+2.56.1
+
