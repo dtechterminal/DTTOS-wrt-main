@@ -219,6 +219,14 @@ the owner-only and router-test rules above for its own work:
 - merge **its own** pull requests by rebase once the `test` check passes,
   even for boot, flash, ONU identity, PPE or base changes it could not test
   on a router (it says so in the pull request);
+- router-test **its own** pull requests for fibre code that runs in userspace
+  (`packages/g2425g-omci` without `kmod/`, the `cortex.gpon` status) on the
+  owner's router, and merge them only after a pass on that exact commit
+  (owner's decision, 2026-12-22): one a day, at night, backup first, and the
+  release and settings always go back on afterwards. Its tools leave kernel
+  modules, the laser driver, boot, flash and PPE pull requests to the owner's PC
+  (upstream bumps excepted): when those crash, the router falls back to the
+  stock firmware, which the bot can't log in to;
 - ship one Nokia release a day (owner's decision, 2026-12-21): install the
   newest published pre-release on the owner's router with sysupgrade (settings
   kept, after a backup), check it comes back on that release with the fibre

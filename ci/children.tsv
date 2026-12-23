@@ -1,7 +1,7 @@
 # The routers built from this repository, one child repository per line:
 # owner/name <TAB> build (yes, or no while there is nothing to build yet).
 # The notify job (.github/workflows/test.yml) tells each "yes" line about a
-# change here. g2425g-openwrt still builds from its own copy and moves last.
+# change here.
 dtechterminal/dttos-h660gm-a	yes
 dtechterminal/dttos-rh802w	no
-dtechterminal/g2425g-openwrt	no
+dtechterminal/g2425g-openwrt	yes
