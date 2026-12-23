@@ -9,8 +9,8 @@ with only what is different on it.
 | Router | Repository | State |
 |---|---|---|
 | Nokia G-2425G | [g2425g-openwrt](https://github.com/dtechterminal/g2425g-openwrt) | released; still builds from its own copy, moves here last |
-| DASAN H660GM-A | h660gm-a-openwrt | builds from here; not tested on a router |
-| Hathway RH802W | rh802w-openwrt | hardware notes only, nothing to build |
+| DASAN H660GM-A | dttos-h660gm-a | builds from here; not tested on a router |
+| Richerlink RH802W | dttos-rh802w | first build in progress; not tested on a router |
 
 **No firmware is published here.** Get it from your router's repository.
 
