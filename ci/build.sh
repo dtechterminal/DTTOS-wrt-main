@@ -41,7 +41,9 @@
 #   DEVICE_DIR   the device directory of another router (a child repository's
 #                device/): device.sh (its facts), diffconfig (added to the
 #                G-2425G's), files.drop (shared overlay parts it must not
-#                have) and files/ (its own). Not set: the G-2425G.
+#                have) and files/ (its own). With openwrt-patches/*.patch
+#                (optional: a board OpenWrt does not have) those go on top
+#                of ours. Not set: the G-2425G.
 #                The G-2425G's own child names it in device.sh and has
 #                nothing else there: its config and files are the shared ones.
 #                Release notes written by hand (notes/releases/<tag>.md) and
@@ -183,23 +185,34 @@ case "$RELEASE" in *[!A-Za-z0-9._+-]*|'') die "bad RELEASE name: $RELEASE";; esa
 
 patch_ids() { git patch-id --stable | cut -d' ' -f1 | sort; }
 
+# the patches of this build in the order they go on: openwrt-patches/, then
+# the ones another device brings (its board, when OpenWrt does not have it)
+tree_patches() {
+	local p
+	for p in "$TOP"/openwrt-patches/*.patch ${DEVICE_DIR:+"$DEVICE_DIR"/openwrt-patches/*.patch}; do
+		[ ! -f "$p" ] || printf '%s\n' "$p"
+	done
+}
+
 prepare_tree() {
+	local patches
+	mapfile -t patches < <(tree_patches)
 	if [ ! -d "$OPENWRT_DIR/.git" ]; then
 		log "OpenWrt $OPENWRT_BASE + openwrt-patches"
 		git init -q "$OPENWRT_DIR"
 		git -C "$OPENWRT_DIR" fetch -q --depth 1 "$OPENWRT_URL" "$OPENWRT_BASE"
 		git -C "$OPENWRT_DIR" checkout -q -b g2425g FETCH_HEAD
 		git -C "$OPENWRT_DIR" -c user.name=ci -c user.email=ci@localhost \
-			am -q --committer-date-is-author-date "$TOP"/openwrt-patches/*.patch
+			am -q --committer-date-is-author-date "${patches[@]}"
 	else
 		log "existing tree $OPENWRT_DIR"
 		git -C "$OPENWRT_DIR" cat-file -e "$OPENWRT_BASE^{commit}" 2>/dev/null ||
 			die "$OPENWRT_DIR does not contain the base commit $OPENWRT_BASE"
 		local want have
-		want=$(cat "$TOP"/openwrt-patches/*.patch | patch_ids)
+		want=$(cat "${patches[@]}" | patch_ids)
 		have=$(git -C "$OPENWRT_DIR" format-patch -q --stdout "$OPENWRT_BASE..HEAD" | patch_ids)
 		[ "$want" = "$have" ] ||
-			die "$OPENWRT_DIR is not base + openwrt-patches (patch-ids differ)"
+			die "$OPENWRT_DIR is not base + openwrt-patches${DEVICE_DIR:+ + the patches of $DEVICE} (patch-ids differ)"
 		git -C "$OPENWRT_DIR" diff --quiet HEAD -- . ':!feeds.conf' ||
 			die "$OPENWRT_DIR has uncommitted changes to tracked files"
 	fi

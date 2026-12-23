@@ -15,7 +15,8 @@ repository (`ci/children.tsv`) with its `device/` directory and `parent.lock`.
 - A change here that touches the firmware makes every `yes` child build and
   publish a pre-release. Think about every router, not only the Nokia.
 - Anything true of one router only goes into that child's `device/`: packages
-  to leave out (`DROP_PACKAGES`), files to drop, its own files and settings.
+  to leave out (`DROP_PACKAGES`), files to drop, its own files and settings,
+  and its board (`openwrt-patches/`, on top of ours) when OpenWrt has none.
 - `.github/workflows/build-child.yml` (with `build-image.yml`) is the one release workflow. Children
   call it at `main`, so a mistake in it stops every router's releases.
 - `gh workflow run image.yml --ref <branch>` builds the Nokia image from a
