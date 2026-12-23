@@ -16,8 +16,10 @@ repository (`ci/children.tsv`) with its `device/` directory and `parent.lock`.
   publish a pre-release. Think about every router, not only the Nokia.
 - Anything true of one router only goes into that child's `device/`: packages
   to leave out (`DROP_PACKAGES`), files to drop, its own files and settings.
-- `.github/workflows/build-child.yml` is the one release workflow. Children
+- `.github/workflows/build-child.yml` (with `build-image.yml`) is the one release workflow. Children
   call it at `main`, so a mistake in it stops every router's releases.
+- `gh workflow run image.yml --ref <branch>` builds the Nokia image from a
+  branch and publishes nothing. Do it before merging a kernel or OpenWrt bump.
 - `ci/children.sh affects` decides what counts as a firmware change. A new
   top-level directory that is not firmware must be added to its skip list.
 - Nothing is released from this repository, and it gets no `v*` tags. The

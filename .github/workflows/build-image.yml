@@ -1,0 +1,169 @@
+# Build one router's firmware from a parent commit and check it. Publishes
+# nothing: the bundle is this run's artifact firmware-<run id>. Called by
+# build-child.yml (releases) and image.yml (trying a branch here). No write
+# token: this runs hours of third-party build code.
+name: build-image
+
+on:
+  workflow_call:
+    inputs:
+      child:          # owner/name of the router's repository
+        type: string
+        required: true
+      child_ref:
+        type: string
+        required: true
+      parent_ref:
+        type: string
+        required: true
+      release:        # the release name; empty: dev-<parent commit>
+        type: string
+        default: ''
+      changes_from:   # the parent commit the release notes start at
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 340
+    env:
+      OPENWRT_DIR: ${{ github.workspace }}/openwrt
+      DIST: ${{ github.workspace }}/dist
+      DEVICE_DIR: ${{ github.workspace }}/child/device
+      REPO: ${{ inputs.child }}
+      RELEASE: ${{ inputs.release }}
+      CHANGES_FROM: ${{ inputs.changes_from }}
+      FLAVOUR: release
+      CCACHE: '1'
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL \
+            /usr/local/share/boost /usr/share/swift /usr/local/.ghcup /usr/local/share/powershell
+          sudo docker image prune --all --force >/dev/null 2>&1 || true
+          df -h /
+
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.child }}
+          path: child
+          ref: ${{ inputs.child_ref }}
+          persist-credentials: false
+
+      - uses: actions/checkout@v4
+        with:
+          repository: dtechterminal/DTTOS-wrt-main
+          path: parent
+          ref: ${{ inputs.parent_ref }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq build-essential clang flex bison g++ gawk gcc-multilib \
+            g++-multilib gettext git libncurses-dev libssl-dev python3-setuptools rsync swig \
+            unzip zlib1g-dev file wget busybox-static squashfs-tools
+
+      - name: Prepare OpenWrt (base + patches, feeds, overlay, config)
+        run: parent/ci/build.sh prepare
+
+      - name: Cache keys
+        id: keys
+        run: |
+          config=$(sha256sum "$OPENWRT_DIR/.config" | cut -c1-16)
+          tc=$(parent/ci/build.sh tckey)
+          base=$(parent/ci/build.sh base)
+          {
+            echo "tc=$tc"
+            echo "base=$base"
+            echo "dl_key=dl-$base-${{ hashFiles('parent/configs/feeds.conf', 'parent/packages/*/Makefile', 'parent/packages/*/*.mk') }}-$config"
+            echo "tc_key=tc2-$tc"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Restore downloads
+        id: dl
+        uses: actions/cache/restore@v4
+        with:
+          path: openwrt/dl
+          key: ${{ steps.keys.outputs.dl_key }}
+          restore-keys: |
+            dl-${{ steps.keys.outputs.base }}-
+            dl-
+
+      - name: Restore host tools and toolchain
+        id: tc
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            openwrt/staging_dir/host
+            openwrt/staging_dir/toolchain-*
+          key: ${{ steps.keys.outputs.tc_key }}
+
+      - name: Restore ccache
+        uses: actions/cache/restore@v4
+        with:
+          path: openwrt/.ccache
+          key: ccache-${{ steps.keys.outputs.tc }}-${{ github.run_id }}
+          restore-keys: |
+            ccache-${{ steps.keys.outputs.tc }}-
+            ccache-
+
+      - name: Mark the restored toolchain as up to date
+        if: steps.tc.outputs.cache-hit == 'true'
+        run: |
+          # OpenWrt rebuilds a stage when its sources are newer than its stamp;
+          # the checkout just made every source file new.
+          find "$OPENWRT_DIR/staging_dir" -path '*/stamp/.*' -type f -exec touch {} +
+          touch "$OPENWRT_DIR"/staging_dir/host/.prereq-build 2>/dev/null || true
+
+      - name: Downloads, host tools, toolchain
+        run: parent/ci/build.sh toolchain
+
+      - name: Save downloads
+        if: always() && steps.dl.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: openwrt/dl
+          key: ${{ steps.keys.outputs.dl_key }}
+
+      - name: Save host tools and toolchain
+        if: steps.tc.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            openwrt/staging_dir/host
+            openwrt/staging_dir/toolchain-*
+          key: ${{ steps.keys.outputs.tc_key }}
+
+      - name: Build the image
+        run: parent/ci/build.sh image
+
+      - name: Save ccache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: openwrt/.ccache
+          key: ccache-${{ steps.keys.outputs.tc }}-${{ github.run_id }}
+
+      - name: Bundle and check
+        run: parent/ci/build.sh bundle
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: firmware-${{ github.run_id }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload build logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs-${{ github.run_id }}
+          path: openwrt/logs/
+          if-no-files-found: ignore
