@@ -1,7 +1,7 @@
-From 7fe5930205972ce5d835d041ef31359ad1caa628 Mon Sep 17 00:00:00 2001
+From 3eeb165c513966093e0745be38cddb104fe9bdf8 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Wed, 2 Dec 2026 12:32:22 +0530
-Subject: [PATCH 35/55] build: add per-package target optimization overrides
+Subject: [PATCH 35/57] build: add per-package target optimization overrides
 
 Replace -Os with -O2 for listed source packages and invalidate their prepare stamps when the selection changes. Pass the selection to CMake projects that otherwise append their own -Os flag.
 

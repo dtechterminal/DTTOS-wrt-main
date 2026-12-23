@@ -1,7 +1,8 @@
-From 0109517ebfe292bcec4bcb8e17533c3f5f72ca46 Mon Sep 17 00:00:00 2001
+From edcbfed82dadee74219375055c33c97891706096 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Thu, 24 Dec 2026 03:31:08 +0530
-Subject: [PATCH] econet: en7528: prefer the clock master role on the LAN ports
+Subject: [PATCH 57/57] econet: en7528: prefer the clock master role on the LAN
+ ports
 
 On some cables the LAN ports negotiate gigabit with a switch but never
 link, because their receiver does not lock while the switch is the
@@ -16,7 +17,7 @@ Co-Authored-By: Claude Code <noreply@anthropic.com>
 
 diff --git a/target/linux/econet/patches-6.18/732-net-phy-mediatek-prefer-the-master-role-on-EN7528.patch b/target/linux/econet/patches-6.18/732-net-phy-mediatek-prefer-the-master-role-on-EN7528.patch
 new file mode 100644
-index 0000000..cc04a7a
+index 00000000..cc04a7a7
 --- /dev/null
 +++ b/target/linux/econet/patches-6.18/732-net-phy-mediatek-prefer-the-master-role-on-EN7528.patch
 @@ -0,0 +1,52 @@
@@ -73,5 +74,5 @@ index 0000000..cc04a7a
 + 		.led_brightness_set = mt798x_phy_led_brightness_set,
 + 		.led_hw_is_supported = mt798x_phy_led_hw_is_supported,
 -- 
-2.56.1
+2.47.3
 

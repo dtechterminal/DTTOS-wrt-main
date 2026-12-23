@@ -1,7 +1,7 @@
-From 3228af2cbd987812348a41343a31af273a6c3888 Mon Sep 17 00:00:00 2001
+From dfcc2c1d2d45cf1067ec455360a2db99e899e909 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Sun, 13 Dec 2026 00:27:40 +0530
-Subject: [PATCH 52/55] econet: en7528: nokia g-2425g: read the WiFi EEPROMs
+Subject: [PATCH 52/57] econet: en7528: nokia g-2425g: read the WiFi EEPROMs
  from "wifi-cal"
 
 Some G-2425G units (Airtel stock builds) leave the extfs copies of the

@@ -1,7 +1,7 @@
-From 56914a314816336af847b87a950847687dcec2d2 Mon Sep 17 00:00:00 2001
+From 1e8a64b29b8973163d5f8a48b049fb5376e7f680 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Tue, 1 Dec 2026 06:35:13 +0530
-Subject: [PATCH 06/55] econet: nokia g-2425g: make flag/flagback writable
+Subject: [PATCH 06/57] econet: nokia g-2425g: make flag/flagback writable
 
 The boot-slot record must be writable from OpenWrt so a running slot B
 can commit itself and clear boot_fail_num after a healthy boot.

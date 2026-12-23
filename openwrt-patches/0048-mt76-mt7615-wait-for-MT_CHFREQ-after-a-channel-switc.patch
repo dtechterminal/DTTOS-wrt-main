@@ -1,7 +1,7 @@
-From 2d52268d35862d19be516d23efca3f95b88e3fcf Mon Sep 17 00:00:00 2001
+From a286bc685510cef31448f5cd379aaeac2a6b4207 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Fri, 4 Dec 2026 23:57:11 +0530
-Subject: [PATCH 48/55] mt76: mt7615: wait for MT_CHFREQ after a channel switch
+Subject: [PATCH 48/57] mt76: mt7615: wait for MT_CHFREQ after a channel switch
 
 The firmware acknowledges CHANNEL_SWITCH before it updates MT_CHFREQ,
 so mt7615_set_channel() could store the previous channel. Without

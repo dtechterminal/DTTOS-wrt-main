@@ -1,7 +1,7 @@
-From 6ca0f7066cd0c12d5f59ae5ee8d4238905e4cd46 Mon Sep 17 00:00:00 2001
+From 3aa64c773b3d000e0ee72977762b97f8e1475596 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Wed, 16 Dec 2026 19:39:42 +0530
-Subject: [PATCH 54/55] kernel: bump 6.18 to 6.18.68
+Subject: [PATCH 54/57] kernel: bump 6.18 to 6.18.68
 
 Changelogs:
 https://cdn.kernel.org/pub/linux/kernel/v6.x/ChangeLog-6.18.67

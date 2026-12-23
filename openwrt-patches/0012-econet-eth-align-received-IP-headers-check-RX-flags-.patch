@@ -1,7 +1,7 @@
-From 20751eeb7f3069e9469d1ebaf9a314c337c23846 Mon Sep 17 00:00:00 2001
+From bbe9319d9258287b3b985dee1a7899605afe9662 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Tue, 1 Dec 2026 16:50:10 +0530
-Subject: [PATCH 12/55] econet-eth: align received IP headers, check RX flags,
+Subject: [PATCH 12/57] econet-eth: align received IP headers, check RX flags,
  drop the PPE hash
 
 The QDMA wrote received frames at offset 0 with no headroom, so the IP
