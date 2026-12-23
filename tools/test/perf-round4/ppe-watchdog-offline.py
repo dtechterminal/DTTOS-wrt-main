@@ -33,8 +33,10 @@ def stubs(temp):
     scripts = {
         # nc pops one outcome per call; when the script runs out the case ends.
         "nc": '''o=$(head -n 1 "$SEQ"); sed -i 1d "$SEQ"
-[ -n "$o" ] || { echo END >> "$MARK"; kill -TERM $PPID; exit 1; }
+[ -n "$o" ] || { echo END >> "$MARK"; kill -TERM "$(cat "$WDPID")"; exit 1; }
 [ "$o" = ok ] && exit 0
+echo "NC $1" >> "$MARK"
+[ "$o" = refused ] && { echo "nc: can't connect to remote host ($1): Connection refused" >&2; exit 1; }
 echo $(( $(cat "$UPTIME") + 3 )) > "$UPTIME"; exit 1''',
         "timeout": 'shift; exec "$@"',
         # MAXUP ends a case in which nc is never called (nothing to check)
@@ -79,7 +81,7 @@ if [ "$n" -lt "$CALLS" ]; then echo "1 active calls"; else echo "0 active calls"
 
 def run_watchdog(temp, seq, persistent=True, calls="", call_wait=4, resolv="", fxs_up=True,
                  arp_from=0, ping_from="", ping_seq=(), ip_from=0, ip_gone=None, noip=False,
-                 maxup="", module=True, cuts=False):
+                 maxup="", module=True, cuts=False, beyond=""):
     log, state, rlog = temp / "markers", temp / "econet-ppe", temp / "recovery.log"
     (temp / "cuts").unlink(missing_ok=True)
     if cuts:
@@ -96,7 +98,8 @@ def run_watchdog(temp, seq, persistent=True, calls="", call_wait=4, resolv="", f
         "/dev/ubi0_1 /overlay ubifs rw,noatime 0 0\n" if persistent else "tmpfs /overlay tmpfs rw 0 0\n")
     src = watchdog_src.replace("/proc/mounts", str(temp / "mounts"))
     src = src.replace("/proc/sysrq-trigger", str(temp / "sysrq"))
-    (temp / "wd").write_text(shim(temp / "bin") + src)
+    # nc runs in a command substitution, so its parent is not the watchdog
+    (temp / "wd").write_text(f'echo $$ > "{temp}/wdpid"\n' + shim(temp / "bin") + src)
     env = dict(os.environ, PATH=f"{temp}/bin:{os.environ['PATH']}", MARK=str(log),
                SEQ=str(temp / "seq"), CALLS=calls, PPE_STATE=str(state), PPE_LOG=str(rlog),
                PPE_GRACE="20", PPE_LIMIT="20", PPE_UPTIME=str(temp / "uptime"), UPTIME=str(temp / "uptime"), PPE_CALL_WAIT=str(call_wait),
@@ -105,7 +108,8 @@ def run_watchdog(temp, seq, persistent=True, calls="", call_wait=4, resolv="", f
                PPE_MODULE=str(temp / "module"), ARP_FROM=str(arp_from), PING_FROM=str(ping_from),
                PSEQ=str(temp / "pseq"), IP_FROM=str(ip_from), NOIP="1" if noip else "",
                IP_GONE=str(ip_gone[0]) if ip_gone else "", IP_BACK=str(ip_gone[1]) if ip_gone else "",
-               MAXUP=str(maxup), PPE_CUTS=str(temp / "cuts"), PPE_CUTS_OK="50")
+               MAXUP=str(maxup), PPE_CUTS=str(temp / "cuts"), PPE_CUTS_OK="50",
+               PPE_BEYOND=beyond, WDPID=str(temp / "wdpid"))
     subprocess.run(["rm", "-rf", str(temp / "module")], check=True)
     if module:
         (temp / "module").mkdir()
@@ -196,6 +200,18 @@ def watchdog_cases(temp):
         # then a failing target: LIMIT (not GRACE) runs from the first failure
         ("ok-gone-then-dead", OK + FAIL * 4, dict(ip_gone=(10, 100), ping_from=0), True, "off", "lost",
          (120, 135)),
+        # a refused connection is TCP that came back
+        ("gateway-refuses", ["refused"] * 12, {}, False, "on", None, (110, 130)),
+        # the gateway's firewall drops our TCP, a server beyond it answers
+        ("gateway-drops-internet-ok", OK + (FAIL + OK) * 8, dict(beyond="192.0.2.1"), False, "on", None,
+         (100, 200)),
+        # the same from the first check on: GRACE does not end it either
+        ("gateway-always-drops", (FAIL + OK) * 8, dict(beyond="192.0.2.1"), False, "on", None, (100, 200)),
+        # nothing beyond the gateway answers either: still a wedge
+        ("wedge-beyond-dead", OK + FAIL * 6, dict(beyond="192.0.2.1"), True, "off", "lost", (20, 60)),
+        # an outage never asks beyond the gateway
+        ("outage-asks-nobody", OK + FAIL * 7, dict(arp_from=NEVER, beyond="192.0.2.1"), False, "on", None,
+         (0, 300)),
     ]:
         events, state, rlog, uptime = run_watchdog(temp, seq, **opts)
         rebooted = "REBOOT -f" in events
@@ -211,6 +227,10 @@ def watchdog_cases(temp):
         for i, e in enumerate(events):
             if e == "NSHOW":
                 assert events[i - 2:i] == ["NFLUSH", "PING"], (name, events[i - 3:i + 1])
+        if name == "gateway-drops-internet-ok":
+            assert sum("the PPE is fine" in e for e in events) == 1, (name, events)
+        if name == "outage-asks-nobody":
+            assert "NC 192.0.2.1" not in events, (name, events)
         if name == "gone-entry-lingers":
             assert events.count("NFLUSH") == 8, (name, events)
         print("watchdog", name, "pass")
