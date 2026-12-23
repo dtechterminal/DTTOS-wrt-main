@@ -4,12 +4,15 @@ name: test
 # (ci/ssot.sh), the drift lint, the flash tools and installer, and every
 # package's tests. ucode is built from the revision the OpenWrt base pins
 # (package/utils/ucode), with the module set of OpenWrt's host ucode; the
-# tests stub uci and ubus. release.yml runs the same host tests before a
-# release build.
+# tests stub uci and ubus.
+#
+# On main, once the tests pass, the notify job tells every child repository
+# (ci/children.tsv) that there is a new parent. Each child then builds and
+# publishes its own release (build-child.yml). It needs the CHILDREN_TOKEN
+# secret; without it the children notice by themselves once a day.
 
 on:
   push:
-    branches-ignore: [ main ]
   pull_request:
 
 permissions:
@@ -74,3 +77,35 @@ jobs:
           for t in packages/*/tests/run.sh; do
             echo "::group::$t"; sh "$t"; echo "::endgroup::"
           done
+
+  notify:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Tell the child repositories
+        env:
+          GH_TOKEN: ${{ secrets.CHILDREN_TOKEN }}
+          BEFORE: ${{ github.event.before }}
+          SHA: ${{ github.sha }}
+        run: |
+          if ! ci/children.sh affects "$BEFORE" "$SHA"; then
+            echo "docs, tests or CI only: nothing for the children to build"; exit 0
+          fi
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::warning::no CHILDREN_TOKEN secret: the children pick this up in their daily check"; exit 0
+          fi
+          bad=0
+          for repo in $(ci/children.sh list); do
+            if gh api "repos/$repo/dispatches" -f event_type=parent-changed -f "client_payload[parent]=$SHA"; then
+              echo "told $repo"
+            else
+              echo "::error::could not tell $repo"; bad=1
+            fi
+          done
+          exit $bad

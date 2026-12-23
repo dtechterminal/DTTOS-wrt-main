@@ -8,6 +8,9 @@
 # Writes only on change. While /var/run/leds-off exists (LED button) nothing
 # is touched, and everything is redrawn when it goes away. LEDs that a uci
 # "led" section in /etc/config/system configures are left to /etc/init.d/led.
+# Other boards: an LED the board does not have is skipped, and the INTERNET
+# and phone LEDs fall back to the names the DASAN H660GM-A's device tree
+# gives them (green:wan, green:tel).
 # "g2425g-leds off" turns the LEDs below off once and exits (the init
 # script's stop).
 
@@ -16,7 +19,11 @@
 D=/sys/class/leds
 FLAG=/var/run/leds-off
 # the LEDs this poller drives, the one list of them
-LEDS="green:pon green:auth green:wan-online green:voip green:tel-1"
+NET=green:wan-online
+TEL=green:tel-1
+[ -d "$D/$NET" ] || NET=green:wan
+[ -d "$D/$TEL" ] || TEL=green:tel
+LEDS="green:pon green:auth $NET green:voip $TEL"
 # the phone's state, by the phone service's own rules (g2425g-voice)
 # VOIP/TEL1 follow the phone service's own rules (g2425g-voice 1.0-r20 and
 # later ship phone-state); without it both stay off
@@ -54,6 +61,7 @@ forget() {
 
 gpon() {
 	local sync onu link=off auth=off
+	[ -d "$D/green:pon" ] || return 0
 	json_init
 	json_load "$(ubus -t 2 call cortex.gpon status 2>/dev/null)" 2>/dev/null && {
 		json_get_var sync sync
@@ -73,9 +81,9 @@ gpon() {
 
 internet() {
 	if [ -n "$(ip -4 route show default 2>/dev/null)$(ip -6 route show default 2>/dev/null)" ]; then
-		led green:wan-online on
+		led $NET on
 	else
-		led green:wan-online off
+		led $NET off
 	fi
 }
 
@@ -107,7 +115,7 @@ EOF
 		[ "$registered" = 1 ] && voip=on
 	fi
 	led green:voip $voip
-	led green:tel-1 $tel
+	led $TEL $tel
 }
 
 if [ "$1" = off ]; then

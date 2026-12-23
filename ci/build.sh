@@ -38,6 +38,12 @@
 #                overlay (authorized_keys -> early SSH); release ships none.
 #                dev needs configs/files/etc/dropbear/authorized_keys: the
 #                image's flavour at runtime is "has a key" (flavour.sh).
+#   DEVICE_DIR   the device directory of another router (a child repository's
+#                device/): device.sh (its facts), diffconfig (added to the
+#                G-2425G's), files.drop (shared overlay parts it must not
+#                have) and files/ (its own). Not set: the G-2425G
+#   CHANGES_FROM commit of this repository the last release was built from:
+#                the changelog starts there (default: the previous v* tag)
 #   RELEASE      release name (default: the tag, else dev-<commit>)
 #   REPO         owner/name on GitHub (default: GITHUB_REPOSITORY or
 #                dtechterminal/g2425g-openwrt), for the download URLs
@@ -60,9 +66,19 @@ OPENWRT_URL=${OPENWRT_URL:-https://github.com/openwrt/openwrt.git}
 # feed in configs/feeds.conf is this build's own (own_feeds).
 OPENWRT_FEEDS="packages luci routing telephony video"
 OPENWRT_BASE=dad8b7a1014e362f79dc80c8f76438d6b224a28b
+# Another router: DEVICE_DIR is its device directory (a child repository's
+# device/), and its device.sh sets DEVICE. Without one this is the G-2425G.
+DEVICE_DIR=${DEVICE_DIR:+$(realpath -m "$DEVICE_DIR")}
 DEVICE=nokia_g-2425g
+if [ -n "$DEVICE_DIR" ]; then
+	[ -f "$DEVICE_DIR/device.sh" ] || { echo "ci/build.sh: no $DEVICE_DIR/device.sh" >&2; exit 1; }
+	DEVICE=
+	. "$DEVICE_DIR/device.sh"
+	[ -n "$DEVICE" ] || { echo "ci/build.sh: $DEVICE_DIR/device.sh sets no DEVICE" >&2; exit 1; }
+fi
 TARGET=econet/en7528
 IMG_PREFIX=openwrt-econet-en7528-$DEVICE
+PROFILES=${PROFILES:-$DEVICE}
 
 OPENWRT_DIR=$(realpath -m "${OPENWRT_DIR:-$TOP/openwrt}")
 FLAVOUR=${FLAVOUR:-release}
@@ -152,6 +168,7 @@ KERNEL_MAX_HEX=$(printf 0x%x "$KERNEL_MAX")
 UBI_AT_HEX=$(printf 0x%x "$UBI_AT")
 
 case "$FLAVOUR" in release|dev) ;; *) die "FLAVOUR must be release or dev";; esac
+[ -z "$DEVICE_DIR" ] || [ "$FLAVOUR" = release ] || die "DEVICE=$DEVICE builds only FLAVOUR=release (dev is the slot-B test image)"
 case "$RELEASE" in *[!A-Za-z0-9._+-]*|'') die "bad RELEASE name: $RELEASE";; esac
 
 patch_ids() { git patch-id --stable | cut -d' ' -f1 | sort; }
@@ -266,6 +283,15 @@ prepare_files() {
 		rm -f "$f/etc/dropbear/authorized_keys" "$f/usr/sbin/g2425g-bootflag" "$f/usr/sbin/g2425g-kernelwrite"
 		touch "$f/.g2425g-ci"
 	fi
+	if [ -n "$DEVICE_DIR" ]; then
+		local p
+		while read -r p; do
+			case $p in '' | '#'*) continue ;; esac
+			[ -e "$f/$p" ] || [ -L "$f/$p" ] || die "$DEVICE files.drop: configs/files has no $p"
+			rm -f "$f/$p"
+		done <"$DEVICE_DIR/files.drop"
+		cp -a "$DEVICE_DIR/files/." "$f/"
+	fi
 	# the release name, for the updater (cortex-update) and the web UI;
 	# dev builds are dev-<commit> and never count as a release
 	mkdir -p "$f/etc"
@@ -273,9 +299,20 @@ prepare_files() {
 	log "files overlay: $FLAVOUR, release $RELEASE"
 }
 
+# the diffconfig this build starts from: the G-2425G's, and for another
+# device without its DROP_PACKAGES and the lines its own diffconfig sets
+seed_config() {
+	local base=$TOP/configs/g2425g-test.diffconfig
+	[ -n "$DEVICE_DIR" ] || { cat "$base"; return; }
+	grep -vE "^CONFIG_(TARGET_econet_en7528_DEVICE_.*|TARGET_PREINIT_IP|PACKAGE_($DROP_PACKAGES))=" "$base"
+	cat "$DEVICE_DIR/diffconfig"
+}
+
 prepare_config() {
 	local c=$OPENWRT_DIR/.config
-	cp "$TOP/configs/g2425g-test.diffconfig" "$c"
+	local dc=$OPENWRT_DIR/.config.seed
+	seed_config > "$dc"
+	cp "$dc" "$c"
 	if [ "${CCACHE:-0}" = 1 ]; then
 		printf 'CONFIG_DEVEL=y\nCONFIG_CCACHE=y\n' >> "$c"
 	fi
@@ -297,8 +334,8 @@ prepare_config() {
 		# then the voice add-on's set back as =m: kconfig adds their missing
 		# libraries as =m, and the image set must stay the same
 		local v
-		v=$(grep -E "$VOICE_ADDON_RE" "$TOP/configs/g2425g-test.diffconfig" | sed 's/=m$//')
-		[ -n "$v" ] || die "no voice add-on packages (=m asterisk*) in the diffconfig"
+		v=$(sed -nE "/$VOICE_ADDON_RE/s/=m\$//p" "$dc")
+		[ -n "$v" ] || [ -n "$DEVICE_DIR" ] || die "no voice add-on packages (=m asterisk*) in the diffconfig"
 		for p in $v; do
 			sed -i "/^# $p is not set\$/d" "$c"
 			echo "$p=m" >> "$c"
@@ -307,17 +344,17 @@ prepare_config() {
 		# forgot them while the libraries were dropped, and an option with no
 		# default does not come back by itself
 		local o
-		for o in $(grep -E '^CONFIG_[A-Z0-9_]+=' "$TOP/configs/g2425g-test.diffconfig" | grep -v '^CONFIG_PACKAGE_' | cut -d= -f1); do
+		for o in $(grep -E '^CONFIG_[A-Z0-9_]+=' "$dc" | grep -v '^CONFIG_PACKAGE_' | cut -d= -f1); do
 			grep -q "^$o=" "$c" && continue
 			sed -i "/^# $o is not set\$/d" "$c"
-			grep "^$o=" "$TOP/configs/g2425g-test.diffconfig" >> "$c"
+			grep "^$o=" "$dc" >> "$c"
 		done
 		owmake defconfig >/dev/null
 		for p in $v; do grep -qx "$p=m" "$c" || die "voice add-on: $p is not =m after defconfig"; done
 		y1=$(grep '^CONFIG_PACKAGE_.*=y$' "$c" | sort)
 		[ "$y0" = "$y1" ] || { diff <(echo "$y0") <(echo "$y1") || true; die "the voice add-on changed the image package set"; }
 	fi
-	grep -q "^CONFIG_TARGET_econet_en7528_DEVICE_$DEVICE=y" "$c" || die "device not selected after defconfig"
+	grep -q "^CONFIG_TARGET_econet_en7528_DEVICE_${PROFILES%% *}=y" "$c" || die "device not selected after defconfig"
 	check_ssh_kex "$c" "the .config after defconfig"
 	# the web phone (WebRTC) needs DTLS-SRTP from the image's libopenssl
 	if grep -q '^CONFIG_PACKAGE_libopenssl=[ym]$' "$c"; then
@@ -328,9 +365,11 @@ prepare_config() {
 	# defconfig drops a package it cannot find without a word: the web UI
 	# comes from the cortex feed
 	local p
-	for p in $(grep -E '^CONFIG_PACKAGE_(luci-app-cortex|luci-theme-cortex|cortex-[a-z-]+)=y$' "$TOP/configs/g2425g-test.diffconfig"); do
+	for p in $(grep -E '^CONFIG_PACKAGE_(luci-app-cortex|luci-theme-cortex|cortex-[a-z-]+)=y$' "$dc"); do
 		grep -qx "$p" "$c" || die "${p%=y} is not in the image after defconfig (cortex feed not installed?)"
 	done
+	[ -z "$DEVICE_DIR" ] || ! grep -E "^CONFIG_PACKAGE_($DROP_PACKAGES)=" "$c" ||
+		die "a package $DEVICE must not have is still selected (above)"
 	# and the image's apk feed list leaves out the feeds that are ours
 	own_feeds_off "$c" "after defconfig"
 	log "config: $(grep -c '^CONFIG_PACKAGE_.*=y$' "$c") packages in the image, $(grep -c '^CONFIG_PACKAGE_.*=m$' "$c" || true) as modules"
@@ -375,20 +414,25 @@ stage_toolchain() {
 
 stage_image() {
 	[ -f "$OPENWRT_DIR/.config" ] || die "run the prepare stage first"
+	if [ -z "$DEVICE_DIR" ]; then image_flash_tools; else owmake package/base-files/clean; fi
+	log "image"
+	owmake -j"$JOBS" || owmake -j1 V=s
+}
+
+# the G-2425G's slot tools, for the image and the installer
+image_flash_tools() {
 	log "flash tools (static mipsel)"
 	make -C "$TOP/tools/flash" clean >/dev/null
 	make -C "$TOP/tools/flash" mipsel STAGING_DIR="$OPENWRT_DIR/staging_dir"
 	# the image ships bootflag and kernelwrite in /usr/sbin
 	install -D -m 0755 "$TOP/tools/flash/build/mipsel/bootflag" "$OPENWRT_DIR/files/usr/sbin/g2425g-bootflag"
 	install -D -m 0755 "$TOP/tools/flash/build/mipsel/kernelwrite" "$OPENWRT_DIR/files/usr/sbin/g2425g-kernelwrite"
-	log "image"
-	owmake -j"$JOBS" || owmake -j1 V=s
 }
 
 u32le() { od -An -tu4 -j "$2" -N4 "$1" | tr -d ' '; }
 
 check_image() {
-	local fac=$1 sup=$2 kl tmp df n own
+	local fac=$1 sup=$2 kl
 	log "checking the image"
 	[ "$(head -c 4 "$fac")" = HDR2 ] || die "factory image has no HDR2 header"
 	kl=$(u32le "$fac" $((0x50)))
@@ -396,8 +440,14 @@ check_image() {
 	printf 'HDR2 kernel_len 0x%x (max 0x%x)\n' "$kl" "$KERNEL_MAX"
 	[ "$(dd if="$fac" bs=1 skip="$UBI_AT" count=4 2>/dev/null)" = "UBI#" ] || die "no UBI at $UBI_AT_HEX in the factory image"
 
+	check_rootfs "$sup" "$DEVICE"
+}
+
+# check_rootfs SYSUPGRADE PROFILE: the root filesystem of an image
+check_rootfs() {
+	local sup=$1 profile=$2 tmp df n own f want
 	tmp=$(mktemp -d)
-	tar -xOf "$sup" "sysupgrade-$DEVICE/root" > "$tmp/root"
+	tar -xOf "$sup" "sysupgrade-$profile/root" > "$tmp/root"
 	"$OPENWRT_DIR/staging_dir/host/bin/unsquashfs4" -no-progress -d "$tmp/r" "$tmp/root" \
 		etc/dropbear etc/uci-defaults etc/g2425g-release lib/preinit lib/g2425g/wifi-cal.sh usr/share/rpcd sbin/g2425g-deadman sbin/mtd usr/sbin \
 		etc/apk/repositories.d lib/libustream-ssl.so usr/lib/libssl.so.3 usr/lib/libcrypto.so.3 'usr/lib/libcurl.so*' >/dev/null
@@ -410,9 +460,15 @@ check_image() {
 	fi
 	grep -qx "RELEASE=$RELEASE" "$tmp/r/etc/g2425g-release" && grep -qx "FLAVOUR=$FLAVOUR" "$tmp/r/etc/g2425g-release" ||
 		die "the image's /etc/g2425g-release is not $RELEASE ($FLAVOUR)"
-	for f in etc/uci-defaults/99-g2425g-slotb-test etc/uci-defaults/93-g2425g-apk-feeds lib/preinit/15_early_ssh sbin/g2425g-deadman \
-	         usr/sbin/g2425g-bootflag usr/share/rpcd/ucode/g2425g-slot.uc usr/share/rpcd/acl.d/g2425g-slot.json \
-	         lib/preinit/82_g2425g_wifi_cal lib/g2425g/wifi-cal.sh usr/sbin/ubiattach usr/sbin/ubidetach sbin/mtd; do
+	want="etc/uci-defaults/93-g2425g-apk-feeds usr/sbin/ubiattach usr/sbin/ubidetach sbin/mtd"
+	if [ -z "$DEVICE_DIR" ]; then
+		want="$want etc/uci-defaults/99-g2425g-slotb-test lib/preinit/15_early_ssh sbin/g2425g-deadman
+			usr/sbin/g2425g-bootflag usr/share/rpcd/ucode/g2425g-slot.uc usr/share/rpcd/acl.d/g2425g-slot.json
+			lib/preinit/82_g2425g_wifi_cal lib/g2425g/wifi-cal.sh"
+	else
+		check_device_rootfs "$tmp/root"
+	fi
+	for f in $want; do
 		[ -s "$tmp/r/$f" ] || die "image is missing /$f"
 	done
 	# apk on the box reads this list; a feed downloads.openwrt.org does not
@@ -425,7 +481,7 @@ check_image() {
 		! grep -Eq "^[^#].*/$n/packages\.adb\$" "$df" ||
 			die "the image's apk feed list (/etc/apk/repositories.d/distfeeds.list) names feed $n, which downloads.openwrt.org does not have"
 	done
-	cmp -s "$tmp/r/usr/sbin/g2425g-bootflag" "$TOP/tools/flash/build/mipsel/bootflag" ||
+	[ -n "$DEVICE_DIR" ] || cmp -s "$tmp/r/usr/sbin/g2425g-bootflag" "$TOP/tools/flash/build/mipsel/bootflag" ||
 		die "the image's g2425g-bootflag is not this build's bootflag"
 	local k
 	[ -s "$tmp/r/usr/sbin/dropbear" ] || die "image is missing /usr/sbin/dropbear"
@@ -447,6 +503,66 @@ check_image() {
 	rm -rf "$tmp"
 }
 
+# check_device_rootfs SQUASHFS: another device's image has its own overlay
+# files and none of the parts that would misfire on it: the files.drop list,
+# the Nokia flash tools, and the fibre and phone drivers (DROP_PACKAGES)
+check_device_rootfs() {
+	local list p
+	list=$("$OPENWRT_DIR/staging_dir/host/bin/unsquashfs4" -l -d '' "$1" | sed 's|^/||')
+	while read -r p; do
+		case $p in '' | '#'*) continue ;; esac
+		# rc.local: OpenWrt's own empty one is back in its place
+		[ "$p" != etc/rc.local ] || continue
+		! grep -qxF -- "$p" <<<"$list" || die "the image has /$p ($DEVICE files.drop)"
+	done <"$DEVICE_DIR/files.drop"
+	! grep -E '^usr/sbin/g2425g-(bootflag|kernelwrite)$|/(gpon-onu|gpon-rxmon|ux3320[a-z-]*|phy-airoha-xpon[a-z0-9-]*|drv_tapi_dxs|slic-dxs[a-z0-9-]*)\.ko$|^usr/s?bin/(asterisk|omcid)$' <<<"$list" ||
+		die "the image has a G-2425G-only part (above)"
+	# base-files is not rebuilt for a new CONFIG_TARGET_PREINIT_IP alone
+	p=$(sed -n 's/^CONFIG_TARGET_PREINIT_IP=//p' "$DEVICE_DIR/diffconfig")
+	"$OPENWRT_DIR/staging_dir/host/bin/unsquashfs4" -cat "$1" lib/preinit/00_preinit.conf | grep -qxF "pi_ip=$p" ||
+		die "the image's failsafe address is not $p (stale base-files: make package/base-files/clean)"
+	while read -r p; do
+		grep -qxF -- "${p#./}" <<<"$list" || die "the image is missing /${p#./} ($DEVICE files)"
+	done < <(cd "$DEVICE_DIR/files" && find . -type f)
+}
+
+# check_trx TRX SYSUPGRADE PROFILE: a kernel + UBI image for the vendor's
+# own installer, and its sysupgrade twin
+check_trx() {
+	local trx=$1 sup=$2 profile=$3 size
+	log "checking $profile"
+	size=$(stat -c %s "$trx")
+	[ "$(head -c 4 "$trx")" = HDR2 ] || die "$profile: the .trx has no HDR2 header"
+	[ "$size" -le "$TRX_MAX" ] || die "$profile: the .trx is $size bytes, the slot $TRX_MAX: it would overwrite the vendor firmware"
+	[ "$(dd if="$trx" bs=1 skip="$TRX_UBI_AT" count=4 2>/dev/null)" = "UBI#" ] || die "$profile: no UBI at $TRX_UBI_AT in the .trx"
+	[ "$(tar -xOf "$sup" "sysupgrade-$profile/kernel" | sha256sum)" = "$(head -c "$TRX_UBI_AT" "$trx" | sha256sum)" ] ||
+		die "$profile: the .trx and the sysupgrade image have different kernels"
+	"$OPENWRT_DIR/staging_dir/host/bin/fwtool" -q -i - "$sup" | grep -qF "\"${profile/_/,}\"" ||
+		die "$profile: the sysupgrade image does not name this board"
+	check_rootfs "$sup" "$profile"
+	echo "$profile: .trx $size bytes (slot $TRX_MAX)"
+}
+
+# another device: check its images and put them in dist/ with their hashes
+stage_bundle_device() {
+	local bin=$OPENWRT_DIR/bin/targets/$TARGET p pre
+	for p in $PROFILES; do
+		pre=$bin/openwrt-econet-en7528-$p-squashfs
+		[ -f "$pre-tclinux.trx" ] && [ -f "$pre-sysupgrade.bin" ] || die "no images for $p in $bin (build stage)"
+		check_trx "$pre-tclinux.trx" "$pre-sysupgrade.bin" "$p"
+	done
+	check_openssl_pq
+	log "bundle $RELEASE -> $DIST"
+	rm -rf "$DIST"
+	mkdir -p "$DIST"
+	for p in $PROFILES; do
+		cp "$bin/openwrt-econet-en7528-$p-squashfs-tclinux.trx" "$bin/openwrt-econet-en7528-$p-squashfs-sysupgrade.bin" "$DIST/"
+	done
+	(cd "$DIST" && sha256sum openwrt-* > "$SUMS_ASSET")
+	changelog > "$DIST/release-notes.md"
+	ls -l "$DIST"
+}
+
 # check_image on the images the build stage left in bin/
 stage_check() {
 	local bin=$OPENWRT_DIR/bin/targets/$TARGET
@@ -456,6 +572,7 @@ stage_check() {
 }
 
 stage_bundle() {
+	if [ -n "$DEVICE_DIR" ]; then stage_bundle_device; return; fi
 	local bin=$OPENWRT_DIR/bin/targets/$TARGET
 	local fac=$IMG_PREFIX-squashfs-factory.bin sup=$IMG_PREFIX-squashfs-sysupgrade.bin
 	stage_check "$fac" "$sup"
@@ -703,6 +820,11 @@ check_updater_assets() {
 	asset=$(sed -n "s/^export const ASSET = '\([^']*\)';.*/\1/p" "$u")
 	sums=$(sed -n "s/^export const SUMS = '\([^']*\)';.*/\1/p" "$u")
 	board=$(sed -n "s/^export const BOARD = '\([^']*\)';.*/\1/p" "$u")
+	if [ -n "$DEVICE_DIR" ]; then
+		# the updater names another board's image after the board
+		grep -q '^export function asset(' "$u" || die "update.uc has no asset(): $DEVICE would be offered the G-2425G's firmware"
+		return 0
+	fi
 	[ "$asset" = "$IMG_PREFIX-squashfs-sysupgrade.bin" ] ||
 		die "update.uc ASSET '$asset' is not the sysupgrade image this build makes ($IMG_PREFIX-squashfs-sysupgrade.bin)"
 	[ "$sums" = "$SUMS_ASSET" ] || die "update.uc SUMS '$sums' is not $SUMS_ASSET"
@@ -844,7 +966,8 @@ stage_lint() {
 	# the feed checks only on a feed at the pin: before prepare updates it,
 	# the old checkout is not what this build ships (prepare checks again)
 	local ua="updater assets, UI depends and UI TLS after the feeds"
-	if [ -f "$CORTEX_UPDATE_UC" ] && feed_at_pin; then
+	# (and for another device not before configs/feed-patches are in)
+	if [ -z "$DEVICE_DIR" ] && [ -f "$CORTEX_UPDATE_UC" ] && feed_at_pin; then
 		check_updater_assets; check_release_tag; ua="updater assets"
 		if [ -f "$CORTEX_APP_MK" ]; then check_cortex_depends; ua="$ua, UI depends"; fi
 		if [ -d "$CORTEX_FEED/packages" ]; then check_cortex_tls; ua="$ua, UI TLS"; fi
@@ -862,12 +985,13 @@ stage_lint() {
 # or CI (the box's update popup shows this section)
 changelog() {
 	local prev range c subj files
-	prev=$(git -C "$TOP" describe --tags --abbrev=0 --match 'v[0-9]*' HEAD^ 2>/dev/null || true)
+	prev=${CHANGES_FROM:-$(git -C "$TOP" describe --tags --abbrev=0 --match 'v[0-9]*' HEAD^ 2>/dev/null || true)}
 	range=${prev:+$prev..}HEAD
 	echo "$NOTES_HEADING in $RELEASE"
 	echo
 	# Hand-written, plain-language notes win: notes/releases/<tag>.md
-	if [ -f "$TOP/notes/releases/$RELEASE.md" ]; then
+	# (of the G-2425G: another router's tags are its own)
+	if [ -z "$DEVICE_DIR" ] && [ -f "$TOP/notes/releases/$RELEASE.md" ]; then
 		sed -e '/^# /d' "$TOP/notes/releases/$RELEASE.md"
 		echo
 		return

@@ -1,3 +1,39 @@
+# DTTOS-wrt-main
+
+The shared source of DTTOS, the firmware with the Cortex web UI for routers
+with the EcoNet EN7528 chip. The OpenWrt base and patches, the packages, the
+web UI version ([luci-cortex](https://github.com/dtechterminal/luci-cortex)
+pin) and the build live here. Each router has a small repository of its own
+with only what is different on it.
+
+| Router | Repository | State |
+|---|---|---|
+| Nokia G-2425G | [g2425g-openwrt](https://github.com/dtechterminal/g2425g-openwrt) | released; still builds from its own copy, moves here last |
+| DASAN H660GM-A | h660gm-a-openwrt | builds from here; not tested on a router |
+| Hathway RH802W | rh802w-openwrt | hardware notes only, nothing to build |
+
+**No firmware is published here.** Get it from your router's repository.
+
+How a change reaches the routers:
+
+1. A change lands on `main` here and its tests pass.
+2. Every router in `ci/children.tsv` marked `yes` is told, builds with the new
+   parent, checks its image and publishes a pre-release.
+3. A router's own change builds only that router.
+4. Routers in use are offered a release only after it is signed and promoted.
+
+A failed build publishes nothing, and that router stays on its last good
+parent (`parent.lock` in its repository).
+
+DTTOS is based on OpenWrt. OpenWrt is a registered trademark of Software
+Freedom Conservancy. DTTOS is not affiliated with or endorsed by OpenWrt or
+Software Freedom Conservancy.
+
+> Everything below is still the Nokia G-2425G's page. It moves out with the
+> Nokia. Its install commands are for that router only.
+
+---
+
 # OpenWrt for the Nokia G-2425G
 
 [![Latest release](https://img.shields.io/github/v/release/dtechterminal/g2425g-openwrt?include_prereleases&sort=semver)](https://github.com/dtechterminal/g2425g-openwrt/releases/latest)

@@ -1,4 +1,4 @@
-# Working on g2425g-openwrt
+# Working on DTTOS-wrt-main
 
 Instructions for anyone, human or AI agent, who changes this repository.
 This repo is the OpenWrt port for the Nokia G-2425G: the image overlay
@@ -6,6 +6,24 @@ This repo is the OpenWrt port for the Nokia G-2425G: the image overlay
 the installer and the flash tools. The web UI and the `cortex-*` services
 live in a separate repo, [luci-cortex](https://github.com/dtechterminal/luci-cortex),
 pinned by commit in `configs/feeds.conf`. Its `AGENTS.md` has the UI rules.
+
+## 0. This is the parent repository
+
+DTTOS-wrt-main holds what every router shares. Each router has a child
+repository (`ci/children.tsv`) with its `device/` directory and `parent.lock`.
+
+- A change here that touches the firmware makes every `yes` child build and
+  publish a pre-release. Think about every router, not only the Nokia.
+- Anything true of one router only goes into that child's `device/`: packages
+  to leave out (`DROP_PACKAGES`), files to drop, its own files and settings.
+- `.github/workflows/build-child.yml` is the one release workflow. Children
+  call it at `main`, so a mistake in it stops every router's releases.
+- `ci/children.sh affects` decides what counts as a firmware change. A new
+  top-level directory that is not firmware must be added to its skip list.
+- Nothing is released from this repository, and it gets no `v*` tags. The
+  ones here are the Nokia's, from before the split.
+- Until the Nokia moves here, its releases come from g2425g-openwrt. A shared
+  fix must go into both. Sections 2 and 5 below are still about the Nokia.
 
 ## 1. Single source of truth
 

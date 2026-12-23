@@ -1,0 +1,162 @@
+diff --git a/packages/cortex-update/Makefile b/packages/cortex-update/Makefile
+index 039adc5..3bf3fac 100644
+--- a/packages/cortex-update/Makefile
++++ b/packages/cortex-update/Makefile
+@@ -18,7 +18,7 @@ include $(TOPDIR)/rules.mk
+ 
+ PKG_NAME:=cortex-update
+ PKG_VERSION:=1.0
+-PKG_RELEASE:=5
++PKG_RELEASE:=6
+ PKG_LICENSE:=GPL-2.0-only
+ PKG_MAINTAINER:=Ankur Pandey <ankurpandeyvns@gmail.com>
+ 
+diff --git a/packages/cortex-update/files/cortex-update.uc b/packages/cortex-update/files/cortex-update.uc
+index 827b061..255dded 100644
+--- a/packages/cortex-update/files/cortex-update.uc
++++ b/packages/cortex-update/files/cortex-update.uc
+@@ -237,7 +237,7 @@ function cmd_check(o) {
+ 		st.error = null;
+ 	}
+ 	else if (h.status == 200) {
+-		const rel = up.parse_release(text, !!O['allow-http']);
++		const rel = up.parse_release(text, !!O['allow-http'], up.asset());
+ 
+ 		if (rel.error) {
+ 			st.error = rel.error;
+@@ -351,7 +351,7 @@ function cmd_download(o) {
+ 	/* state.json names the URLs: only the configured repo's release assets */
+ 	const s = settings(), repo = s.repo;
+ 
+-	if (!up.release_url_ok(rel.asset.url, repo, rel.tag, up.ASSET, !!O['allow-http']) ||
++	if (!up.release_url_ok(rel.asset.url, repo, rel.tag, up.asset(), !!O['allow-http']) ||
+ 	    !up.release_url_ok(rel.sums_url, repo, rel.tag, up.SUMS, !!O['allow-http']) ||
+ 	    (rel.sig_url != null && !up.release_url_ok(rel.sig_url, repo, rel.tag, up.SIG, !!O['allow-http'])) ||
+ 	    (rel.installer_url != null && !up.release_url_ok(rel.installer_url, repo, rel.tag, up.INSTALLER, !!O['allow-http'])))
+diff --git a/packages/cortex-update/files/lib/cortex/update.uc b/packages/cortex-update/files/lib/cortex/update.uc
+index e67a089..503078c 100644
+--- a/packages/cortex-update/files/lib/cortex/update.uc
++++ b/packages/cortex-update/files/lib/cortex/update.uc
+@@ -223,9 +223,11 @@ function clip(s, n) {
+  * one without INSTALLER. allow_http is for the host tests' fake server
+  * only.
+  */
+-export function parse_release(text, allow_http) {
++export function parse_release(text, allow_http, image) {
+ 	let r;
+ 
++	image ??= ASSET;
++
+ 	try { r = json(text ?? ''); } catch (e) { r = null; }
+ 
+ 	if (type(r) != 'object')
+@@ -250,7 +252,7 @@ export function parse_release(text, allow_http) {
+ 	for (let a in (type(r.assets) == 'array' ? r.assets : [])) {
+ 		if (type(a) != 'object') continue;
+ 
+-		if (a.name == ASSET && +a.size > 0)
++		if (a.name == image && +a.size > 0)
+ 			out.asset = { name: a.name, url: https_or(a.browser_download_url, allow_http), size: +a.size };
+ 		else if (a.name == SUMS)
+ 			out.sums_url = https_or(a.browser_download_url, allow_http);
+@@ -265,7 +267,7 @@ export function parse_release(text, allow_http) {
+ 	}
+ 
+ 	if (!out.asset?.url)
+-		return { error: `release ${out.tag} has no ${ASSET}` };
++		return { error: `release ${out.tag} has no ${image}` };
+ 	if (!out.sums_url)
+ 		return { error: `release ${out.tag} has no ${SUMS}` };
+ 
+@@ -417,6 +419,15 @@ export function board(path) {
+ 	return trim(fs.readfile(path ?? BOARD_FILE) ?? '') || BOARD;
+ }
+ 
++/* the sysupgrade image of a board in a release: ASSET with this router's
++   own board name in it (dasan,h660gm-a-airtel -> ..._h660gm-a-airtel-...),
++   so a router is never offered another model's firmware */
++export function asset(b) {
++	const name = (v) => replace(v, ',', '_');
++
++	return replace(ASSET, name(BOARD), name(b ?? board()));
++}
++
+ /* the daily crontab entry, or null when checks are off: { line, minute, hour } */
+ export function cron_entry(s, seed, cmd) {
+ 	s = check_settings(s);
+diff --git a/packages/cortex-update/tests/test.uc b/packages/cortex-update/tests/test.uc
+index 1648974..8f14c02 100644
+--- a/packages/cortex-update/tests/test.uc
++++ b/packages/cortex-update/tests/test.uc
+@@ -147,6 +147,9 @@ eq(up.parse_release(sprintf('%J', { ...REL, assets: [ { ...REL.assets[1], browse
+ 
+ /* SHA256SUMS */
+ const H = 'ab' + substr('0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef', 2);
++eq(up.asset(up.BOARD), up.ASSET, 'asset: the default board');
++eq(up.asset('dasan,h660gm-a-airtel'), 'openwrt-econet-en7528-dasan_h660gm-a-airtel-squashfs-sysupgrade.bin', 'asset: another board');
++ok(index(up.parse_release(sprintf('%J', { tag_name: 'v2026.12.2', assets: [ { name: up.ASSET, size: 1, browser_download_url: 'https://github.com/x' } ] }), false, up.asset('dasan,h660gm-a-airtel')).error, 'has no openwrt-econet-en7528-dasan_') > 0, 'parse_release: another board is not offered this one');
+ eq(up.parse_sums(`${'1' + substr(H, 1)}  install.sh\n${H}  ${up.ASSET}\n`, up.ASSET), H, 'sums');
+ eq(up.parse_sums(`${uc(H)} *${up.ASSET}\n`, up.ASSET), H, 'sums binary mode, upper case');
+ eq(up.parse_sums(`${H}  other.bin\n`, up.ASSET), null, 'sums missing');
+diff --git a/packages/luci-app-cortex/Makefile b/packages/luci-app-cortex/Makefile
+index 6d6e746..8404633 100644
+--- a/packages/luci-app-cortex/Makefile
++++ b/packages/luci-app-cortex/Makefile
+@@ -9,7 +9,7 @@ include $(TOPDIR)/rules.mk
+ PKG_NAME:=luci-app-cortex
+ LUCI_NAME:=luci-app-cortex
+ PKG_VERSION:=1.0.0
+-PKG_RELEASE:=32
++PKG_RELEASE:=33
+ 
+ LUCI_TITLE:=Cortex network views
+ LUCI_DESCRIPTION:=Dashboard, devices, client list with actions, ports, \
+diff --git a/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/set/internet.js b/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/set/internet.js
+index 548f901..c6102f5 100644
+--- a/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/set/internet.js
++++ b/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/set/internet.js
+@@ -635,7 +635,9 @@ return view.extend({
+ 				E('span', {}, [ up ? _('A fibre (PON) driver is loaded. Fibre WAN is experimental: it is tested on one provider.')
+ 					: _('This firmware has no fibre driver installed. Connect the router to the Internet through a modem or ONT on an Ethernet port (above), or through the LAN gateway.') ])
+ 			]),
+-			E('details', { 'class': 'u-hw-details' }, [
++			/* no fibre package and no Nokia factory record: another model, which
++			 * these details and steps are not about */
++			!st && !ri.readable ? '' : E('details', { 'class': 'u-hw-details' }, [
+ 				E('summary', {}, [ _('Fibre hardware details') ]),
+ 				f.node,
+ 				E('div', { 'class': 'u-fhead' }, [ _('Progress') ]),
+diff --git a/packages/luci-app-cortex/root/usr/share/luci/menu.d/luci-app-cortex.json b/packages/luci-app-cortex/root/usr/share/luci/menu.d/luci-app-cortex.json
+index 93e01ef..95c3e65 100644
+--- a/packages/luci-app-cortex/root/usr/share/luci/menu.d/luci-app-cortex.json
++++ b/packages/luci-app-cortex/root/usr/share/luci/menu.d/luci-app-cortex.json
+@@ -76,7 +76,8 @@
+ 			"path": "cortex/webphone"
+ 		},
+ 		"depends": {
+-			"acl": [ "luci-app-cortex" ]
++			"acl": [ "luci-app-cortex" ],
++			"fs": { "/usr/libexec/g2425g-voice/run": "executable" }
+ 		}
+ 	},
+ 	"admin/status/logs/events": {
+@@ -303,7 +304,8 @@
+ 			"path": "cortex/set/phone"
+ 		},
+ 		"depends": {
+-			"acl": [ "luci-app-cortex" ]
++			"acl": [ "luci-app-cortex" ],
++			"fs": { "/usr/libexec/g2425g-voice/run": "executable" }
+ 		}
+ 	},
+ 	"admin/settings/phone": {
+@@ -312,7 +314,8 @@
+ 			"path": "admin/settings/hardware/phone"
+ 		},
+ 		"depends": {
+-			"acl": [ "luci-app-cortex" ]
++			"acl": [ "luci-app-cortex" ],
++			"fs": { "/usr/libexec/g2425g-voice/run": "executable" }
+ 		}
+ 	},
+ 	"admin/settings/system": {
