@@ -1,7 +1,7 @@
-From 3b787db15846814bbb54f4db5f5c9230980226ef Mon Sep 17 00:00:00 2001
+From b67c6cf935878eecad904f0725c4eaee956c32ee Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Tue, 1 Dec 2026 02:55:22 +0530
-Subject: [PATCH 01/55] econet: en7528: enable the hardware watchdog
+Subject: [PATCH 01/57] econet: en7528: enable the hardware watchdog
 
 The EN7528 timer block has the same watchdog as the Airoha EN7581
 (timer 5, control bit 25, load value at 0x2c, reload at 0x38). Let

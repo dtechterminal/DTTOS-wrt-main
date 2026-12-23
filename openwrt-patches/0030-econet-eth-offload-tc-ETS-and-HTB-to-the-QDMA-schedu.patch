@@ -1,7 +1,7 @@
-From 3d2d4919eed332ffaf99772c2f073b8a84cf7e19 Mon Sep 17 00:00:00 2001
+From 18aded52c19f45eb0c62fdee9790e1fabbcf2dff Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Tue, 1 Dec 2026 22:13:32 +0530
-Subject: [PATCH 30/55] econet-eth: offload tc ETS and HTB to the QDMA
+Subject: [PATCH 30/57] econet-eth: offload tc ETS and HTB to the QDMA
  scheduler and rate limiters
 
 Patch 110 programs the per-channel QDMA scheduler (strict priority / WRR)

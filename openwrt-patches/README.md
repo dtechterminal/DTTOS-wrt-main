@@ -3,13 +3,13 @@
 The port's OpenWrt changes, exported from the local `nokia-g2425g` branch with
 `git format-patch`. They apply on top of upstream openwrt/openwrt `main` at:
 
-    dad8b7a1014e362f79dc80c8f76438d6b224a28b  (2026-12-22 system/selinux-policy: drop PKG_CPE_ID)
+    6940081090f51d46b54afe50891fa724056656e4  (2026-12-23 wifi-scripts: iwinfo: add the AICSemi AIC8800 family)
 
 To rebuild the tree:
 
     git clone https://github.com/openwrt/openwrt.git openwrt
     cd openwrt
-    git checkout -b nokia-g2425g dad8b7a1014e362f79dc80c8f76438d6b224a28b
+    git checkout -b nokia-g2425g 6940081090f51d46b54afe50891fa724056656e4
     git am ../openwrt-patches/*.patch
     ln -s ../configs/files files          # test overlay: early SSH, bootcount
     cp ../configs/feeds.conf feeds.conf   # feeds pinned to the tested revisions

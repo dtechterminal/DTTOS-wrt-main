@@ -1,7 +1,7 @@
-From 5eed3fa476df7df3116fb2495c6b10b5fa971ab6 Mon Sep 17 00:00:00 2001
+From 39023f3f64d559c64f50cc09160c1b1cc5e90205 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Tue, 1 Dec 2026 20:10:15 +0530
-Subject: [PATCH 24/55] econet: eip93: fix the crypto self-test failures on
+Subject: [PATCH 24/57] econet: eip93: fix the crypto self-test failures on
  EN7528
 
 With CONFIG_CRYPTO_SELFTESTS_FULL the EIP-93 driver failed ctr(aes),

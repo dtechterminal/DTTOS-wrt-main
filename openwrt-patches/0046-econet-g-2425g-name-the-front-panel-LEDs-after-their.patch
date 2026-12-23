@@ -1,7 +1,7 @@
-From eacc250fe0b1a34e3af1b97927f9ff62e4641558 Mon Sep 17 00:00:00 2001
+From 534ead314c5ceb67e632e3622ba0f6f1ff9ed7eb Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Fri, 4 Dec 2026 23:57:11 +0530
-Subject: [PATCH 46/55] econet: g-2425g: name the front-panel LEDs after their
+Subject: [PATCH 46/57] econet: g-2425g: name the front-panel LEDs after their
  labels
 
 The LED nodes followed the stock LED table, which had the meaning of

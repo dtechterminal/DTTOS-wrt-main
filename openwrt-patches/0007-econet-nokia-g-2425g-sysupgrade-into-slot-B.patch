@@ -1,7 +1,7 @@
-From 795f64bbecd61c1d17a7152f021169ecfb8c9aa4 Mon Sep 17 00:00:00 2001
+From 97d6c9bd7aabdbb6d31ed6a05d2ebd61dff91100 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Tue, 1 Dec 2026 06:44:25 +0530
-Subject: [PATCH 07/55] econet: nokia g-2425g: sysupgrade into slot B
+Subject: [PATCH 07/57] econet: nokia g-2425g: sysupgrade into slot B
 
 OpenWrt runs from slot B (image1): HDR2 kernel + stock bootram trailer in
 the first 7 MiB, UBI behind it. sysupgrade validates the new kernel and
