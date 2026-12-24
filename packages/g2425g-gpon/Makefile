@@ -32,6 +32,10 @@ PKG_RELEASE:=8
 PKG_LICENSE:=GPL-2.0-only GPL-2.0
 PKG_MAINTAINER:=Ankur Pandey <ankurpandeyvns@gmail.com>
 
+# where the modules are built: their exports go to the packages that depend on
+# them (the optics drivers use optical_frontend.ko)
+PKG_EXTMOD_SUBDIRS:=src
+
 include $(INCLUDE_DIR)/kernel.mk
 include $(INCLUDE_DIR)/package.mk
 
