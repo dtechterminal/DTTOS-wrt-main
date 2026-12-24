@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# EN7571 optics. Receive-only: en7571.ko.
+#
+# The transmitter is left out unless make is called with
+# EN7571_ALLOW_LASER_TRANSMIT=y, and then the module has another name:
+# en7571-laser.ko. No package and no image build does that; the package
+# Makefile passes "n" so that the environment cannot either.
+#
+# include/linux/optical_frontend.h is copied from package g2425g-gpon.
+ccflags-y += -I$(src)/include \
+	-DCONFIG_OPTICAL_FRONTEND_MODULE=1 \
+	-DCONFIG_OPTICAL_FRONTEND_HWMON_MODULE=1
+
+ifeq ($(EN7571_ALLOW_LASER_TRANSMIT),y)
+ccflags-y += -DEN7571_ALLOW_LASER_TRANSMIT
+obj-m += en7571-laser.o
+en7571-laser-y := en7571-main.o en7571-tx.o
+else
+obj-m += en7571.o
+en7571-y := en7571-main.o
+endif

@@ -1,0 +1,52 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later OR MIT */
+/*
+ * PROPOSAL, used by no build: what the Richerlink RH802W's device tree needs
+ * for the receive-only EN7571 driver. It belongs into that router's own
+ * repository (device/openwrt-patches), included at the end of
+ * en7528_richerlink_rh802w.dts. Not tested on hardware.
+ *
+ * It does not name GPIO 16, the transmit-disable pin: the board file keeps
+ * it reserved (gpio-reserved-ranges), and that has to stay. There is no
+ * "tx-disable-gpios" either; without it the transmitter code refuses to work
+ * even in the build that has it.
+ *
+ * The PON PHY and MAC are left out: their receive monitor insists on the
+ * Nokia's laser-off pin (GPIO 21) and must first learn about this board. See
+ * notes/research/en7570.md.
+ */
+
+/ {
+	sif_clock: sif-clock {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <20000000>;
+	};
+
+	sif0: i2c@1fbf8000 {
+		compatible = "airoha,en7523-i2c";
+		reg = <0x1fbf8000 0x100>;
+		clocks = <&sif_clock>;
+		clock-frequency = <100000>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		bosa: optical-frontend@70 {
+			compatible = "airoha,en7571";
+			reg = <0x70>;
+			#optical-frontend-cells = <0>;
+			nvmem-cells = <&laser_cal>;
+			nvmem-cell-names = "calibration";
+		};
+	};
+};
+
+/*
+ * The unit's optical calibration, read-only: stock copies these bytes to
+ * /tmp/7570_bob.conf (prolinecmd mt7570bob get). "reservearea_cells" is a
+ * label the board file still has to put on that partition's nvmem-layout.
+ */
+&reservearea_cells {
+	laser_cal: calibration@140477 {
+		reg = <0x140477 0xe1>;
+	};
+};
