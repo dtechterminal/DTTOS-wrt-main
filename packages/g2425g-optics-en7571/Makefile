@@ -23,7 +23,7 @@ include $(INCLUDE_DIR)/package.mk
 define KernelPackage/g2425g-optics-en7571
   SUBMENU:=Other modules
   TITLE:=EN7571 optics, receive-only
-  DEPENDS:=@TARGET_econet +kmod-g2425g-sif-i2c +kmod-g2425g-optics +kmod-hwmon-core
+  DEPENDS:=@TARGET_econet +kmod-g2425g-sif-i2c +kmod-g2425g-optical-frontend +kmod-hwmon-core
   FILES:=$(PKG_BUILD_DIR)/src/en7571.ko
 endef
 

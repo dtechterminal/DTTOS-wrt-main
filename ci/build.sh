@@ -531,7 +531,8 @@ check_rootfs() {
 
 # check_device_rootfs SQUASHFS: another device's image has its own overlay
 # files and none of the parts that would misfire on it: the files.drop list,
-# the Nokia flash tools, and the fibre and phone drivers (DROP_PACKAGES)
+# the Nokia flash tools, and the files its device.sh forbids (DROP_FILES: a
+# regular expression; without one no fibre and no phone driver may be there)
 check_device_rootfs() {
 	local list p
 	list=$("$OPENWRT_DIR/staging_dir/host/bin/unsquashfs4" -l -d '' "$1" | sed 's|^/||')
@@ -541,8 +542,9 @@ check_device_rootfs() {
 		[ "$p" != etc/rc.local ] || continue
 		! grep -qxF -- "$p" <<<"$list" || die "the image has /$p ($DEVICE files.drop)"
 	done <"$DEVICE_DIR/files.drop"
-	! grep -E '^usr/sbin/g2425g-(bootflag|kernelwrite)$|/(gpon-onu|gpon-rxmon|ux3320[a-z-]*|en7571[a-z-]*|phy-airoha-xpon[a-z0-9-]*|drv_tapi_dxs|slic-dxs[a-z0-9-]*)\.ko$|^usr/s?bin/(asterisk|omcid)$' <<<"$list" ||
-		die "the image has a G-2425G-only or fibre part (above)"
+	p=${DROP_FILES:-'/(gpon-onu|gpon-rxmon|ux3320[a-z-]*|en7571[a-z-]*|phy-airoha-xpon[a-z0-9-]*|drv_tapi_dxs|slic-dxs[a-z0-9-]*)\.ko$|^usr/s?bin/(asterisk|omcid)$'}
+	! grep -E "^usr/sbin/g2425g-(bootflag|kernelwrite)$|$p" <<<"$list" ||
+		die "the image has a part that $DEVICE must not have (above)"
 	# base-files is not rebuilt for a new CONFIG_TARGET_PREINIT_IP alone
 	p=$(sed -n 's/^CONFIG_TARGET_PREINIT_IP=//p' "$DEVICE_DIR/diffconfig")
 	"$OPENWRT_DIR/staging_dir/host/bin/unsquashfs4" -cat "$1" lib/preinit/00_preinit.conf | grep -qxF "pi_ip=$p" ||
