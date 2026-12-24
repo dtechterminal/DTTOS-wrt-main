@@ -2,6 +2,7 @@
 # G-2425G status LEDs, polled every 5 s:
 #   LINK     (green:pon)        on: GPON downstream locked   blink: searching
 #   AUTH     (green:auth)       on: ONU in O5                blink: O2-O4
+#   LOS      (red:los)          blink: the fibre is in use and has no light
 #   INTERNET (green:wan-online) on: a default route exists
 #   VOIP     (green:voip)       on: a SIP account is registered
 #   TEL1     (green:tel-1)      on: line ready  blink: off-hook or in a call
@@ -10,7 +11,9 @@
 # "led" section in /etc/config/system configures are left to /etc/init.d/led.
 # Other boards: an LED the board does not have is skipped, and the INTERNET
 # and phone LEDs fall back to the names the DASAN H660GM-A's device tree
-# gives them (green:wan, green:tel).
+# gives them (green:wan, green:tel). Without an AUTH LED the PON one tells the
+# registration (on: O5, blink: light but not registered), and with a LOS LED it
+# stays off while there is no light.
 # "g2425g-leds off" turns the LEDs below off once and exits (the init
 # script's stop).
 
@@ -23,7 +26,7 @@ NET=green:wan-online
 TEL=green:tel-1
 [ -d "$D/$NET" ] || NET=green:wan
 [ -d "$D/$TEL" ] || TEL=green:tel
-LEDS="green:pon green:auth $NET green:voip $TEL"
+LEDS="green:pon green:auth red:los $NET green:voip $TEL"
 # the phone's state, by the phone service's own rules (g2425g-voice)
 # VOIP/TEL1 follow the phone service's own rules (g2425g-voice 1.0-r20 and
 # later ship phone-state); without it both stay off
@@ -60,12 +63,13 @@ forget() {
 }
 
 gpon() {
-	local sync onu link=off auth=off
+	local sync onu nolight link=off auth=off los=off
 	[ -d "$D/green:pon" ] || return 0
 	json_init
 	json_load "$(ubus -t 2 call cortex.gpon status 2>/dev/null)" 2>/dev/null && {
 		json_get_var sync sync
 		json_get_var onu onu_state
+		json_get_var nolight los
 	}
 	case "$sync" in
 	locked) link=on ;;
@@ -75,8 +79,15 @@ gpon() {
 	O5) auth=on ;;
 	O2|O3|O4) auth=slow ;;
 	esac
+	# no sync at all: the fibre is not in use. jshn gives a JSON true as 1
+	[ -n "$sync" ] && [ "$nolight" = 1 ] && los=slow
+	if [ ! -d "$D/green:auth" ] && [ "$sync" = locked ]; then
+		[ "$onu" = O5 ] || link=slow
+	fi
+	[ -d "$D/red:los" ] && [ "$los" != off ] && link=off
 	led green:pon $link
 	led green:auth $auth
+	led red:los $los
 }
 
 internet() {

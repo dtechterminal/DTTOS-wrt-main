@@ -67,6 +67,9 @@ static void sample(void)
 	chip.reg[0x155] = v >> 8;
 }
 
+/* the monitor diode shows 97 uW: this many samples, -1 for good */
+static int mon_high;
+
 static void put(u16 reg, u8 v)
 {
 	CHECK(reg < sizeof(chip.reg));
@@ -100,7 +103,10 @@ static void put(u16 reg, u8 v)
 	}
 	if (reg == 0x20b && (v & 0x80)) {
 		chip.reg[0x20a] = 0x10;
-		chip.reg[0x209] = 0x40;
+		chip.reg[0x209] = mon_high ? 0x80 : 0x40;
+		if (mon_high > 0)
+			mon_high--;
+		chip.reg[0x20b] &= 0x7f;
 	}
 }
 
@@ -635,9 +641,17 @@ static void test_tx_run(void)
 	CHECK(!ops->soft_tx_disable(drv(), true));
 	CHECK(!(chip.reg[0x229] & 1) && !(chip.reg[0x13c] & 3) && !(chip.reg[0x14c] & 3));
 	CHECK(!ops->read_ddm(drv(), &d) && d.soft_tx_disable && d.tx_disable_pin);
+	cur = "light while the pin holds the laser off";
+	mon_high = 1;		/* one bad sample is asked again */
+	CHECK(!ops->read_ddm(drv(), &d) && d.tx_power_uw == 0 && !mon_high);
+	mon_high = -1;		/* light that stays is reported */
+	CHECK(!ops->read_ddm(drv(), &d) && d.tx_power_uw > 50);
+	mon_high = 0;
 	/* and again: starts from the unit's own current, not from the last one */
 	CHECK(!ops->soft_tx_disable(drv(), false) && ibias() == start);
 	pin_off = false;
+	mon_high = 1;		/* with the pin let go one sample counts */
+	CHECK(!ops->read_ddm(drv(), &d) && d.tx_power_uw > 50 && !mon_high);
 	CHECK(ops->soft_tx_disable(drv(), false) == -EPERM);
 	pin_off = true;
 	remove_drv();
