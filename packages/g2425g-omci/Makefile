@@ -16,7 +16,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=g2425g-omci
 PKG_VERSION:=0.1
-PKG_RELEASE:=18
+PKG_RELEASE:=19
 PKG_LICENSE:=GPL-2.0-only
 PKG_MAINTAINER:=Ankur Pandey <ankurpandeyvns@gmail.com>
 
@@ -37,11 +37,14 @@ define KernelPackage/g2425g-omci/description
  Not autoloaded.
 endef
 
+# The RH802W's images have no TR-069 client and no phone, so not the planner
+# that writes the OLT's service into /etc/config: option apply is 0 there
 define Package/g2425g-omci
   SECTION:=net
   CATEGORY:=Network
   TITLE:=G-2425G OMCI daemon (ITU-T G.988 ONU side, off by default)
-  DEPENDS:=@TARGET_econet +kmod-g2425g-omci +g2425g-cwmp +g2425g-voice +ucode +ucode-mod-fs +ucode-mod-uci +jsonfilter
+  DEPENDS:=@TARGET_econet +kmod-g2425g-omci \
+	+!TARGET_econet_en7528_DEVICE_richerlink_rh802w:g2425g-cwmp +!TARGET_econet_en7528_DEVICE_richerlink_rh802w:g2425g-voice +ucode +ucode-mod-fs +ucode-mod-uci +jsonfilter
 endef
 
 define Package/g2425g-omci/description

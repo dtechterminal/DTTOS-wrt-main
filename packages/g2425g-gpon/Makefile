@@ -28,7 +28,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=g2425g-gpon
 PKG_VERSION:=0.1
-PKG_RELEASE:=7
+PKG_RELEASE:=8
 PKG_LICENSE:=GPL-2.0-only GPL-2.0
 PKG_MAINTAINER:=Ankur Pandey <ankurpandeyvns@gmail.com>
 
@@ -47,17 +47,27 @@ define KernelPackage/g2425g-sif-i2c/description
  optics controller on the Nokia G-2425G. Not autoloaded.
 endef
 
+define KernelPackage/g2425g-optical-frontend
+  SUBMENU:=Other modules
+  TITLE:=Optical frontend class (GPON optics drivers)
+  DEPENDS:=@TARGET_econet +kmod-hwmon-core
+  FILES:=$(PKG_BUILD_DIR)/src/optical_frontend.ko
+endef
+
+define KernelPackage/g2425g-optical-frontend/description
+ What the optics drivers (UX3320, EN7571) register with and the PON PHY and
+ MAC drivers read them through. Not autoloaded.
+endef
+
 define KernelPackage/g2425g-optics
   SUBMENU:=Other modules
   TITLE:=UX3320 optics, read-only (G-2425G GPON RX-only)
-  DEPENDS:=+kmod-g2425g-sif-i2c +kmod-hwmon-core
-  FILES:= \
-	$(PKG_BUILD_DIR)/src/optical_frontend.ko \
-	$(PKG_BUILD_DIR)/src/ux3320.ko
+  DEPENDS:=+kmod-g2425g-sif-i2c +kmod-g2425g-optical-frontend +kmod-hwmon-core
+  FILES:=$(PKG_BUILD_DIR)/src/ux3320.ko
 endef
 
 define KernelPackage/g2425g-optics/description
- Optical frontend class and a read-only UX3320 driver (B1 or S0): chip ID, DDM
+ A read-only UX3320 driver (B1 or S0): chip ID, DDM
  (temperature, supply, RX power), LOS and TX-disable state. Its only writes
  are the bank selector, the stock soft-TX-disable value 0x42 for 0x6e, and
  (rx_init) the receive-side volatile registers: the bank 6 APD table and
@@ -142,6 +152,7 @@ exit 0
 endef
 
 $(eval $(call KernelPackage,g2425g-sif-i2c))
+$(eval $(call KernelPackage,g2425g-optical-frontend))
 $(eval $(call KernelPackage,g2425g-optics))
 $(eval $(call KernelPackage,g2425g-pon-phy))
 $(eval $(call KernelPackage,g2425g-gpon-rxmon))

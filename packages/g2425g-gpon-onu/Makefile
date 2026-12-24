@@ -28,7 +28,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=g2425g-gpon-onu
 PKG_VERSION:=0.1
-PKG_RELEASE:=20
+PKG_RELEASE:=21
 PKG_LICENSE:=GPL-2.0-only
 PKG_MAINTAINER:=Ankur Pandey <ankurpandeyvns@gmail.com>
 
@@ -52,7 +52,7 @@ endef
 define KernelPackage/g2425g-onu-optics-en7571
   SUBMENU:=Other modules
   TITLE:=EN7571 optics for the GPON ONU variant (RH802W)
-  DEPENDS:=@TARGET_econet +kmod-g2425g-sif-i2c +kmod-g2425g-optics +kmod-hwmon-core
+  DEPENDS:=@TARGET_econet +kmod-g2425g-sif-i2c +kmod-g2425g-optical-frontend +kmod-hwmon-core
   FILES:=$(PKG_BUILD_DIR)/src/en7571-laser.ko
 endef
 
@@ -100,14 +100,16 @@ define Package/g2425g-gpon-onu
   SECTION:=utils
   CATEGORY:=Utilities
   TITLE:=Nokia G-2425G GPON ONU (transmit) helper
-  DEPENDS:=@TARGET_econet +kmod-g2425g-gpon-onu +kmod-g2425g-onu-optics +g2425g-gpon +g2425g-omci
+  DEPENDS:=@TARGET_econet +kmod-g2425g-gpon-onu +g2425g-gpon +g2425g-omci \
+	+!TARGET_econet_en7528_DEVICE_richerlink_rh802w:kmod-g2425g-onu-optics \
+	+TARGET_econet_en7528_DEVICE_richerlink_rh802w:kmod-g2425g-onu-optics-en7571
   PKGARCH:=all
 endef
 
 define Package/g2425g-gpon-onu/description
  /usr/sbin/g2425g-gpon-onu loads the ONU modules by hand, runs the dark
  test, arms and disarms the transmitter and prints status. It refuses to
- arm unless GPIO21 is driven high and downstream is in sync.
+ arm unless the TX_DISABLE GPIO is driven high and downstream is in sync.
 endef
 
 define Build/Prepare
