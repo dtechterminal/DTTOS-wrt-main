@@ -541,8 +541,8 @@ check_device_rootfs() {
 		[ "$p" != etc/rc.local ] || continue
 		! grep -qxF -- "$p" <<<"$list" || die "the image has /$p ($DEVICE files.drop)"
 	done <"$DEVICE_DIR/files.drop"
-	! grep -E '^usr/sbin/g2425g-(bootflag|kernelwrite)$|/(gpon-onu|gpon-rxmon|ux3320[a-z-]*|phy-airoha-xpon[a-z0-9-]*|drv_tapi_dxs|slic-dxs[a-z0-9-]*)\.ko$|^usr/s?bin/(asterisk|omcid)$' <<<"$list" ||
-		die "the image has a G-2425G-only part (above)"
+	! grep -E '^usr/sbin/g2425g-(bootflag|kernelwrite)$|/(gpon-onu|gpon-rxmon|ux3320[a-z-]*|en7571[a-z-]*|phy-airoha-xpon[a-z0-9-]*|drv_tapi_dxs|slic-dxs[a-z0-9-]*)\.ko$|^usr/s?bin/(asterisk|omcid)$' <<<"$list" ||
+		die "the image has a G-2425G-only or fibre part (above)"
 	# base-files is not rebuilt for a new CONFIG_TARGET_PREINIT_IP alone
 	p=$(sed -n 's/^CONFIG_TARGET_PREINIT_IP=//p' "$DEVICE_DIR/diffconfig")
 	"$OPENWRT_DIR/staging_dir/host/bin/unsquashfs4" -cat "$1" lib/preinit/00_preinit.conf | grep -qxF "pi_ip=$p" ||

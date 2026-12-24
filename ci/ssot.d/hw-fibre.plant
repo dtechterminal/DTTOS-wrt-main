@@ -13,3 +13,5 @@ chip_id() { sed -n 's/^chip_id=//p' /sys/bus/i2c/drivers/ux3320*/*/status 2>/dev
 		let st = match(f, /^image[0-9]$/) ? fs.lstat(`${dir}/${f}`) : null;
 let base = (w?.device && !match(w.device, /^@/)) ? split(w.device, '.')[0] : null;
 					vid: type(w.vid) == 'int' && w.vid >= 1 && w.vid <= 4094 ? w.vid : null,
+insmod en7571-laser.ko laser_unlock=1
+			tx-disable-gpios = <&gpio0 16 GPIO_ACTIVE_HIGH>;
