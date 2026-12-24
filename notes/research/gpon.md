@@ -1120,7 +1120,14 @@ asked for 41.
 gpon-onu r11: `o3_phy_oper=0` (auto, new default) keeps state 3 for the first O3. After an O3
 window ends at TO1 with SN responses sent but no ONU-ID, it uses the other state for the next O3
 window. It stays on the one that got an ONU-ID. `2` and `3` fix the choice. Status:
-`o3_preamble=ranged|preranged`, `o3_preamble_switches`. Not yet tested on the other OLT type.
+`o3_preamble=ranged|preranged`, `o3_preamble_switches`.
+
+**Confirmed on that OLT type on 2026-12-24** (delimiter 0xab5983, options 0x20, lengths 70/25),
+with a Richerlink RH802W on Hathway: no answer to state 3, Assign_ONU-ID at once with state 2. On
+that board the automatic choice therefore starts with state 2; the Nokia still starts with 3.
+This OLT also deactivates the ONU once after O5 and wants it back within 2 s (`en7570.md` 10,
+module option `standby_ms`). Not tested on a Nokia; the reporters of #75 and #77 could try
+`standby_ms=7000`.
 
 
 ### 13.5 MAC interrupt bits in stock, and TX late start (2026-12-19, issue #89)

@@ -53,6 +53,7 @@ static inline enum en7571_chip en7571_identify(u8 id, u8 rev)
 #define EN7571_REG_ADC_SAMPLE	0x154	/* 16 bits */
 #define EN7571_REG_TX_STAT	0x169	/* bit 2: rogue ONU, bit 3: light sent */
 #define EN7571_TX_ROGUE		0x04
+#define EN7571_TX_ROGUE		0x04	/* the chip saw light outside its bursts, latched */
 #define EN7571_TX_SD		0x08
 #define EN7571_REG_LOOP		0x229	/* bit 0: laser power loop runs */
 #define EN7571_LOOP_RUN		0x01

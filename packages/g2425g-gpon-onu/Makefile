@@ -58,8 +58,8 @@ endef
 
 define KernelPackage/g2425g-onu-optics-en7571/description
  EN7571 driver for the transmit-capable ONU: receiver, readings, and the
- laser set-up from the unit's own calibration. It works only with
- laser_unlock=1, on a board whose transmit-disable pin it knows, and sets
+ laser set-up from the unit's own calibration. It works only when the
+ module option laser_unlock is given, on a board whose transmit-disable pin it knows, and sets
  the laser up only while that pin holds it off. Exclusive with en7571.ko.
  Not autoloaded.
 endef

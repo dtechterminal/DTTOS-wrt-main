@@ -66,7 +66,23 @@ eq(s.rx_power_dbm, -29.09, 'rx_power_dbm');
 eq(s.tx_power_dbm, null, 'no tx power without the ONU driver');
 eq([ s.build, s.onu, s.service, s.provider_wan ], [ 'rx-only', null, null, null ], 'rx-only build');
 
+/* the Richerlink RH802W: its own GPIO and optics over the same include */
+clean();
+put('/lib/g2425g/gpon.sh', fs.readfile(include));
+put('/lib/g2425g/gpon-rh802w.sh', fs.readfile(replace(include, /gpon\.sh$/, 'gpon-rh802w.sh')));
+put('/tmp/sysinfo/board_name', 'richerlink,rh802w\n');
+put('/proc/modules', 'i2c_en7528_sif 1 0 - Live 0x0\nen7571_laser 1 0 - Live 0x0\ngpon_onu 1 0 - Live 0x0\n');
+put('/sys/kernel/debug/gpio', ' gpio-16  (   |tx-disable   ) out hi\n gpio-21  (  |x ) in lo\n');
+put('/sys/bus/i2c/drivers/en7571-laser/0-0070/status', 'driver=en7571 0.1\ncalibration=1\nrx_power_nw=10000\nrx_los=0\ntx_enabled=0\nbias_ua=0\n');
+put(ONU, 'driver=gpon-onu 0.1-onu\nstate=O5\nlaser=on\nsynced=1\ntx_power_uw=1585\n');
+s = status();
+eq(s.tx_disable.gpio21, 'asserted', 'RH802W: GPIO 16');
+eq([ s.loaded.optics, s.modules.en7571_laser, s.modules.ux3320_onu ], [ true, true, null ], 'RH802W: modules');
+eq([ s.rx_power_dbm, s.tx_power_dbm, s.ddm_calibrated, s.drivers.ux3320, s.onu_state ], [ -20.0, 2.0, true, null, 'O5' ], 'RH802W: readings');
+
 /* TX_DISABLE not driven high; no optics reading */
+clean();
+put('/lib/g2425g/gpon.sh', fs.readfile(include));
 put('/sys/kernel/debug/gpio', ' gpio-21  (   |tx-disable   ) out lo\n');
 put(RX, 'driver=ux3320 0.1-rx\nrx_power_nw=0\n');
 s = status();

@@ -26,6 +26,16 @@
  *     must see no light and no burst counter may move. This catches an
  *     inverted or stuck burst enable.
  *
+ * Standby (standby_ms, off by default): some OLTs deactivate an ONU they
+ * have just identified and provision it only if it is back within about two
+ * seconds, as stock is, which leaves the laser path released all the time.
+ * So a Deactivate_ONU-ID from O5 may keep the path released in O2 for that
+ * long: upstream sending stops at once (MAC O2, MPI TX stopped, PHY
+ * formatter off), and the next Upstream_Overhead goes straight to O3. The
+ * path passed the dark check when it was released; in standby any burst,
+ * light or fault halts, and it ends in the normal laser off and disarm
+ * after standby_ms, or at the fourth Deactivate without a minute in O5.
+ *
  * Laser off at once (and disarm) on: loss of downstream sync, O2/O1 entry,
  * TO1 expiry, Deactivate_ONU-ID, watchdog expiry, disarm, module unload.
  * Laser off and HALT (sticky) on: O7, rogue indications (upstream counters
@@ -106,6 +116,8 @@ struct onu_params {
 	u32 dark_live_ms;	/* dark check at every O2 -> O3 on the PON */
 	bool require_dark_test;	/* arm only after a passed dark test */
 	enum onu_o3_preamble o3_preamble;
+	bool o3_auto_preranged;	/* ONU_O3_PRE_AUTO starts with the O3/O4 length */
+	u32 standby_ms;		/* fast return after a Deactivate in O5, 0: none */
 };
 
 /* One poll's worth of hardware state, filled by the glue. */
@@ -182,6 +194,8 @@ struct onu_hw_ops {
 	/* data T-CONT: >= 0 slot (upstream channel) or negative error */
 	int (*alloc_id)(void *hw, u16 alloc_id, bool allocate);
 	int (*read_bip)(void *hw, u32 *count);
+	/* received PLOAM messages the controller has not been given yet */
+	u32 (*ploam_pending)(void *hw);
 	/* human-readable event for the log; never carries identity */
 	void (*event)(void *hw, bool crit, const char *msg);
 };
@@ -212,6 +226,12 @@ struct onu_ctl {
 
 	/* laser */
 	bool laser_on;
+	bool standby;		/* laser path released, nothing sent, O2 */
+	bool standby_base;	/* sb_* hold the counters at rest */
+	u64 standby_at;
+	u32 standby_count;	/* in a row, without a minute in O5 */
+	u32 sb_mac, sb_phy;
+	u64 o5_at;
 	bool tx_window_valid;
 	u64 tx_window_start;	/* first laser-on of this arm */
 	u64 laser_on_at, laser_off_at;
@@ -265,6 +285,7 @@ struct onu_ctl {
 	bool in_set_overhead;
 	bool o3_preranged;	/* the next/current O3 sends the O3/O4 preamble */
 	u32 o3_sn_base;		/* sn_responses at O3 entry */
+	u32 stale_rx;		/* messages received before the current O3 */
 	u32 o3_preamble_switches;
 
 	/* counters (no payloads) */

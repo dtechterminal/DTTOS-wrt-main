@@ -28,11 +28,25 @@ GPON_NETDEV=pon0
 GPON_RX_MODULES="i2c-en7528-sif optical_frontend ux3320 phy-airoha-xpon phy-airoha-xpon-en7528 gpon-rxmon"
 GPON_ONU_MODULES="ux3320-onu phy-airoha-xpon-onu phy-airoha-xpon-en7528-onu gpon-onu"
 
-# GPIO21 must be an output driven high: CTRL1 bit 10 (pin 21 output), OE and DATA bit 21.
+# the transmit-capable optics: the module, its options, and the line of its
+# status that says the laser is held off. GPON_RXINIT: 1 = the receive-only
+# stack goes first and writes the optics' receive init
+GPON_ONU_OPTICS=ux3320-onu
+GPON_ONU_OPTICS_OPTS=
+GPON_ONU_OPTICS_READY="soft_tx_disable=1"
+GPON_RXINIT=1
+
+# a board with other optics: its own values over the ones above
+case "$(cat /tmp/sysinfo/board_name 2>/dev/null)" in
+richerlink,rh802w) . /lib/g2425g/gpon-rh802w.sh ;;
+esac
+
+# The TX_DISABLE GPIO must be an output driven high: in CTRL1 (pins 16 to 31)
+# bit 2 * (GPIO - 16), in OE and DATA bit GPIO.
 txdis_gpio_ok() {
-	local ctrl1 oe data
+	local ctrl1 oe data dir=$((1 << (2 * (GPON_TXDIS_GPIO - 16)))) bit=$((1 << GPON_TXDIS_GPIO))
 	ctrl1=$(devmem 0x1fbf0220 32) && oe=$(devmem 0x1fbf0214 32) && data=$(devmem 0x1fbf0204 32) || return 1
-	[ $(( ctrl1 & 0x400 )) -ne 0 ] && [ $(( oe & 0x200000 )) -ne 0 ] && [ $(( data & 0x200000 )) -ne 0 ]
+	[ $(( ctrl1 & dir )) -ne 0 ] && [ $(( oe & bit )) -ne 0 ] && [ $(( data & bit )) -ne 0 ]
 }
 
 # gpon_unload_order MODULES...: their /proc/modules names, last first

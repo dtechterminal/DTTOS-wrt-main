@@ -678,12 +678,16 @@ static int en7571_optics_read_ddm(void *chip, struct onu_optics_ddm *d)
 	ret = ret ?: en7571_read(priv, EN7571_REG_LOS, &los, 1);
 	if (ret)
 		goto out;
-	c->status = l.safe;
-	c->tx_fault = l.safe & EN7571_SAFE_TX_FAULT;
+	c->status = l.stat << 8 | l.safe;
 	c->rx_los = los & EN7571_LOS;
 	c->bias_ua = en7571_bias_ua(l.ibias);
 	c->soft_tx_disable = !en7571_tx_is_on(priv->tx);
 	c->tx_disable_pin = en7571_tx_held_off(priv->tx);
+	/* The latch is always set while the pin holds the laser off (seen on
+	 * the RH802W; clearing it does nothing then). Stock clears it right
+	 * after it lets the pin go: from there on it is a fault. */
+	c->tx_fault = !c->tx_disable_pin && ((l.safe & EN7571_SAFE_TX_FAULT) ||
+					     (l.stat & EN7571_TX_ROGUE));
 	c->data_not_ready = !priv->ddm_on;
 	ret = en7571_tx_power(priv->tx, priv->cal, &uw);
 	if (ret == -ENODATA)

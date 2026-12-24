@@ -5,12 +5,14 @@
 //     build:        "rx-only",
 //     laser:        "off (RX-only build)",
 //     tx_disable:   { gpio21: "asserted" | "not-asserted" | "unknown",
+//                     // gpio21: the board's TX_DISABLE GPIO (RH802W: 16)
 //                     optics_pin: true | false | null,     // UX3320 A2 0x6e bit 7 (pin sense;
 //                                                          //  reads 0 while the chip is unconfigured)
 //                     optics_soft: true | false | null,    // A2 0x6e bit 6, soft TX disable
 //                     optics_tx_enabled: true | false | null }, // neither bit set
 //     loaded:       { i2c, optics, phy, mac },              // booleans
-//     drivers:      { ux3320: "0.1-rx" | null, "gpon-rxmon": "0.1-rx" | null },
+//     drivers:      { ux3320: "0.1-rx" | null (none, or other optics),
+//                     "gpon-rxmon": "0.1-rx" | null },
 //     rx_power_dbm: number | null,  rx_power_uw: number | null,
 //     tx_power_dbm: number | null,  // the laser's output, with gpon-onu bound
 //     temperature_c: number | null, voltage_v: number | null,
@@ -54,6 +56,7 @@ import { readfile, glob, access } from 'fs';
 import { log } from 'math';
 
 const GPON_SH = '/lib/g2425g/gpon.sh';
+const GPON_RH802W_SH = '/lib/g2425g/gpon-rh802w.sh';
 /* 802.1Q VLAN IDs a provider service can use */
 const VID_MIN = 1, VID_MAX = 4094;
 
@@ -69,8 +72,12 @@ function dbm(nw) {
 /* the include's NAME=value lines (GPON_*); lists split on spaces */
 function facts() {
 	const o = {};
+	let text = readfile(GPON_SH) ?? '';
 
-	for (let l in split(readfile(GPON_SH) ?? '', '\n')) {
+	/* the include sources the board's own values the same way */
+	if (trim(readfile('/tmp/sysinfo/board_name') ?? '') == 'richerlink,rh802w')
+		text += '\n' + (readfile(GPON_RH802W_SH) ?? '');
+	for (let l in split(text, '\n')) {
 		const m = match(l, /^(GPON_[A-Z0-9_]+)=(.*)$/);
 
 		if (m)
@@ -164,12 +171,12 @@ const methods = {
 				},
 				loaded: {
 					i2c: loaded(mods, 'i2c_en7528_sif'),
-					optics: loaded(mods, 'ux3320') || loaded(mods, 'ux3320_onu'),
+					optics: loaded(mods, 'ux3320') || loaded(mods, replace(g.GPON_ONU_OPTICS ?? 'ux3320_onu', /-/g, '_')),
 					phy: loaded(mods, 'phy_airoha_xpon_en7528') || loaded(mods, 'phy_airoha_xpon_en7528_onu'),
 					mac: !!(rx && rx.mac_state != 'off')
 				},
 				drivers: {
-					ux3320: ux ? replace(ux.driver ?? '', /^ux3320 /, '') : null,
+					ux3320: ux && match(ux.driver ?? '', /^ux3320 /) ? replace(ux.driver, /^ux3320 /, '') : null,
 					'gpon-rxmon': rx ? replace(rx.driver ?? '', /^gpon-rxmon /, '') : null
 				},
 				rx_power_dbm: null, rx_power_uw: null, tx_power_dbm: null,
@@ -194,7 +201,7 @@ const methods = {
 				}
 				out.temperature_c = mc != null ? mc / 1000 : null;
 				out.voltage_v = uv != null ? uv / 1e6 : null;
-				out.ddm_calibrated = ux.calibration_loaded == '1';
+				out.ddm_calibrated = (ux.calibration_loaded ?? ux.calibration) == '1';
 			}
 
 			if (rx) {
@@ -246,7 +253,7 @@ const methods = {
 				out.onu = {
 					state: os, onu_id: os == 'O5' || os == 'O4' ? num(onu.onu_id) : null,
 					armed: onu.armed == '1', laser: onu.laser == 'on',
-					tx_power_uw: ux ? num(ux.tx_power_uw) : null, bias_ua: ux ? num(ux.bias_ua) : null,
+					tx_power_uw: ux ? num(ux.tx_power_uw ?? onu.tx_power_uw) : null, bias_ua: ux ? num(ux.bias_ua) : null,
 					omci: { rx: num(onu.dp_rx_omci), tx: num(onu.dp_tx) },
 					data: { rx: num(onu.dp_rx_data), tx: num(onu.dp_tx_data), tx_drop: num(onu.dp_tx_drop) },
 					alloc_ids: num(onu.alloc_ids),

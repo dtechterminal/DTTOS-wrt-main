@@ -26,6 +26,7 @@ fake() {
 	sed -e "s#> /dev/kmsg#>> $F/trace#g" \
 		-e "s#/sys/#$F/sys/#g" -e "s#/proc/modules#$F/modules#g" -e "s#/proc/mtd#$F/mtd#g" \
 		-e "s#/lib/g2425g/#$B/lib/#g" -e "s#/usr/sbin/#$B/#g" -e "s#/etc/init.d/#$B/#g" \
+		-e "s#/tmp/sysinfo/#$F/sysinfo/#g" \
 		-e "s#/var/run/#$F/run/#g" -e "s#exec sleep 2147483647#exit 0#g" "$1" > "$2"
 }
 
@@ -35,6 +36,7 @@ fake "$onu/files/g2425g-gpon-onu.sh" "$B/g2425g-gpon-onu"
 fake "$onu/files/g2425g-fibre.sh" "$B/g2425g-fibre"
 fake "$onu/files/g2425g-fibre.init" "$tmp/fibre.init"
 [ -f "$pkg/files/gpon.sh" ] && fake "$pkg/files/gpon.sh" "$B/lib/gpon.sh"
+fake "$pkg/files/gpon-rh802w.sh" "$B/lib/gpon-rh802w.sh"
 printf '#!/bin/sh\necho "omci $*" >> %s/trace\n' "$F" > "$B/g2425g-omci"
 
 # stubs every script gets (sourced before it)
@@ -68,6 +70,8 @@ insmod() {
 		: > "$F/sys/bus/i2c/drivers/ux3320b1/0-0050/rx_ctrl" ;;
 	ux3320_onu) status_file "$F/sys/bus/i2c/drivers/ux3320-onu/0-0050" driver='ux3320 0.2-onu' \
 		chip_id=UX3320S0 soft_tx_disable=1 tx_enabled=0 ;;
+	en7571_laser) status_file "$F/sys/bus/i2c/drivers/en7571-laser/0-0070" driver='en7571 0.1' \
+		tx_enabled=0 laser_programmed=0 laser_released=0 laser_held_off="${LASER_HELD:-1}" ;;
 	gpon_rxmon) status_file "$F/sys/bus/platform/drivers/gpon-rxmon/1fb64000.pon" driver='gpon-rxmon 0.1-rx' sync=0 ;;
 	gpon_onu) mkdir -p "$F/sys/bus/platform/drivers/gpon-onu/module"
 		status_file "$F/sys/bus/platform/drivers/gpon-onu/1fb64000.pon" state=O2 laser=off \
@@ -83,6 +87,7 @@ rmmod() {
 	case $1 in
 	ux3320) rm -rf "$F/sys/bus/i2c/drivers/ux3320b1" ;;
 	ux3320_onu) rm -rf "$F/sys/bus/i2c/drivers/ux3320-onu" ;;
+	en7571_laser) rm -rf "$F/sys/bus/i2c/drivers/en7571-laser" ;;
 	gpon_rxmon) rm -rf "$F/sys/bus/platform/drivers/gpon-rxmon" ;;
 	gpon_onu) rm -rf "$F/sys/bus/platform/drivers/gpon-onu" ;;
 	esac
@@ -116,6 +121,7 @@ run() {
 		rm -rf "$F"
 		mkdir -p "$F/sys/kernel/debug" "$F/run"
 		: > "$F/modules"
+		[ -z "$BOARD" ] || { mkdir -p "$F/sysinfo"; echo "$BOARD" > "$F/sysinfo/board_name"; }
 		printf ' gpio-21  (                    |tx-disable          ) out hi\n' > "$F/sys/kernel/debug/gpio"
 	fi
 	: > "$F/trace"
@@ -185,6 +191,17 @@ printf '3 00 01\n' > "$tmp/rxinit/bank3.txt"
 RXINIT_DIR=$tmp/rxinit MAX_SLEEPS=6 run fibre-cold g2425g-fibre
 RXINIT_DIR=$tmp/rxinit ONU_HALTED=1 run fibre-halted g2425g-fibre
 RXINIT_DIR=$tmp/rxinit ONU_SYNCED=0 MAX_SLEEPS=6 run fibre-no-signal g2425g-fibre
+
+# the Richerlink RH802W: GPIO 16 and the EN7571, with no receive init; the
+# fibre service loads everything from nothing
+export BOARD=richerlink,rh802w GPIO_CTRL1=0x1 GPIO_BITS=0x10000
+run rh802w-onu-load g2425g-gpon-onu load
+KEEP=1 run rh802w-onu-arm g2425g-gpon-onu arm
+KEEP=1 run rh802w-onu-unload g2425g-gpon-onu unload
+GPIO_BITS=0x200000 run rh802w-gpio-low g2425g-gpon-onu load
+LASER_HELD=0 run rh802w-not-held-off g2425g-gpon-onu load
+MAX_SLEEPS=6 run rh802w-fibre-cold g2425g-fibre
+unset BOARD GPIO_CTRL1 GPIO_BITS
 
 # without the include every tool stops before it touches anything
 if [ -f "$B/lib/gpon.sh" ]; then

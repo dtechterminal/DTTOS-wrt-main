@@ -1,0 +1,42 @@
+== trace
+modprobe g2425g-omci
+devmem 0x1fbf0220 32
+devmem 0x1fbf0214 32
+devmem 0x1fbf0204 32
+gpon-onu-step: insmod i2c-en7528-sif 
+insmod i2c-en7528-sif 
+gpon-onu-step: insmod optical_frontend 
+insmod optical_frontend 
+devmem 0x1fbf0220 32
+devmem 0x1fbf0214 32
+devmem 0x1fbf0204 32
+gpon-onu-step: insmod en7571-laser laser_unlock=1
+insmod en7571-laser laser_unlock=1
+gpon-onu-step: insmod phy-airoha-xpon-onu pon_pinmux=1
+insmod phy-airoha-xpon-onu pon_pinmux=1
+gpon-onu-step: insmod phy-airoha-xpon-en7528-onu 
+insmod phy-airoha-xpon-en7528-onu 
+devmem 0x1fbf0220 32
+devmem 0x1fbf0214 32
+devmem 0x1fbf0204 32
+gpon-onu-step: insmod gpon-onu 
+insmod gpon-onu 
+devmem 0x1fbf0220 32
+devmem 0x1fbf0214 32
+devmem 0x1fbf0204 32
+gpon-onu-step: disarm
+devmem 0x1fbf0220 32
+devmem 0x1fbf0214 32
+devmem 0x1fbf0204 32
+logger -t g2425g-fibre ONU identity: ri
+ip link set pon0 up
+omci running
+logger -t g2425g-fibre not registered (O2), re-arming (attempt 2)
+logger -t g2425g-fibre not registered (O2), re-arming (attempt 3)
+logger -t g2425g-fibre not registered (O2), re-arming (attempt 4)
+logger -t g2425g-fibre not registered (O2), re-arming (attempt 5)
+logger -t g2425g-fibre not registered (O2), re-arming (attempt 6)
+logger -t g2425g-fibre not registered (O2), re-arming (attempt 7)
+(stopped after 7 sleeps)
+== output
+== exit 0

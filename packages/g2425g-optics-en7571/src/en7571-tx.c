@@ -415,7 +415,9 @@ int en7571_tx_program(struct en7571_tx *tx, const u32 *cal)
 	tx->cal_imod = imod;
 	tx->cal_pav = pav;
 	tx->programmed = !ret;
-	return ret;
+	/* as stock's start-up; the fault latch stays set as long as the pin
+	 * holds the laser off, so gpon-onu.ko has it cleared again after that */
+	return ret ?: en7571_tx_clear_latches(tx);
 }
 
 /* stock en7571_RogueONU_clear(), en7571_safe_circuit_reset() */
@@ -470,7 +472,8 @@ static int tx_dac(struct en7571_tx *tx, u16 reg, u16 old, u16 val)
  */
 int en7571_tx_go(struct en7571_tx *tx)
 {
-	int ret = tx_allowed_dark(tx);
+	int ret = tx_allowed_dark(tx), i;
+	u32 adc = 0;
 	s32 ibias;
 
 	if (ret)
@@ -485,6 +488,22 @@ int en7571_tx_go(struct en7571_tx *tx)
 	ret = ret ?: tx_open_loop(tx, true);
 	ret = ret ?: en7571_tx_clear_latches(tx);
 	ret = ret ?: tx_bits(tx, TX_LOOP_RUN, 0x01, 0x01);
+	if (ret) {
+		en7571_tx_off(tx);
+		return ret;
+	}
+	/*
+	 * The monitor diode's reading is a held level that only bursts renew:
+	 * after a session it takes seconds to run down. Wait for that with the
+	 * pin still off, so that what is measured from here on is new light.
+	 */
+	for (i = 0; !ret && i < 100; i++) {
+		ret = tx_pwradc(tx, &adc);
+		if (ret == -ENODATA)
+			ret = 0;
+		else if (!ret && adc <= tx->zero)
+			break;
+	}
 	if (ret) {
 		en7571_tx_off(tx);
 		return ret;
