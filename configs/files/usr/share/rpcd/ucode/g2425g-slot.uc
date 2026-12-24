@@ -220,7 +220,11 @@ const methods = {
 
 			res.rebooting = false;
 			if (res.ok && !res.dry_run) {
-				system('start-stop-daemon -S -b -x /bin/sh -- -c "sleep 3; exec /sbin/reboot"');
+				/* in 3 seconds, so that this answer gets out. Not
+				   "-x /bin/sh": start-stop-daemon starts nothing when
+				   the program already runs, and shell services do
+				   (g2425g-leds) */
+				system('start-stop-daemon -S -b -x /sbin/reboot -- -d 3');
 				res.rebooting = true;
 			}
 
