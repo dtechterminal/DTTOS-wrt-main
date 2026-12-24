@@ -37,7 +37,7 @@ static void ctl_halt(struct onu_ctl *c, const char *why);
 /*
  * The one laser-off path. Always commands the hardware (also when the
  * controller already believes the laser is off), so every abnormal event
- * re-asserts GPIO21 and the soft TX disable.
+ * re-asserts the TX_DISABLE pin and the soft TX disable.
  */
 static void ctl_laser_off(struct onu_ctl *c, const char *why)
 {
@@ -55,7 +55,7 @@ static void ctl_laser_off(struct onu_ctl *c, const char *why)
 	c->on_base_valid = false;
 	c->sent_off_polls = 0;
 	if (ret && !c->halted)
-		ctl_halt(c, "laser-off readback failed (GPIO21 or optics)");
+		ctl_halt(c, "laser-off readback failed (TX_DISABLE pin or optics)");
 }
 
 static void ctl_halt(struct onu_ctl *c, const char *why)
@@ -684,7 +684,7 @@ static void ctl_check_mac(struct onu_ctl *c, const struct onu_readings *r)
 		}
 		/*
 		 * An upstream-sent status bit alone, with the burst counters
-		 * standing still, is not light: GPIO21, the soft TX disable
+		 * standing still, is not light: the TX_DISABLE pin, the soft TX disable
 		 * and MPI TX are checked on their own. One such read just
 		 * after the settle time halted an ONU that had just been
 		 * disarmed (issue #77). Halt when the MAC raises it on
@@ -840,11 +840,11 @@ void onu_ctl_tick(struct onu_ctl *c, const struct onu_readings *r)
 	/* 2. the hardware must be in the commanded state */
 	if (r->gpio_valid) {
 		if (!c->laser_on && !r->txdis_high) {
-			ctl_halt(c, "GPIO21 not driven high while the laser is off");
+			ctl_halt(c, "TX_DISABLE pin not driven high while the laser is off");
 			return;
 		}
 		if (c->laser_on && r->txdis_high) {
-			ctl_halt(c, "GPIO21 high while the laser should be on");
+			ctl_halt(c, "TX_DISABLE pin high while the laser should be on");
 			return;
 		}
 	}

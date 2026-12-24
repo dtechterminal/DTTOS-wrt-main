@@ -13,6 +13,7 @@
 #include "../src/en7571-tx.c"
 #endif
 
+#define max(a, b) ((a) > (b) ? (a) : (b))
 static int checks, failures;
 static const char *cur = "";
 #define CHECK(c) do { checks++; if (!(c)) { failures++; \
@@ -29,13 +30,14 @@ static struct {
 	int writes, fail_after;	/* fail_after: I2C dies after n transfers */
 	u32 vref, light;	/* RSSI zero, and what the light takes off it */
 	bool stuck_adc;
-	int gpio_asked, gpio_sets, write_seq, pin_low_at, loop_on_at;
-	bool dark_when_written;
+	int write_seq, loop_on_at;
+	bool bright;		/* a write that must be dark, with the pin low */
+	bool overshoot;		/* a DAC above both its old and its new value */
+	int max_dac;
 } chip;
 static struct i2c_adapter adap;
 static struct i2c_client client;
-static struct gpio_desc pin;
-static bool have_pin, have_cal;
+static bool pin_off, rh802w, have_cal;
 static u8 blob[EN7571_CAL_BYTES];
 static struct { void (*fn)(void *); void *data; } acts[8];
 static int nacts;
@@ -80,8 +82,12 @@ static void put(u16 reg, u8 v)
 		if (!chip.loop_on_at)
 			chip.loop_on_at = chip.write_seq;
 	}
-	if (have_pin && !pin.asserted && reg >= 0x220 && reg < 0x2b8)
-		chip.dark_when_written = false;
+	/* resets, set points, limits, loop on: never while light can get out */
+	if (!pin_off && !((reg == 0x229 && !(v & 1)) || reg < 0x138 || (reg >= 0x138 && reg < 0x150) ||
+			  reg == 0x159 || reg == 0x169 || (reg >= 0x200 && reg < 0x210)))
+		chip.bright = true;
+	if (reg == 0x138 || reg == 0x139)
+		chip.max_dac = max(chip.max_dac, (chip.reg[0x139] & 0xf) << 8 | chip.reg[0x138]);
 	if (reg == 0x203 && (v & 0x80)) {
 		static const u32 f[] = { 1, 4, 16, 64, 128, 256 };
 		u32 off = chip.light / f[chip.reg[0x16] & 7];
@@ -131,22 +137,19 @@ int i2c_master_send(const struct i2c_client *c, const u8 *buf, int len)
 	return len;
 }
 
-struct gpio_desc *devm_gpiod_get_optional(struct device *dev, const char *name, int flags)
+/* pin 16 as an output, high or low, or an input when the board is unknown */
+u32 readl(const void *addr)
 {
-	(void)dev;
-	CHECK(!strcmp(name, "tx-disable") && flags == GPIOD_OUT_HIGH);
-	chip.gpio_asked++;
-	pin.asserted = 1;
-	return have_pin ? &pin : NULL;
+	switch ((uintptr_t)addr) {
+	case 0x1fbf0220: return 1;
+	case 0x1fbf0214: return BIT(16);
+	case 0x1fbf0204: return pin_off ? BIT(16) : 0;
+	}
+	CHECK(!"a GPIO register nobody knows");
+	return 0;
 }
-
-void gpiod_set_value_cansleep(struct gpio_desc *g, int v)
-{
-	g->asserted = v;
-	chip.gpio_sets++;
-	if (!v)
-		chip.pin_low_at = ++chip.write_seq;
-}
+bool of_machine_is_compatible(const char *c) { return rh802w && !strcmp(c, "richerlink,rh802w"); }
+struct i2c_client *of_find_i2c_device_by_node(struct device_node *np) { (void)np; return &client; }
 
 struct nvmem_cell *devm_nvmem_cell_get(struct device *dev, const char *name)
 {
@@ -218,18 +221,19 @@ static void fresh(const char *name)
 	chip.reg[0x169] = 0;
 	chip.reg[0x229] = 0xa0;
 	chip.vref = 300;
-	chip.dark_when_written = true;
 	warned = 0;
 	nacts = 0;
 	while (nmem)
 		free(mem[--nmem]);
 	have_cal = true;
-	have_pin = false;
+	pin_off = true;
+	rh802w = true;
 	memset(blob, 0xff, sizeof(blob));
-	word(0x00, 0x01230234);
+	word(0x00, 0x04500580);
 	word(0x04, 0x02340123);
 	word(0x0c, 0x22330000);
 	word(0x20, 0x00280018);
+	word(0x40, 180U << 16 | 20000);
 	word(0x50, 40000U << 16 | 20000);
 	word(0x54, 10000U << 16 | 5000);
 	word(0x58, 1000U << 16 | 600);
@@ -278,7 +282,6 @@ static void no_tx_writes(void)
 	}
 	CHECK(!bad);
 	CHECK(!warned);
-	CHECK(!chip.gpio_asked && !chip.gpio_sets);
 }
 
 /* --- tests ------------------------------------------------------------------ */
@@ -513,62 +516,163 @@ static void test_bus_errors(void)
 }
 
 #ifdef EN7571_ALLOW_LASER_TRANSMIT
+static const struct onu_optics_ops *ops = &g2425g_en7571_optics;
+
+static bool tx_written(void)
+{
+	return chip.hits[0x24c] || chip.hits[0x229] || chip.hits[0x300] || chip.hits[0x15d] ||
+	       chip.hits[0x138] || chip.hits[0x148] || chip.hits[0x228];
+}
+
+static u32 ibias(void) { return (chip.reg[0x139] & 0xf) << 8 | chip.reg[0x138]; }
+static u32 imod(void) { return (chip.reg[0x149] & 0xf) << 8 | chip.reg[0x148]; }
+static void pav(u32 v) { chip.reg[0x2a4] = v; chip.reg[0x2a5] = v >> 8; }
+
+static void refused(const char *name, int err)
+{
+	struct onu_optics_ddm d;
+
+	CHECK(!probe());
+	CHECK(drv()->setup && ops->tx_ready(drv()) == -ENODEV);
+	CHECK(ops->soft_tx_disable(drv(), false) == err);
+	CHECK(!(chip.reg[0x229] & 1) && !chip.loop_on_at);
+	CHECK(!ops->read_ddm(drv(), &d) && d.soft_tx_disable);
+	CHECK(fe.ops->tx_enable(&fe, true) == -EPERM && fe.ops->tx_rearm(&fe) == -EPERM);
+	remove_drv();
+	(void)name;
+}
+
 static void test_tx_locks(void)
 {
 	fresh("laser locked");
-	have_pin = true;
 	laser_unlock = false;
-	CHECK(!probe());
-	CHECK(fe.ops->tx_enable(&fe, true) == -EPERM && fe.ops->tx_rearm(&fe) == -EPERM);
-	CHECK(!chip.writes && !chip.gpio_asked && !chip.gpio_sets);
-	remove_drv();
+	refused(cur, -EPERM);
+	CHECK(!tx_written());
 
-	fresh("unlocked, no pin");
 	laser_unlock = true;
-	CHECK(!probe());
-	CHECK(fe.ops->tx_enable(&fe, true) == -EPERM && !chip.writes);
-	remove_drv();
+	fresh("unlocked, unknown board");
+	rh802w = false;
+	refused(cur, -EPERM);
+	CHECK(!tx_written());
+
+	fresh("unlocked, the pin does not hold it off");
+	pin_off = false;
+	refused(cur, -EPERM);
+	CHECK(!tx_written());
 
 	fresh("unlocked, no laser calibration");
-	have_pin = true;
 	word(0x00, EN7571_CAL_UNSET);
-	CHECK(!probe());
-	CHECK(pin.asserted);
-	CHECK(fe.ops->tx_enable(&fe, true) == -ENODATA);
-	CHECK(pin.asserted && !chip.pin_low_at && !(chip.reg[0x229] & 1));
-	remove_drv();
+	refused(cur, -ENODATA);
 
-	fresh("unlocked");
-	have_pin = true;
+	fresh("unlocked, another loop mode");
+	word(0x90, 1);
+	refused(cur, -EOPNOTSUPP);
+	laser_unlock = false;
+}
+
+static void test_tx_run(void)
+{
+	struct onu_optics_ddm d;
+	struct device *dev = NULL;
+	u32 start, prev;
+	int i;
+
+	laser_unlock = true;
+	fresh("laser on and off");
+	chip.reg[0x101] = 0;
 	CHECK(!probe());
-	CHECK(!fe.ops->tx_enable(&fe, true));
-	CHECK(!pin.asserted && (chip.reg[0x229] & 1));
-	CHECK(chip.loop_on_at && chip.loop_on_at < chip.pin_low_at && chip.dark_when_written);
-	CHECK(chip.reg[0x24c] == 0x23 && chip.reg[0x24d] == 0x01 && chip.reg[0x24e] == 0x34 && chip.reg[0x24f] == 0x02);
+	client.dev.driver = &en7571_driver.driver;
+	CHECK(ops->get(NULL, &dev) == drv() && dev == &client.dev);
+	CHECK(!ops->tx_ready(drv()) && !chip.loop_on_at);
+	CHECK(chip.reg[0x24c] == 0x50 && chip.reg[0x24d] == 0x04 && chip.reg[0x24e] == 0x80 && chip.reg[0x24f] == 0x05);
 	CHECK(chip.reg[0x25c] == 0x34 && chip.reg[0x25d] == 0x02 && chip.reg[0x25e] == 0x23 && chip.reg[0x25f] == 0x01);
-	CHECK(!fe.ops->tx_enable(&fe, false));
-	CHECK(pin.asserted && !(chip.reg[0x229] & 1));
-	CHECK(!fe.ops->tx_enable(&fe, true) && !pin.asserted);
+	CHECK(chip.reg[0x009] == 0x22 && chip.reg[0x00a] == 0x33 && chip.reg[0x008] == 0x70);
+
+	CHECK(!ops->soft_tx_disable(drv(), false));
+	CHECK((chip.reg[0x229] & 1) && (chip.reg[0x13c] & 3) == 2 && (chip.reg[0x14c] & 3) == 2);
+	/* (2 * 1104 - 1408) * 0.02198 / 2 / 0.02442 */
+	CHECK(ibias() == 360 && imod() == 0x580);
+	pin_off = false;
+	CHECK(!ops->released(drv()));
+	CHECK(!ops->read_ddm(drv(), &d) && !d.soft_tx_disable && !d.tx_disable_pin && !d.tx_fault);
+	/* diode at 0x400 like in the dark: no light */
+	CHECK(d.tx_power_uw == 0);
+
+	cur = "power loop";
+	start = ibias();
+	pav(0x100);			/* too little light, but not in O5 */
+	for (i = 0; i < 5; i++)
+		ops->track(drv(), false);
+	CHECK(ibias() == start);
+	chip.max_dac = 0;
+	for (i = 0; i < 400; i++) {
+		prev = ibias();
+		ops->track(drv(), true);
+		CHECK(ibias() <= prev + 5);
+	}
+	/* 1.6 x 1104 = 1766 average at most, modulation at most 1.25 x */
+	CHECK(ibias() > start && ibias() * 2442 / 2198 + imod() / 2 <= 1770 && imod() <= 0x580 * 5 / 4);
+	CHECK(chip.max_dac <= (int)ibias() + 40);
+	pav(0x500);			/* too much */
+	for (i = 0; i < 600; i++)
+		ops->track(drv(), true);
+	CHECK(ibias() >= 0x80 && ibias() <= 0x85);
+	pav(0);				/* no reading at all: hands off */
+	prev = ibias();
+	for (i = 0; i < 20; i++)
+		ops->track(drv(), true);
+	CHECK(ibias() == prev);
+	/* a plant: power follows the current */
+	for (i = 0; i < 600; i++) {
+		pav(ibias() * 3 / 2);
+		ops->track(drv(), true);
+	}
+	CHECK(abs((int)(ibias() * 3 / 2) - 0x234) <= 0x12);
+	CHECK(!chip.bright);
+
+	cur = "laser off";
+	pin_off = true;
+	CHECK(!ops->soft_tx_disable(drv(), true));
+	CHECK(!(chip.reg[0x229] & 1) && !(chip.reg[0x13c] & 3) && !(chip.reg[0x14c] & 3));
+	CHECK(!ops->read_ddm(drv(), &d) && d.soft_tx_disable && d.tx_disable_pin);
+	/* and again: starts from the unit's own current, not from the last one */
+	CHECK(!ops->soft_tx_disable(drv(), false) && ibias() == start);
+	pin_off = false;
+	CHECK(ops->soft_tx_disable(drv(), false) == -EPERM);
+	pin_off = true;
 	remove_drv();
-	CHECK(pin.asserted && !(chip.reg[0x229] & 1));
+	CHECK(!(chip.reg[0x229] & 1));
 	laser_unlock = false;
 }
 
 static void test_tx_bus_errors(void)
 {
-	int n, ret;
+	struct onu_optics_ddm d;
+	int n, i, ret;
 
 	laser_unlock = true;
-	for (n = 1; n < 900; n++) {
+	for (n = 1; n < 1500; n++) {
 		fresh("bus dies, laser build");
-		have_pin = true;
 		CHECK(!probe());
-		chip.fail_after = n;
-		ret = fe.ops->tx_enable(&fe, true);
-		CHECK(ret ? pin.asserted : !pin.asserted);
+		chip.fail_after = n % 60 + 1;
+		ret = ops->soft_tx_disable(drv(), false);
+		CHECK(!ret == en7571_tx_is_on(drv()->tx));
+		for (i = 0; i < n / 60; i++) {
+			ops->track(drv(), true);
+			ops->read_ddm(drv(), &d);
+		}
 		chip.fail_after = 0;
 		remove_drv();
-		CHECK(pin.asserted);
+		CHECK(!(chip.reg[0x229] & 1));
+	}
+	for (n = 1; n < 900; n++) {
+		fresh("bus dies at the set-up");
+		chip.fail_after = n;
+		if (probe())
+			continue;
+		CHECK(drv()->setup ? ops->soft_tx_disable(drv(), false) : 1);
+		chip.fail_after = 0;
+		remove_drv();
 	}
 	laser_unlock = false;
 }
@@ -585,6 +689,7 @@ int main(void)
 	test_bus_errors();
 #else
 	test_tx_locks();
+	test_tx_run();
 	test_tx_bus_errors();
 #endif
 	fresh("");		/* frees the last one */

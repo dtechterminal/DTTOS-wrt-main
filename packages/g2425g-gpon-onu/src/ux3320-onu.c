@@ -127,7 +127,7 @@ static int ux3320_onu_read_bank(struct g2425g_ux3320 *u, u8 bank, u8 *data, u16 
 	return ret ?: ret2;
 }
 
-static void ux3320_onu_decode(const u8 ddm[16], struct g2425g_ux3320_ddm *d)
+static void ux3320_onu_decode(const u8 ddm[16], struct onu_optics_ddm *d)
 {
 	u8 st = ddm[UX3320_STATUS - 0x60];
 
@@ -145,7 +145,7 @@ static void ux3320_onu_decode(const u8 ddm[16], struct g2425g_ux3320_ddm *d)
 	d->rx_power_nw = get_unaligned_be16(ddm + 8) * 100;
 }
 
-int g2425g_ux3320_read_ddm(struct g2425g_ux3320 *u, struct g2425g_ux3320_ddm *d)
+int g2425g_ux3320_read_ddm(struct g2425g_ux3320 *u, struct onu_optics_ddm *d)
 {
 	u8 ddm[16];
 	int ret;
@@ -157,7 +157,6 @@ int g2425g_ux3320_read_ddm(struct g2425g_ux3320 *u, struct g2425g_ux3320_ddm *d)
 		ux3320_onu_decode(ddm, d);
 	return ret;
 }
-EXPORT_SYMBOL_GPL(g2425g_ux3320_read_ddm);
 
 /*
  * Soft TX disable (A2 0x6e bit 6) with readback. The board TX_DISABLE line
@@ -181,7 +180,6 @@ int g2425g_ux3320_soft_tx_disable(struct g2425g_ux3320 *u, bool disable)
 	mutex_unlock(&u->lock);
 	return ret;
 }
-EXPORT_SYMBOL_GPL(g2425g_ux3320_soft_tx_disable);
 
 /*
  * Read-only check that the chip holds a transmitter setup. Stock firmware
@@ -231,7 +229,6 @@ int g2425g_ux3320_tx_calibrated(struct g2425g_ux3320 *u, struct g2425g_ux3320_ca
 		  cal->bank5_nz >= UX3320_CAL_MIN_LUT;
 	return cal->ok ? 0 : -ENODEV;
 }
-EXPORT_SYMBOL_GPL(g2425g_ux3320_tx_calibrated);
 
 /*
  * TX calibration restore. The chip's registers are volatile: after a power
@@ -635,7 +632,7 @@ out:
 	return ret;
 }
 
-struct g2425g_ux3320 *g2425g_ux3320_get(struct device_node *np, struct device **devp)
+static void *ux3320_optics_get(struct device_node *np, struct device **devp)
 {
 	struct i2c_client *client = of_find_i2c_device_by_node(np);
 	struct g2425g_ux3320 *u;
@@ -653,19 +650,45 @@ struct g2425g_ux3320 *g2425g_ux3320_get(struct device_node *np, struct device **
 	*devp = &client->dev;
 	return u;
 }
-EXPORT_SYMBOL_GPL(g2425g_ux3320_get);
 
-void g2425g_ux3320_put(struct g2425g_ux3320 *u)
+static void ux3320_optics_put(void *chip)
 {
+	struct g2425g_ux3320 *u = chip;
+
 	put_device(&u->client->dev);
 }
-EXPORT_SYMBOL_GPL(g2425g_ux3320_put);
+
+static int ux3320_optics_soft_tx_disable(void *chip, bool disable)
+{
+	return g2425g_ux3320_soft_tx_disable(chip, disable);
+}
+
+static int ux3320_optics_read_ddm(void *chip, struct onu_optics_ddm *d)
+{
+	return g2425g_ux3320_read_ddm(chip, d);
+}
+
+static int ux3320_optics_tx_ready(void *chip)
+{
+	struct g2425g_ux3320_cal cal;
+
+	return g2425g_ux3320_tx_calibrated(chip, &cal);
+}
+
+const struct onu_optics_ops g2425g_ux3320_optics = {
+	.get = ux3320_optics_get,
+	.put = ux3320_optics_put,
+	.soft_tx_disable = ux3320_optics_soft_tx_disable,
+	.read_ddm = ux3320_optics_read_ddm,
+	.tx_ready = ux3320_optics_tx_ready,
+};
+EXPORT_SYMBOL_GPL(g2425g_ux3320_optics);
 
 static ssize_t status_show(struct device *dev, struct device_attribute *attr,
 			   char *buf)
 {
 	struct g2425g_ux3320 *u = i2c_get_clientdata(to_i2c_client(dev));
-	struct g2425g_ux3320_ddm d;
+	struct onu_optics_ddm d;
 	int ret = g2425g_ux3320_read_ddm(u, &d);
 
 	if (ret)

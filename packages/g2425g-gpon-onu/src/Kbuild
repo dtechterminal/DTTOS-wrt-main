@@ -4,6 +4,9 @@
 ccflags-y += -I$(src)/include -include $(src)/onu-phy-rename.h
 
 obj-m += ux3320-onu.o
+# The EN7571's transmit-capable driver (Richerlink RH802W): the sources of
+# package g2425g-optics-en7571, copied to en7571/ by Build/Prepare.
+obj-m += en7571-laser.o
 obj-m += phy-airoha-xpon-onu.o
 obj-m += phy-airoha-xpon-en7528-onu.o
 obj-m += gpon-onu.o
@@ -11,3 +14,8 @@ obj-m += gpon-onu.o
 phy-airoha-xpon-onu-y := phy-xpon-core-onu.o
 phy-airoha-xpon-en7528-onu-y := phy-xpon-en7528-onu.o
 gpon-onu-y := gpon-onu-hw.o onu-ploam.o onu-ctl.o onu-identity.o
+en7571-laser-y := en7571/en7571-main.o en7571/en7571-tx.o
+en7571-flags := -DEN7571_ALLOW_LASER_TRANSMIT -I$(src) \
+	-DCONFIG_OPTICAL_FRONTEND_MODULE=1 -DCONFIG_OPTICAL_FRONTEND_HWMON_MODULE=1
+CFLAGS_en7571/en7571-main.o := $(en7571-flags)
+CFLAGS_en7571/en7571-tx.o := $(en7571-flags)

@@ -49,6 +49,21 @@ define KernelPackage/g2425g-onu-optics/description
  Exclusive with ux3320.ko. Not autoloaded.
 endef
 
+define KernelPackage/g2425g-onu-optics-en7571
+  SUBMENU:=Other modules
+  TITLE:=EN7571 optics for the GPON ONU variant (RH802W)
+  DEPENDS:=@TARGET_econet +kmod-g2425g-sif-i2c +kmod-g2425g-optics +kmod-hwmon-core
+  FILES:=$(PKG_BUILD_DIR)/src/en7571-laser.ko
+endef
+
+define KernelPackage/g2425g-onu-optics-en7571/description
+ EN7571 driver for the transmit-capable ONU: receiver, readings, and the
+ laser set-up from the unit's own calibration. It works only with
+ laser_unlock=1, on a board whose transmit-disable pin it knows, and sets
+ the laser up only while that pin holds it off. Exclusive with en7571.ko.
+ Not autoloaded.
+endef
+
 define KernelPackage/g2425g-onu-phy
   SUBMENU:=Other modules
   TITLE:=EN7528 PON PHY with upstream bursts (G-2425G ONU variant)
@@ -68,7 +83,7 @@ endef
 define KernelPackage/g2425g-gpon-onu
   SUBMENU:=Other modules
   TITLE:=EN7528 GPON ONU with a gated laser (G-2425G, supervised use)
-  DEPENDS:=+kmod-g2425g-onu-phy +kmod-g2425g-onu-optics
+  DEPENDS:=+kmod-g2425g-onu-phy
   FILES:=$(PKG_BUILD_DIR)/src/gpon-onu.ko
 endef
 
@@ -85,7 +100,7 @@ define Package/g2425g-gpon-onu
   SECTION:=utils
   CATEGORY:=Utilities
   TITLE:=Nokia G-2425G GPON ONU (transmit) helper
-  DEPENDS:=@TARGET_econet +kmod-g2425g-gpon-onu +g2425g-gpon +g2425g-omci
+  DEPENDS:=@TARGET_econet +kmod-g2425g-gpon-onu +kmod-g2425g-onu-optics +g2425g-gpon +g2425g-omci
   PKGARCH:=all
 endef
 
@@ -100,6 +115,8 @@ define Build/Prepare
 	$(CP) ./src/. $(PKG_BUILD_DIR)/src/
 	$(CP) ../g2425g-gpon/src/include $(PKG_BUILD_DIR)/src/
 	$(CP) ../g2425g-gpon/src/xpon.h $(PKG_BUILD_DIR)/src/
+	mkdir -p $(PKG_BUILD_DIR)/src/en7571
+	$(CP) ../g2425g-optics-en7571/src/en7571-* $(PKG_BUILD_DIR)/src/en7571/
 	$(CP) ../g2425g-omci/src/include/g2425g_omci_uapi.h $(PKG_BUILD_DIR)/src/include/
 endef
 
@@ -126,6 +143,7 @@ define Package/g2425g-gpon-onu/install
 endef
 
 $(eval $(call KernelPackage,g2425g-onu-optics))
+$(eval $(call KernelPackage,g2425g-onu-optics-en7571))
 $(eval $(call KernelPackage,g2425g-onu-phy))
 $(eval $(call KernelPackage,g2425g-gpon-onu))
 $(eval $(call BuildPackage,g2425g-gpon-onu))
