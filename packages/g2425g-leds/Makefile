@@ -7,7 +7,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=g2425g-leds
 PKG_VERSION:=1.0
-PKG_RELEASE:=4
+PKG_RELEASE:=5
 PKG_LICENSE:=GPL-2.0-only
 PKG_MAINTAINER:=Ankur Pandey <ankurpandeyvns@gmail.com>
 
@@ -16,7 +16,7 @@ include $(INCLUDE_DIR)/package.mk
 define Package/g2425g-leds
   SECTION:=utils
   CATEGORY:=Utilities
-  TITLE:=G-2425G front-panel status LEDs (LINK, AUTH, INTERNET, VOIP, TEL1)
+  TITLE:=G-2425G front-panel status LEDs (LINK, AUTH, LOS, INTERNET, VOIP, TEL1)
   PKGARCH:=all
 endef
 

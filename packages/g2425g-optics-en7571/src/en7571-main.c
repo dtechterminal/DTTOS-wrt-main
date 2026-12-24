@@ -668,7 +668,7 @@ static int en7571_optics_read_ddm(void *chip, struct onu_optics_ddm *d)
 	struct en7571 *priv = chip;
 	struct onu_optics_ddm *c = &priv->ddm;
 	struct en7571_laser l;
-	u32 n, uw = 0, rssi;
+	u32 n, uw = 0, again, rssi;
 	u8 los = 0;
 	int ret;
 
@@ -690,6 +690,13 @@ static int en7571_optics_read_ddm(void *chip, struct onu_optics_ddm *d)
 					     (l.stat & EN7571_TX_ROGUE));
 	c->data_not_ready = !priv->ddm_on;
 	ret = en7571_tx_power(priv->tx, priv->cal, &uw);
+	/* The first sample after a cold start read 91 uW once on the RH802W,
+	 * with the pin holding the laser off and no current: the ONU driver
+	 * halted for good. Light that is really there is in the next 1024
+	 * samples too, so ask again and take the lower one. */
+	if (!ret && uw && c->tx_disable_pin &&
+	    !en7571_tx_power(priv->tx, priv->cal, &again))
+		uw = min(uw, again);
 	if (ret == -ENODATA)
 		ret = 0;
 	c->tx_power_uw = uw;
