@@ -1,0 +1,36 @@
+diff --git a/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/setup.js b/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/setup.js
+index 78896fd..5e7505a 100644
+--- a/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/setup.js
++++ b/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/setup.js
+@@ -904,8 +904,10 @@ return view.extend({
+ 			title: _('Performance'),
+ 			intro: _('These features let the router forward more traffic with less work. They are measured improvements and are on by default; each has an off switch in case a device or service misbehaves with it.'),
+ 			when: () => !!this.fwSid || !!this.brSid,
++			/* hardware NAT: on, except where the image itself says off in
++			 * /etc/econet-ppe, because nobody has tried it on that router */
+ 			defaults: () => this.first ? {
+-				offload: true, hwnat: this.ppe.driver && !recovered ? true : c.hwnat, igmp: true, steering: true
++				offload: true, hwnat: this.ppe.driver && !recovered && this.ppe.next != 'off' ? true : c.hwnat, igmp: true, steering: true
+ 			} : { offload: c.offload, hwnat: c.hwnat, igmp: c.igmp, steering: c.steering },
+ 			build: (f, d) => {
+ 				if (this.fwSid)
+diff --git a/packages/luci-app-cortex/tests/setup/smoke.js b/packages/luci-app-cortex/tests/setup/smoke.js
+index 4cf412e..80496c1 100644
+--- a/packages/luci-app-cortex/tests/setup/smoke.js
++++ b/packages/luci-app-cortex/tests/setup/smoke.js
+@@ -570,6 +570,15 @@ const sec = (conf, sid) => uci.get(conf, sid);
+ 	const r = wizard();
+ 	r.prepare(loadResults({ done: false, password_set: false, flavour: 'release', ppe: Object.assign({}, PPE, { recovered: true, active: false, next: 'off' }) }));
+ 	check(r.steps.find((s) => s.id == 'perf').defaults().hwnat === false, 'recovered PPE is not switched back on by default');
++
++	/* nor does a first run on a router whose image ships with it off */
++	uci = new Uci(FRESH);
++	const o = wizard();
++	o.prepare(loadResults({ done: false, password_set: false, flavour: null, ppe: Object.assign({}, PPE, { active: false, next: 'off' }) }));
++	check(o.steps.find((s) => s.id == 'perf').defaults().hwnat === false, 'image default off: hardware NAT stays off');
++	confirm(o, 'perf', {});
++	o.stageAll();
++	check(o.ppeChange == null, 'image default off: the PPE switch is not touched');
+ }
+ 
+ /* ---- 5. country suggestion from the time zone ---- */
