@@ -1,7 +1,7 @@
-From 837b914b80b1fd4de37564b8d5c9548a85ff1143 Mon Sep 17 00:00:00 2001
+From d8a3d92e8208c349c866f668abbc7a660f702b66 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Tue, 1 Dec 2026 17:06:17 +0530
-Subject: [PATCH 13/57] econet: en7528: nokia g-2425g: enable the FXS DT nodes
+Subject: [PATCH 13/58] econet: en7528: nokia g-2425g: enable the FXS DT nodes
  by default
 
 The FXS bring-up passed every stage through voice on the box, with GPIO2

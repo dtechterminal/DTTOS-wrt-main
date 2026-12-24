@@ -1,7 +1,7 @@
-From 8e115ad080d06971c7fe9871bd4d1c0f7ca7805b Mon Sep 17 00:00:00 2001
+From 73321b715d99b09396ec12c33630c0654f508d57 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Wed, 2 Dec 2026 13:56:18 +0530
-Subject: [PATCH 37/57] econet: run crypto self-tests on EN7528
+Subject: [PATCH 37/58] econet: run crypto self-tests on EN7528
 
 Exercise the registered EIP-93 algorithms before the crypto API selects them. Keep the basic production self-tests enabled at registration.
 

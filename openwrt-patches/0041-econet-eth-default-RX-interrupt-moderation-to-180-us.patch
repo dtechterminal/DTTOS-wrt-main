@@ -1,7 +1,7 @@
-From 6dc769c661a4729d0276437d33ee3519416ef350 Mon Sep 17 00:00:00 2001
+From c21e7de87044379706709a9815832e70c87e0776 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Thu, 3 Dec 2026 06:18:41 +0530
-Subject: [PATCH 41/57] econet-eth: default RX interrupt moderation to 180 us /
+Subject: [PATCH 41/58] econet-eth: default RX interrupt moderation to 180 us /
  64 frames
 
 perf-round3 section 6 measured 180 us / 64 frames as the best setting
