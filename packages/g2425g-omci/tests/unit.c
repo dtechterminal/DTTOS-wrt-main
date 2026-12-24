@@ -1110,6 +1110,38 @@ static void test_shipped_config(const char *tmp, const char *here)
 	}
 }
 
+/* the RH802W's MIB: counts and values from its stock firmware's log */
+static void test_rh802w_mib(void)
+{
+	static struct omci_ctx c;
+	unsigned n[4] = { 0 };
+	struct me *m;
+
+	memset(&c, 0, sizeof(c));
+	config_defaults(&c.cfg);
+	c.cfg.mib = MIB_RH802W;
+	c.cfg.product_code = 0x1f5c;
+	snprintf(c.cfg.onu_vendor, sizeof(c.cfg.onu_vendor), "ABCD");
+	mib_build_default(&c);
+	for (m = c.head; m; m = m->next) {
+		n[0] += m->cls == 11;
+		n[1] += m->cls == 262;
+		n[2] += m->cls == 277;
+		n[3] += m->cls >= 0xff00 && !(m->c && m->c->flags & C_NOUPLOAD);
+	}
+	OK(n[0] == 2 && n[1] == 15 && n[2] == 136, "rh802w: 2 Ethernet UNIs, 15 T-CONTs, 136 queues");
+	OK(!n[3], "rh802w: no Nokia vendor ME in the upload");
+	OK(me_find(&c, 262, 0x8000) && !me_find(&c, 262, 0x800f), "rh802w: T-CONTs from 0x8000");
+	m = me_find(&c, 277, 0x8077);
+	OK(m && me_uint(m, 5) == 0x800e0000u && me_uint(m, 2) == 4, "rh802w: last upstream queue");
+	m = me_find(&c, 257, 0);
+	OK(m && me_uint(m, 2) == 0x1f5c && me_uint(m, 1) == 0xa0, "rh802w: product code, OMCC version");
+	m = me_find(&c, 256, 0);
+	OK(m && !memcmp(me_attr(m, 0), "ABCD", 4), "rh802w: ONU-G vendor ID of its own");
+	OK(!me_find(&c, 7, 2), "rh802w: two software images");
+	omci_free(&c);
+}
+
 int main(int argc, char **argv)
 {
 	static struct omci_ctx ctx;
@@ -1127,6 +1159,7 @@ int main(int argc, char **argv)
 	test_provisioning(&ctx, tmp);
 	test_veip_service(&ctx);
 	omci_free(&ctx);
+	test_rh802w_mib();
 	test_identity(&ctx, tmp);
 	test_shipped_config(tmp, nontmp);
 	printf("unit: %d passed, %d failed (write-opens recorded: %u, all by the ram_open_write tests; exec attempts: %u)\n", passed, failed, nwrites,

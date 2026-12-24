@@ -140,6 +140,9 @@ struct override {
 #define OMCI_CONFIG_IMAGES	"config-images"
 #define OMCI_ROUTER_UNI_DEFAULT	0x0101
 
+/* the stock firmware whose MIB is reproduced (option profile.mib) */
+enum omci_mib { MIB_G2425G = 0, MIB_RH802W };
+
 struct config {
 	char root[200];			/* path prefix for tests ("" on the box) */
 	char state_dir[128];
@@ -155,6 +158,9 @@ struct config {
 	uint32_t capture_max;		/* bytes */
 	int alarm_wan_down_bit, alarm_auth_fail_bit;	/* vendor ME 0xFF2C, -1 off */
 	int iphost_mac_offset;
+	int mib;			/* enum omci_mib: whose stock MIB to report */
+	uint32_t product_code;		/* ONU2-G vendor product code, 0 none */
+	char onu_vendor[5];		/* ONU-G vendor ID, "" = the serial number's */
 	char equipment_id[21];
 	char model[21];			/* vendor ME 247 attribute 3 */
 	uint16_t router_uni[MAX_ROUTER_UNI];	/* UNI MEs that stand for the router */

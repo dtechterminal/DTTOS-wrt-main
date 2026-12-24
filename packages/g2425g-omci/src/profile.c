@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * The G-2425G MIB as the stock ONU builds it after a MIB reset.
+ * The MIB as the stock ONU builds it after a MIB reset: the Nokia
+ * G-2425G's, and the Richerlink RH802W's (option profile.mib 'rh802w').
  *
+ * G-2425G:
  * The reference trace starts at upload-next sequence 0x1d8 (472), inside
  * the upstream priority queues, and ends at 0x355: 854 upload messages.
  * Everything from upstream queue 0x8098 on is reproduced from the trace,
@@ -122,7 +124,175 @@ static void priority_queue(struct omci_ctx *ctx, uint16_t id, uint16_t port, uin
 	me_set_u8(m, 14, 9);			/* queue drop w_q */
 }
 
-void mib_build_default(struct omci_ctx *ctx)
+/*
+ * The Richerlink RH802W (EcoNet EN7528), as its stock firmware builds the
+ * MIB after a MIB reset: read from the stock OMCI program's own log of a
+ * registration (every instance and its bytes; 2026-12-24). Two Ethernet
+ * UNIs, two radios with four networks each, 15 T-CONTs (instances from
+ * 0x8000, not 0x8001) with 8 queues each. Left out: the ME and attribute
+ * description tables (288, 289), and the classes that are all zero there
+ * and that no service needs (91, 137, 148, 157, 158, 318, 440 and the
+ * vendor's 0xFF02..0xFF83).
+ */
+#define RH_NPPTP	2
+#define RH_NTCONT	15
+#define RH_TCONT0	0x8000
+
+static void rh802w_queue(struct omci_ctx *ctx, uint16_t id, uint16_t port, uint16_t prio)
+{
+	struct me *m = mk(ctx, 277, id);
+
+	me_set_u8(m, 0, 1);
+	me_set_u16(m, 1, 0xffff);		/* maximum queue size */
+	me_set_u16(m, 2, 0x0004);		/* allocated queue size */
+	me_set_u32(m, 5, (uint32_t)port << 16 | prio);
+	me_set_u8(m, 7, 1);			/* weight */
+	me_set_u16(m, 10, 0xffff);		/* back pressure occur threshold */
+}
+
+static void mib_build_rh802w(struct omci_ctx *ctx)
+{
+	static const struct { uint16_t id; uint8_t type, ports; } slots[] = {
+		{ 0x0180, 248, 1 },	/* GPON 2488/1244 */
+		{ 0x0101, 47, RH_NPPTP },	/* 10/100/1000BASE-T */
+		{ 0x010e, 48, 1 },	/* VEIP */
+		{ 0x0107, 40, 4 },	/* radio, four networks */
+		{ 0x0108, 40, 4 },
+	};
+	const unsigned nslots = sizeof(slots) / sizeof(slots[0]);
+	uint8_t sn[8];
+	struct me *m;
+
+	serial_bytes(ctx, sn);
+
+	m = mk(ctx, 256, 0);					/* ONU-G */
+	/* stock answers another vendor ID here than in its serial number */
+	if (ctx->cfg.onu_vendor[0])
+		me_set_str(m, 0, ctx->cfg.onu_vendor);
+	else if (ctx->id.have_serial)
+		me_set(m, 0, ctx->id.vendor, 4);
+	me_set_str(m, 1, hw_version(ctx));
+	me_set(m, 2, sn, 8);
+	me_set_u8(m, 3, 2);		/* traffic management: rate and priority */
+	me_set_u8(m, 8, 10);		/* ONU survival time */
+	me_set_str(m, 9, ctx->id.loid);
+	me_set_str(m, 10, ctx->id.loid_pw);
+	me_set_u16(m, 12, 3);
+
+	m = mk(ctx, 257, 0);					/* ONU2-G */
+	me_set_str(m, 0, equipment_id(ctx));
+	me_set_u8(m, 1, 0xa0);		/* OMCC version: baseline */
+	me_set_u16(m, 2, ctx->cfg.product_code);
+	me_set_u8(m, 3, 1);
+	me_set_u8(m, 4, 1);
+	me_set_u16(m, 5, 0x0098);	/* as stock says, not what it creates */
+	me_set_u8(m, 6, RH_NTCONT);
+	me_set_u8(m, 7, 1);
+	me_set_u16(m, 8, 256);
+	me_set_u16(m, 10, 0x007f);
+
+	mk(ctx, 2, 0);						/* ONU data */
+
+	for (unsigned i = 0; i < nslots; i++) {			/* cardholders */
+		m = mk(ctx, 5, slots[i].id);
+		me_set_u8(m, 0, slots[i].type);
+		me_set_u8(m, 1, slots[i].type);
+		me_set_u8(m, 2, slots[i].ports);
+		me_set_str(m, 3, equipment_id(ctx));
+		me_set_str(m, 4, equipment_id(ctx));
+	}
+	for (unsigned i = 0; i < nslots; i++) {			/* circuit packs */
+		m = mk(ctx, 6, slots[i].id);
+		me_set_u8(m, 0, slots[i].type);
+		me_set_u8(m, 1, slots[i].ports);
+		me_set(m, 2, sn, 8);
+		me_set_str(m, 3, hw_version(ctx));
+		me_set_str(m, 8, equipment_id(ctx));
+		if (slots[i].type == 248) {
+			me_set_u8(m, 10, RH_NTCONT);
+			me_set_u8(m, 11, RH_NTCONT * 8);
+			me_set_u8(m, 12, RH_NTCONT);
+		}
+	}
+
+	mk(ctx, 133, 0);					/* ONU power shedding */
+
+	m = mk(ctx, 263, ANI_ID);				/* ANI-G */
+	me_set_u8(m, 0, 1);
+	me_set_u16(m, 1, RH_NTCONT);
+	me_set_u16(m, 2, 48);
+	me_set_u8(m, 5, 5);
+	me_set_u8(m, 6, 9);
+	me_set_u8(m, 10, 0xff);
+	me_set_u8(m, 11, 0xff);
+	me_set_u16(m, 12, 0x8c1f);	/* ONU response time, as stock */
+	me_set_u8(m, 14, 0x81);
+	me_set_u8(m, 15, 0x81);
+
+	for (unsigned i = 0; i < RH_NTCONT; i++) {		/* T-CONT */
+		m = mk(ctx, 262, (uint16_t)(RH_TCONT0 + i));
+		me_set_u16(m, 0, 0x00ff);
+		me_set_u8(m, 1, 1);
+		me_set_u8(m, 2, 1);
+	}
+	mk(ctx, 131, 0);					/* OLT-G */
+
+	for (unsigned i = 0; i < 2; i++)			/* software images */
+		mk(ctx, 7, (uint16_t)i);
+	sw_images_apply(ctx);
+
+	m = mk(ctx, 138, 0);					/* VoIP config data */
+	me_set_u8(m, 0, 3);
+	me_set_u32(m, 2, 5);
+	me_set_u16(m, 4, 0xffff);
+
+	for (unsigned i = 0; i < RH_NPPTP; i++) {		/* UNI-G */
+		m = mk(ctx, 264, (uint16_t)(0x0101 + i));
+		me_set_u8(m, 2, 2);	/* managed by OMCI and by the ONU itself */
+	}
+	for (unsigned i = 0; i < RH_NPPTP; i++) {		/* PPTP Ethernet UNI */
+		m = mk(ctx, 11, (uint16_t)(0x0101 + i));
+		me_set_u8(m, 0, 0x2f);
+		me_set_u8(m, 1, 0x2f);
+		me_set_u16(m, 7, 1518);		/* max frame size */
+		pptp_link(ctx, m, i);
+	}
+
+	m = mk(ctx, 329, VEIP_ID);				/* VEIP */
+	me_set_u16(m, 4, 0xffff);
+	m = mk(ctx, 340, VEIP_ID);				/* TR-069 management server */
+	me_set_u16(m, 1, 0xffff);
+	me_set_u16(m, 2, 0xffff);
+
+	for (unsigned i = 0; i < 2; i++)			/* IP host config data */
+		mk(ctx, 134, (uint16_t)i);
+
+	for (unsigned t = 0; t < RH_NTCONT; t++)		/* upstream queues */
+		for (unsigned p = 0; p < 8; p++)
+			rh802w_queue(ctx, (uint16_t)(RH_TCONT0 + t * 8 + p), (uint16_t)(RH_TCONT0 + t),
+				     (uint16_t)(7 - p));
+	for (unsigned u = 0; u < RH_NPPTP; u++)			/* downstream queues */
+		for (unsigned p = 0; p < 8; p++)
+			rh802w_queue(ctx, (uint16_t)(u * 8 + p), (uint16_t)(0x0101 + u), (uint16_t)p);
+
+	for (unsigned i = 0; i < RH_NTCONT; i++) {		/* traffic schedulers */
+		m = mk(ctx, 278, (uint16_t)(RH_TCONT0 + i));
+		me_set_u16(m, 0, (uint16_t)(RH_TCONT0 + i));
+		me_set_u8(m, 2, 1);
+	}
+
+	m = mk(ctx, 247, 0);					/* model */
+	me_set_str(m, 2, equipment_id(ctx));
+
+	/* exist on stock, not part of our upload */
+	mk(ctx, 287, 0);					/* OMCI */
+	m = mk(ctx, 0xfffa, 0);					/* LOID authentication */
+	me_set(m, 0, "CTC", 4);
+	me_set_str(m, 1, ctx->id.loid);
+	me_set_str(m, 2, ctx->id.loid_pw);
+}
+
+static void mib_build_g2425g(struct omci_ctx *ctx)
 {
 	struct config *cfg = &ctx->cfg;
 	uint8_t sn[8];
@@ -335,6 +505,14 @@ void mib_build_default(struct omci_ctx *ctx)
 	me_set(m, 0, "CTC ", 4);
 	me_set_str(m, 1, ctx->id.loid);
 	me_set_str(m, 2, ctx->id.loid_pw);
+}
+
+void mib_build_default(struct omci_ctx *ctx)
+{
+	if (ctx->cfg.mib == MIB_RH802W)
+		mib_build_rh802w(ctx);
+	else
+		mib_build_g2425g(ctx);
 }
 
 /* ------------------------------------------------------------- hooks */
