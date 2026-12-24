@@ -20,7 +20,7 @@ build() {
 	${CC:-cc} -std=gnu11 -O1 -g -Wall -Wextra -Werror -Wno-unused -Wno-unused-parameter \
 		-Wno-missing-field-initializers -Wno-sign-compare \
 		-fsanitize=address,undefined -fno-sanitize-recover=undefined \
-		-I"$tmp/inc" -I"$here" "$@" -o "$tmp/$out" "$here/test_en7571.c"
+		-I"$tmp/inc" -I"$here" -I"$here/../../g2425g-gpon-onu/src" "$@" -o "$tmp/$out" "$here/test_en7571.c"
 }
 build rx
 build tx -DEN7571_ALLOW_LASER_TRANSMIT
@@ -42,7 +42,7 @@ grep -vE '^( \*|/\*)' "$here/../dts/rh802w-pon-rx.dtsi" | grep -qE 'gpio|disable
 # the receive-only source without the transmitter's parts
 ${CC:-cc} -E -P -I"$tmp/inc" -I"$here" "$src/en7571-main.c" |
 	sed -n '/^enum en757x_chip\|^enum en7571_chip/,$p' >"$tmp/main.i"
-grep -nE 'gpiod?_|en7571_tx_(probe|reset|program|go|off|clear)' "$tmp/main.i" && no "transmitter code in the receive-only build"
+grep -nE 'gpiod?_|readl|en7571_tx_(probe|reset|program|go|off|clear)' "$tmp/main.i" && no "transmitter code in the receive-only build"
 [ "$(grep -o 'i2c_master_send(' "$tmp/main.i" | wc -l)" = 1 ] || no "more than one place writes to the chip"
 [ $bad = 0 ] && echo "en7571: the normal build has no transmitter code and one gated write"
 exit $bad

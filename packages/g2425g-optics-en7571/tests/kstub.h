@@ -38,12 +38,19 @@ typedef int32_t s32; typedef int64_t s64;
 
 static inline s64 div_s64(s64 a, s32 b) { return a / b; }
 
+#undef abs
 extern int warned;
 #define WARN_ON_ONCE(c)	({ bool c_ = (c); warned += c_; c_; })
 
 struct attribute { const char *name; };
 struct attribute_group { struct attribute **attrs; };
-struct device { void *drvdata; };
+struct device_driver { const char *name; };
+struct device { void *drvdata; void *driver; };
+#define device_lock(d)	((void)(d))
+#define device_unlock(d) ((void)(d))
+#define put_device(d)	((void)(d))
+struct device_node;
+#define EXPORT_SYMBOL_GPL(x) extern int unused_param
 struct device_attribute { struct attribute attr; };
 #define DEVICE_ATTR_RO(n) struct device_attribute dev_attr_##n = { { #n } }; \
 	static void *use_##n = (void *)n##_show
@@ -100,11 +107,13 @@ struct file_operations { int x; };
 #define debugfs_remove_recursive(d) ((void)(d))
 #define dev_name(d)		((void)(d), "fake")
 
-struct gpio_desc { int asserted; };
-#define GPIOD_OUT_HIGH		1
-struct gpio_desc *devm_gpiod_get_optional(struct device *dev, const char *name, int flags);
-void gpiod_set_value_cansleep(struct gpio_desc *g, int v);
-#define gpiod_get_value_cansleep(g) ((g)->asserted)
+/* the GPIO block: only ever read, see test_en7571.c */
+#define __iomem
+#define devm_ioremap(d, a, n)	((void)(d), (void)(n), (void *)(uintptr_t)(a))
+u32 readl(const void *addr);
+bool of_machine_is_compatible(const char *c);
+#define abs(x)		((x) < 0 ? -(x) : (x))
+#define min(a, b)	((a) < (b) ? (a) : (b))
 
 struct i2c_adapter { int x; };
 struct i2c_client { struct device dev; struct i2c_adapter *adapter; u16 addr; };
@@ -115,6 +124,7 @@ struct i2c_msg { u16 addr, flags, len; u8 *buf; };
 #define i2c_set_clientdata(c, p) ((c)->dev.drvdata = (p))
 #define i2c_get_clientdata(c)	((c)->dev.drvdata)
 #define to_i2c_client(d)	container_of(d, struct i2c_client, dev)
+struct i2c_client *of_find_i2c_device_by_node(struct device_node *np);
 int i2c_transfer(struct i2c_adapter *a, struct i2c_msg *m, int n);
 int i2c_master_send(const struct i2c_client *c, const u8 *buf, int len);
 
@@ -125,6 +135,7 @@ struct i2c_driver {
 		const char *name;
 		const struct of_device_id *of_match_table;
 		const struct attribute_group **dev_groups;
+		bool suppress_bind_attrs;
 	} driver;
 	int (*probe)(struct i2c_client *c);
 	void (*shutdown)(struct i2c_client *c);

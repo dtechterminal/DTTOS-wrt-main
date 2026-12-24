@@ -10,6 +10,9 @@
  *    en7571_rx_fields[] (en7571-hw.h); no transmitter register is in there;
  *  - ->tx_enable(true) and ->tx_rearm() return -EPERM;
  *  - no GPIO is requested: the board's transmit-disable pin is not touched;
+ * That is this file as en7571.ko. The other build, en7571-laser.ko, is the
+ * chip half of the transmit-capable ONU (package g2425g-gpon-onu): there
+ * gpon-onu.ko switches the laser, through the ops table at the end.
  *  - en7571-tx.c, which does have the transmitter's registers, is compiled
  *    only with EN7571_ALLOW_LASER_TRANSMIT=y (see Kbuild), into a module
  *    with another name.
@@ -37,10 +40,14 @@
 
 #include "en7571-hw.h"
 #ifdef EN7571_ALLOW_LASER_TRANSMIT
+#include <linux/of.h>
 #include "en7571-tx.h"
+#include "onu-optics.h"
 #define EN7571_BUILD	"LASER-TRANSMIT"
+#define EN7571_DRIVER	"en7571-laser"
 #else
 #define EN7571_BUILD	"rx-only"
+#define EN7571_DRIVER	"en7571"
 #endif
 #define EN7571_VERSION	"0.1"
 
@@ -66,6 +73,9 @@ struct en7571 {
 	unsigned int writes;
 #ifdef EN7571_ALLOW_LASER_TRANSMIT
 	struct en7571_tx *tx;
+	int setup;			/* 0: the chip is set up for the laser */
+	u32 polls;
+	struct onu_optics_ddm ddm;	/* what is not read every time */
 #endif
 };
 
@@ -146,7 +156,8 @@ static int en7571_need_dark(struct en7571 *priv)
 	int ret;
 
 #ifdef EN7571_ALLOW_LASER_TRANSMIT
-	if (en7571_tx_is_on(priv->tx))
+	/* the ONU's own laser, or currents that cannot get out */
+	if (en7571_tx_is_on(priv->tx) || en7571_tx_held_off(priv->tx))
 		return 0;
 #endif
 	ret = en7571_laser_read(priv, &l);
@@ -436,64 +447,24 @@ static int en7571_set_mode(struct optical_frontend *frontend,
 	return 0;
 }
 
-#ifdef EN7571_ALLOW_LASER_TRANSMIT
-/* The order of stock en7571_init(), the pin last. Caller holds priv->lock. */
-static int en7571_laser_on(struct en7571 *priv)
-{
-	int ret;
-
-	ret = en7571_tx_reset(priv->tx);
-	if (ret)
-		return ret;
-	priv->ddm_on = false;		/* the reset cleared the receiver too */
-	priv->rx_on = false;
-	ret = en7571_ddm_start(priv);
-	ret = ret ?: en7571_rx_start(priv);
-	ret = ret ?: en7571_tx_program(priv->tx, priv->cal);
-	ret = ret ?: en7571_tx_go(priv->tx);
-	if (ret)
-		en7571_tx_off(priv->tx);
-	return ret;
-}
-#endif
-
 static int en7571_tx_enable(struct optical_frontend *frontend, bool enable)
 {
 	struct en7571 *priv = optical_frontend_get_drvdata(frontend);
-	int ret = 0;
 
-#ifdef EN7571_ALLOW_LASER_TRANSMIT
-	mutex_lock(&priv->lock);
-	if (enable)
-		ret = en7571_laser_on(priv);
-	else
-		en7571_tx_off(priv->tx);
-	mutex_unlock(&priv->lock);
-#else
-	if (enable) {
-		dev_warn_ratelimited(&priv->client->dev,
-				     "receive-only build: refusing to switch the laser on\n");
-		ret = -EPERM;
-	}
-	/* off: this driver never switched anything on */
-#endif
-	return ret;
+	if (!enable)
+		return 0;	/* nothing here ever switched anything on */
+	dev_warn_ratelimited(&priv->client->dev,
+			     EN7571_BUILD " build: refusing to switch the laser on from here\n");
+	return -EPERM;
 }
 
 static int en7571_tx_rearm(struct optical_frontend *frontend)
 {
 	struct en7571 *priv = optical_frontend_get_drvdata(frontend);
-	int ret = -EPERM;
 
-#ifdef EN7571_ALLOW_LASER_TRANSMIT
-	mutex_lock(&priv->lock);
-	ret = en7571_tx_clear_latches(priv->tx);
-	mutex_unlock(&priv->lock);
-#else
 	dev_warn_ratelimited(&priv->client->dev,
-			     "receive-only build: refusing to re-arm the laser\n");
-#endif
-	return ret;
+			     EN7571_BUILD " build: refusing to re-arm the laser from here\n");
+	return -EPERM;
 }
 
 static int en7571_get_state(struct optical_frontend *frontend,
@@ -598,6 +569,152 @@ static const struct optical_frontend_ops en7571_ops = {
 	.get_telemetry = en7571_get_telemetry,
 };
 
+#ifdef EN7571_ALLOW_LASER_TRANSMIT
+/* --- for gpon-onu.ko (onu-optics.h) -------------------------------------- */
+static struct i2c_driver en7571_driver;
+
+/* The order of stock en7571_init(). The pin holds the laser off throughout. */
+static int en7571_laser_setup(struct en7571 *priv)
+{
+	int ret = en7571_tx_reset(priv->tx);
+
+	if (ret)
+		return ret;
+	priv->ddm_on = false;		/* the reset cleared the receiver too */
+	priv->rx_on = false;
+	ret = en7571_ddm_start(priv);
+	ret = ret ?: en7571_rx_start(priv);
+	return ret ?: en7571_tx_program(priv->tx, priv->cal);
+}
+
+static void *en7571_optics_get(struct device_node *np, struct device **devp)
+{
+	struct i2c_client *client = of_find_i2c_device_by_node(np);
+	void *priv;
+
+	if (!client)
+		return ERR_PTR(-EPROBE_DEFER);
+	device_lock(&client->dev);
+	if (client->dev.driver != &en7571_driver.driver) {
+		device_unlock(&client->dev);
+		put_device(&client->dev);
+		return ERR_PTR(-EPROBE_DEFER);
+	}
+	priv = i2c_get_clientdata(client);
+	device_unlock(&client->dev);
+	*devp = &client->dev;
+	return priv;
+}
+
+static void en7571_optics_put(void *chip)
+{
+	struct en7571 *priv = chip;
+
+	put_device(&priv->client->dev);
+}
+
+static int en7571_optics_soft_tx_disable(void *chip, bool disable)
+{
+	struct en7571 *priv = chip;
+	int ret;
+
+	mutex_lock(&priv->lock);
+	if (disable)
+		ret = en7571_tx_off(priv->tx);
+	else
+		ret = priv->setup ?: en7571_tx_go(priv->tx);
+	mutex_unlock(&priv->lock);
+	return ret;
+}
+
+static int en7571_optics_released(void *chip)
+{
+	struct en7571 *priv = chip;
+	int ret;
+
+	mutex_lock(&priv->lock);
+	ret = en7571_tx_clear_latches(priv->tx);
+	mutex_unlock(&priv->lock);
+	return ret;
+}
+
+static void en7571_optics_track(void *chip, bool operation)
+{
+	struct en7571 *priv = chip;
+	int ret = 0;
+
+	mutex_lock(&priv->lock);
+	if (operation)
+		ret = en7571_tx_track(priv->tx);
+	mutex_unlock(&priv->lock);
+	if (ret)
+		dev_warn_ratelimited(&priv->client->dev, "power loop: %d\n", ret);
+}
+
+static int en7571_optics_tx_ready(void *chip)
+{
+	struct en7571 *priv = chip;
+
+	return priv->setup || !priv->rx_on ? -ENODEV : 0;
+}
+
+/*
+ * The ONU polls this once a second and answers no PLOAM message meanwhile, so
+ * the slow readings (the received power takes up to 120 ms) come one at a
+ * time, every tenth call, as in stock en7571_internal_clock().
+ */
+static int en7571_optics_read_ddm(void *chip, struct onu_optics_ddm *d)
+{
+	struct en7571 *priv = chip;
+	struct onu_optics_ddm *c = &priv->ddm;
+	struct en7571_laser l;
+	u32 n, uw = 0, rssi;
+	u8 los = 0;
+	int ret;
+
+	mutex_lock(&priv->lock);
+	n = priv->polls++ % 10;
+	ret = en7571_laser_read(priv, &l);
+	ret = ret ?: en7571_read(priv, EN7571_REG_LOS, &los, 1);
+	if (ret)
+		goto out;
+	c->status = l.safe;
+	c->tx_fault = l.safe & EN7571_SAFE_TX_FAULT;
+	c->rx_los = los & EN7571_LOS;
+	c->bias_ua = en7571_bias_ua(l.ibias);
+	c->soft_tx_disable = !en7571_tx_is_on(priv->tx);
+	c->tx_disable_pin = en7571_tx_held_off(priv->tx);
+	c->data_not_ready = !priv->ddm_on;
+	ret = en7571_tx_power(priv->tx, priv->cal, &uw);
+	if (ret == -ENODATA)
+		ret = 0;
+	c->tx_power_uw = uw;
+	c->tx_power_raw = uw > 6553 ? 0xffff : uw * 10;
+	if (!ret && priv->ddm_on && n == 4)
+		ret = en7571_read_temp(priv, &c->temperature_mc);
+	else if (!ret && priv->ddm_on && n == 2)
+		ret = en7571_read_supply(priv, &c->voltage_uv);
+	else if (!ret && priv->rx_on && n == 0 && !en7571_read_rssi(priv, &rssi) &&
+		 !en7571_rx_power_nw(priv->cal, rssi, &c->rx_power_nw))
+		c->rx_power_nw = 0;
+	*d = *c;
+out:
+	mutex_unlock(&priv->lock);
+	return ret;
+}
+
+const struct onu_optics_ops g2425g_en7571_optics = {
+	.get = en7571_optics_get,
+	.put = en7571_optics_put,
+	.soft_tx_disable = en7571_optics_soft_tx_disable,
+	.read_ddm = en7571_optics_read_ddm,
+	.tx_ready = en7571_optics_tx_ready,
+	.released = en7571_optics_released,
+	.track = en7571_optics_track,
+};
+EXPORT_SYMBOL_GPL(g2425g_en7571_optics);
+#endif
+
 /* --- sysfs ----------------------------------------------------------------- */
 static ssize_t status_show(struct device *dev, struct device_attribute *attr, char *buf)
 {
@@ -647,6 +764,21 @@ static ssize_t status_show(struct device *dev, struct device_attribute *attr, ch
 		n += sysfs_emit_at(buf, n, "bias_ua=%u\n", t.bias_ua);
 	if (t.valid & OPTICAL_FRONTEND_TELEMETRY_F_RX_POWER)
 		n += sysfs_emit_at(buf, n, "rx_power_nw=%u\n", t.rx_power_nw);
+#ifdef EN7571_ALLOW_LASER_TRANSMIT
+	{
+		struct en7571_tx_info i;
+
+		mutex_lock(&priv->lock);
+		en7571_tx_show(priv->tx, &i);
+		mutex_unlock(&priv->lock);
+		n += sysfs_emit_at(buf, n,
+			"laser_setup=%d\nlaser_programmed=%u\nlaser_released=%u\n"
+			"laser_held_off=%u\nset_bias_code=%u\nset_mod_code=%u\n"
+			"current_percent=%u\n",
+			priv->setup, i.programmed, i.on, en7571_tx_held_off(priv->tx),
+			i.ibias, i.imod, i.iav_percent);
+	}
+#endif
 	return n;
 }
 static DEVICE_ATTR_RO(status);
@@ -807,6 +939,7 @@ static int en7571_probe(struct i2c_client *client)
 	if (ret)
 		return ret;
 #ifdef EN7571_ALLOW_LASER_TRANSMIT
+	priv->setup = -ENODEV;
 	priv->tx = en7571_tx_probe(client);
 	if (IS_ERR(priv->tx))
 		return PTR_ERR(priv->tx);
@@ -822,13 +955,21 @@ static int en7571_probe(struct i2c_client *client)
 	if (ret)
 		return ret;
 
+#ifdef EN7571_ALLOW_LASER_TRANSMIT
+	mutex_lock(&priv->lock);
+	priv->setup = en7571_laser_setup(priv);
+	mutex_unlock(&priv->lock);
+	if (priv->setup)
+		dev_err(dev, "chip not set up (%d): the laser stays off\n", priv->setup);
+#endif
+
 	priv->debugfs = debugfs_create_dir(dev_name(dev), NULL);
 	debugfs_create_file("regs", 0400, priv->debugfs, priv, &en7571_regs_fops);
 	ret = devm_add_action_or_reset(dev, en7571_debugfs_remove, priv->debugfs);
 	if (ret)
 		return ret;
 
-	dev_info(dev, "EN7571 revision %u, " EN7571_BUILD " build, calibration %s, transmitter %s; nothing written yet\n",
+	dev_info(dev, "EN7571 revision %u, " EN7571_BUILD " build, calibration %s, transmitter %s\n",
 		 priv->rev, priv->cal_ok ? "found" : "missing",
 		 en7571_laser_dark(&l) ? "idle" : "NOT IDLE");
 	return 0;
@@ -852,9 +993,13 @@ static const struct i2c_device_id en7571_i2c_ids[] = {
 
 static struct i2c_driver en7571_driver = {
 	.driver = {
-		.name = "en7571",
+		.name = EN7571_DRIVER,
 		.of_match_table = en7571_of_match,
 		.dev_groups = en7571_groups,
+#ifdef EN7571_ALLOW_LASER_TRANSMIT
+		/* unbinding under gpon-onu would pull the optics away mid-burst */
+		.suppress_bind_attrs = true,
+#endif
 	},
 	.probe = en7571_probe,
 	.shutdown = en7571_shutdown,

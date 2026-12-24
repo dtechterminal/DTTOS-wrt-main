@@ -1,30 +1,38 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * EcoNet/Airoha EN7571: the TRANSMITTER. Written from the stock phy.ko of
- * the RH802W and the GPL-2.0 driver named in en7571-hw.h. NEVER RUN, on any
- * hardware. Compiled only with EN7571_ALLOW_LASER_TRANSMIT=y.
+ * the RH802W and the GPL-2.0 driver named in en7571-hw.h. Compiled only with
+ * EN7571_ALLOW_LASER_TRANSMIT=y, into en7571-laser.ko (package
+ * g2425g-gpon-onu).
  *
- * Even in that build the laser stays off until all of this is true:
- *  - the module was loaded with laser_unlock=1;
- *  - the device tree gives the board's transmit-disable pin as
- *    "tx-disable-gpios", with the polarity that was MEASURED (no device tree
- *    has this property; the RH802W reserves the pin so that nobody can take
- *    it);
- *  - the unit's calibration has the bias, power and burst timing words;
- *  - somebody calls ->tx_enable(true).
- * Without laser_unlock=1 the pin is not even requested.
+ * This file never touches the board's transmit-disable pin: gpon-onu.ko owns
+ * it, behind its gates (onu-ctl.h). It only looks at the pin, and every step
+ * that sets the transmitter up refuses to run unless the pin is an output
+ * driven to "off". On an unknown board nothing here works. Also needed:
+ *  - laser_unlock=1 at load;
+ *  - a calibration with the current, power and burst timing words.
+ *
+ * Order, as stock: reset, set points, loop limits (en7571_tx_program(), at
+ * bind), then for each laser-on en7571_tx_go() with the pin still off, the
+ * pin (gpon-onu.ko), en7571_tx_clear_latches().
+ *
+ * Once a link is there stock takes the chip's own power loops out ("open
+ * loop"), sets both currents itself and trims the bias once a second towards
+ * the power set point (en7571_Pavg_close_loop) and the modulation every 30 s
+ * from the average current (en7571_OPKT). So does en7571_tx_track(), with two
+ * limits stock does not have: it moves the current only in O5, when bursts
+ * are really sent, and never above 1.6 times the unit's calibrated current.
  *
  * What stock does and this does not: the PRBS burst-timing search (it sends
- * light while calibrating; the unit's stored timing is used instead), the
- * software loops that take over once the ONU is registered
- * (en7571_Pavg_close_loop, en7571_OPKT), the single and open loop modes and
- * their temperature table, transmit power measurement.
+ * light while calibrating; the unit's stored timing is used instead) and the
+ * single and open loop modes with a temperature table.
  */
 #include <linux/delay.h>
-#include <linux/gpio/consumer.h>
 #include <linux/i2c.h>
+#include <linux/io.h>
 #include <linux/math64.h>
 #include <linux/module.h>
+#include <linux/of.h>
 #include <linux/slab.h>
 
 #include "en7571-hw.h"
@@ -35,12 +43,15 @@ module_param(laser_unlock, bool, 0444);
 MODULE_PARM_DESC(laser_unlock, "allow the laser to be switched on (default: no)");
 
 #define TX_TIA_MUX	0x000	/* [3:1] monitor diode path */
-#define TX_TIA_GAIN	0x001
 #define TX_T0T1_DELAY	0x008
 #define TX_T1C		0x009
 #define TX_T0C		0x00a
 #define TX_TGEN		0x00b	/* bit 3: extinction control, bit 5: reset */
 #define TX_SD_LEVEL	0x00c	/* 9 bits */
+#define TX_IBIAS	0x138	/* 12 bits: bias DAC in open loop */
+#define TX_IBIAS_MODE	0x13c	/* [1:0] 2: DAC above, 0: the loop */
+#define TX_IMOD		0x148	/* the same for the modulation */
+#define TX_IMOD_MODE	0x14c
 #define TX_PWRADC_CAL	0x03b	/* bit 4: no diode, measure the zero */
 #define TX_SAFE		0x101	/* bit 6: clear the safety latch */
 #define TX_RESET	0x15d	/* bit 0: run, bit 2: burst control */
@@ -57,16 +68,43 @@ MODULE_PARM_DESC(laser_unlock, "allow the laser to be switched on (default: no)"
 #define TX_FORCE	0x25b
 #define TX_CMD_PAV_P1	0x25c
 #define TX_FLASH1	0x27c
+#define TX_PAV_NOW	0x2a4	/* 12 bits: average power measured */
 #define TX_FLASH2	0x280
 #define TX_PWRADC_EN	0x2b4
 #define TX_SW_RESET	0x300
 
+/* stock's limits for the bias DAC (0x80, 0xf7f), and 49 mA as our own top */
+#define TX_IBIAS_FLOOR	0x080
+#define TX_IBIAS_CEIL	0x7ff
+#define TX_IMOD_FLOOR	0x032
+
 struct en7571_tx {
 	struct i2c_client *client;
-	struct gpio_desc *disable;	/* asserted: laser off */
+	int pin;			/* transmit disable, high = off; -1: unknown board */
+	void __iomem *gpio;
 	u32 zero;			/* monitor diode reading in the dark */
+	u16 cal_iav, cal_imod, cal_pav;	/* the unit's set points */
+	u16 ibias, imod;		/* what is in the DACs, open loop */
+	s32 iav;			/* the average current those make */
+	u32 ticks;
 	bool programmed, on;
 };
+
+/* The GPIO block, only read. Pins 16..31, two mode bits each. */
+#define TX_GPIO_BASE	0x1fbf0200
+#define TX_GPIO_DATA	0x04
+#define TX_GPIO_OE	0x14
+#define TX_GPIO_CTRL1	0x20
+
+/* Is the transmit-disable pin an output, driven to "laser off"? */
+static bool tx_pin_off(struct en7571_tx *tx)
+{
+	if (tx->pin < 16 || !tx->gpio)
+		return false;
+	return (readl(tx->gpio + TX_GPIO_CTRL1) & BIT(2 * (tx->pin - 16))) &&
+	       (readl(tx->gpio + TX_GPIO_OE) & BIT(tx->pin)) &&
+	       (readl(tx->gpio + TX_GPIO_DATA) & BIT(tx->pin));
+}
 
 static int tx_read(struct en7571_tx *tx, u16 reg, void *data, u16 len)
 {
@@ -128,10 +166,21 @@ static int tx_steps(struct en7571_tx *tx, const struct tx_step *s, int n)
 /* May the transmitter be touched at all? */
 static int tx_allowed(struct en7571_tx *tx)
 {
-	if (laser_unlock && tx->disable)
+	if (laser_unlock && tx->pin >= 0)
 		return 0;
 	dev_warn_ratelimited(&tx->client->dev, "laser locked: %s\n",
-			     laser_unlock ? "no tx-disable-gpios" : "laser_unlock is not set");
+			     laser_unlock ? "unknown board" : "laser_unlock is not set");
+	return -EPERM;
+}
+
+/* The same, for the steps that need the laser held off by the board. */
+static int tx_allowed_dark(struct en7571_tx *tx)
+{
+	int ret = tx_allowed(tx);
+
+	if (ret || tx_pin_off(tx))
+		return ret;
+	dev_err(&tx->client->dev, "GPIO %d does not hold the laser off: refusing\n", tx->pin);
 	return -EPERM;
 }
 
@@ -143,14 +192,17 @@ struct en7571_tx *en7571_tx_probe(struct i2c_client *client)
 	if (!tx)
 		return ERR_PTR(-ENOMEM);
 	tx->client = client;
+	tx->pin = -1;
 	if (!laser_unlock)
 		return tx;
-	/* asserted from the first moment: laser off */
-	tx->disable = devm_gpiod_get_optional(dev, "tx-disable", GPIOD_OUT_HIGH);
-	if (IS_ERR(tx->disable))
-		return ERR_CAST(tx->disable);
-	dev_warn(dev, "LASER UNLOCKED (%s)\n",
-		 tx->disable ? "held off by the pin for now" : "but there is no pin for it");
+	/* measured on this board: low = laser on, high = off */
+	if (of_machine_is_compatible("richerlink,rh802w"))
+		tx->pin = 16;
+	tx->gpio = devm_ioremap(dev, TX_GPIO_BASE, 0x80);
+	if (!tx->gpio)
+		return ERR_PTR(-ENOMEM);
+	dev_warn(dev, "LASER UNLOCKED (GPIO %d: %s)\n", tx->pin,
+		 tx_pin_off(tx) ? "held off by the pin" : "the pin does not hold it off");
 	return tx;
 }
 
@@ -159,26 +211,54 @@ bool en7571_tx_is_on(const struct en7571_tx *tx)
 	return tx->on;
 }
 
-/* The pin first, it does not depend on the bus. */
-void en7571_tx_off(struct en7571_tx *tx)
+/* Is the pin holding the laser off, so that currents in the chip are dark? */
+bool en7571_tx_held_off(struct en7571_tx *tx)
 {
-	if (!tx->disable)
-		return;
-	gpiod_set_value_cansleep(tx->disable, 1);
-	if ((tx->on || tx->programmed) && tx_bits(tx, TX_LOOP_RUN, 0x01, 0))
-		dev_err(&tx->client->dev, "power loop not stopped; the pin holds the laser off\n");
+	return laser_unlock && tx_pin_off(tx);
+}
+
+bool en7571_tx_programmed(const struct en7571_tx *tx)
+{
+	return tx->programmed;
+}
+
+static int tx_open_loop(struct en7571_tx *tx, bool on)
+{
+	int ret = tx_bits(tx, TX_IBIAS_MODE, 0x03, on ? 0x02 : 0);
+
+	return tx_bits(tx, TX_IMOD_MODE, 0x03, on ? 0x02 : 0) ?: ret;
+}
+
+/*
+ * The chip side of "laser off": currents to nothing, then the loop stopped
+ * and handed back the DACs, as after stock en7571_closeloop_reset(). The pin
+ * is the caller's, and comes first there.
+ */
+int en7571_tx_off(struct en7571_tx *tx)
+{
+	int ret = 0;
+
+	if (!laser_unlock || tx->pin < 0)
+		return 0;	/* nothing here ever switched it on */
+	if (tx->on || tx->programmed) {
+		ret = tx_bits(tx, TX_LOOP_RUN, 0x01, 0);
+		ret = tx_open_loop(tx, false) ?: ret;
+	}
+	if (ret)
+		dev_err(&tx->client->dev, "power loop not stopped (%d)\n", ret);
 	tx->on = false;
-	tx->programmed = false;
+	return ret;
 }
 
 /* stock en7571_sw_reset(), en7571_hw_reset() */
 int en7571_tx_reset(struct en7571_tx *tx)
 {
-	int ret = tx_allowed(tx);
+	int ret = tx_allowed_dark(tx);
 
 	if (ret)
 		return ret;
-	en7571_tx_off(tx);
+	tx->on = false;
+	tx->programmed = false;
 	ret = tx_bits(tx, TX_SW_RESET, 0x07, 0x01);
 	usleep_range(1000, 2000);
 	ret = ret ?: tx_bits(tx, TX_RESET, 0x01, 0);
@@ -267,7 +347,6 @@ int en7571_tx_program(struct en7571_tx *tx, const u32 *cal)
 {
 	/* stock en7571_reg_init(): limits and steps of the power loop */
 	static const struct tx_step loop[] = {
-		{ TX_TIA_GAIN, 0xce, 0x00 },
 		{ TX_IBIAS_MIN, 0xff, 0x80 }, { TX_IBIAS_MIN + 1, 0x0f, 0x00 },
 		{ TX_IMOD_MIN, 0xff, 0x32 }, { TX_IMOD_MIN + 1, 0x0f, 0x00 },
 		{ 0x234, 0x03, 0x02 }, { 0x235, 0x3f, 0x3f },
@@ -297,11 +376,9 @@ int en7571_tx_program(struct en7571_tx *tx, const u32 *cal)
 	u8 b[4];
 	int ret;
 
-	ret = tx_allowed(tx);
+	ret = tx_allowed_dark(tx);
 	if (ret)
 		return ret;
-	if (!gpiod_get_value_cansleep(tx->disable))
-		return -EPERM;
 	if (!en7571_cal_ok(cal) || !iav || !imod || !pav || !p1 ||
 	    current_w == EN7571_CAL_UNSET || power_w == EN7571_CAL_UNSET ||
 	    timing_w == EN7571_CAL_UNSET || !(timing_w >> 24) || !((timing_w >> 16) & 0xff)) {
@@ -334,6 +411,9 @@ int en7571_tx_program(struct en7571_tx *tx, const u32 *cal)
 	ret = ret ?: tx_read(tx, TX_CMD_PAV_P1, b, sizeof(b));
 	if (!ret && ((b[0] | b[1] << 8) != pav || (b[2] | b[3] << 8) != p1))
 		ret = -EIO;
+	tx->cal_iav = iav;
+	tx->cal_imod = imod;
+	tx->cal_pav = pav;
 	tx->programmed = !ret;
 	return ret;
 }
@@ -351,24 +431,149 @@ int en7571_tx_clear_latches(struct en7571_tx *tx)
 	return ret ?: tx_bits(tx, TX_SAFE, 0x40, 0x40);
 }
 
+/* --- currents, open loop ------------------------------------------------- */
+/* One DAC step: 0.02442 mA for the bias, 0.02198 for modulation and average. */
+static s32 tx_iav(s32 ibias, s32 imod)
+{
+	return (ibias * 2442 + 1099) / 2198 + imod / 2;
+}
+
+static s32 tx_ibias(s32 iav, s32 imod)
+{
+	return ((2 * iav - imod) * 1099 + 1221) / 2442;
+}
+
 /*
- * Loop on, pin released, safety latch cleared: the order of stock
- * en7571_init() and then phy_trans_power_switch(1). From here on the laser
- * sends whenever the PHY asserts its burst enable.
+ * A 12-bit DAC takes two bytes. Going through 0x1ff -> 0x200 in either
+ * direction, write them so that the value in between is too low, never too
+ * high (stock stops the MAC's transmitter for a moment instead).
+ */
+static int tx_dac(struct en7571_tx *tx, u16 reg, u16 old, u16 val)
+{
+	u8 lo = val & 0xff, hi = val >> 8 & 0x0f;
+	int ret;
+
+	if (val >> 8 == old >> 8)
+		return tx_write(tx, reg, &lo, 1);
+	if (val > old) {
+		ret = tx_write(tx, reg, &lo, 1);
+		return ret ?: tx_bits(tx, reg + 1, 0x0f, hi);
+	}
+	ret = tx_bits(tx, reg + 1, 0x0f, hi);
+	return ret ?: tx_write(tx, reg, &lo, 1);
+}
+
+/*
+ * Loop on, then straight to open loop with the unit's own currents, all with
+ * the pin still at "off". Stock reaches the same state in two steps: closed
+ * loop from start-up, open loop at the first downstream sync.
  */
 int en7571_tx_go(struct en7571_tx *tx)
 {
-	int ret = en7571_tx_clear_latches(tx);
+	int ret = tx_allowed_dark(tx);
+	s32 ibias;
 
-	ret = ret ?: tx_bits(tx, TX_LOOP_RUN, 0x01, 0x01);
 	if (ret)
 		return ret;
-	tx->on = true;
-	gpiod_set_value_cansleep(tx->disable, 0);
-	ret = en7571_tx_clear_latches(tx);
-	if (ret)
+	if (!tx->programmed)
+		return -EPERM;
+	ibias = tx_ibias(tx->cal_iav, tx->cal_imod);
+	if (ibias < TX_IBIAS_FLOOR || ibias > TX_IBIAS_CEIL)
+		return -ERANGE;
+	ret = tx_dac(tx, TX_IBIAS, 0xfff, ibias);
+	ret = ret ?: tx_dac(tx, TX_IMOD, 0xfff, tx->cal_imod);
+	ret = ret ?: tx_open_loop(tx, true);
+	ret = ret ?: en7571_tx_clear_latches(tx);
+	ret = ret ?: tx_bits(tx, TX_LOOP_RUN, 0x01, 0x01);
+	if (ret) {
 		en7571_tx_off(tx);
-	else
-		dev_warn(&tx->client->dev, "LASER ENABLED\n");
+		return ret;
+	}
+	tx->ibias = ibias;
+	tx->imod = tx->cal_imod;
+	tx->iav = tx->cal_iav;
+	tx->ticks = 0;
+	tx->on = true;
+	return 0;
+}
+
+/* Two readings that agree in the high byte, or the third (stock info(7)). */
+static int tx_pav(struct en7571_tx *tx, s32 *val)
+{
+	u8 a[2], b[2];
+	int ret = tx_read(tx, TX_PAV_NOW, a, 2);
+
+	ret = ret ?: tx_read(tx, TX_PAV_NOW, b, 2);
+	if (!ret && a[1] != b[1])
+		ret = tx_read(tx, TX_PAV_NOW, b, 2);
+	*val = (b[0] | b[1] << 8) & 0xfff;
 	return ret;
+}
+
+/* Once a second in O5. Caller holds the driver's lock. */
+int en7571_tx_track(struct en7571_tx *tx)
+{
+	s32 pav, delta, iav, want, limit = tx->cal_iav * 8 / 5;
+	int ret;
+
+	if (!tx->on)
+		return 0;
+	if (tx->ticks++ % 30 == 27) {
+		/* stock en7571_OPKT(), KT mode 1 with its default 0x00060020 */
+		delta = tx->iav - tx->cal_iav;
+		want = (s32)((s64)tx->cal_imod * (131072 + delta * (delta < 0 ? 6 : 32)) >> 17);
+		want = clamp(want, TX_IMOD_FLOOR, (s32)tx->cal_imod * 5 / 4);
+		if (want == tx->imod)
+			return 0;
+		ret = tx_dac(tx, TX_IMOD, tx->imod, want);
+		if (ret)
+			return ret;
+		tx->imod = want;
+		tx->iav = tx_iav(tx->ibias, tx->imod);
+		return 0;
+	}
+	ret = tx_pav(tx, &pav);
+	if (ret)
+		return ret;
+	delta = tx->cal_pav - pav;
+	if (!delta || !pav)	/* no reading: no reason to turn it up */
+		return 0;
+	iav = min(tx->iav + (delta < 0 ? -4 : 4), limit);
+	want = clamp(tx_ibias(iav, tx->imod), TX_IBIAS_FLOOR, TX_IBIAS_CEIL);
+	/* stock's hysteresis: no change of the high byte for a small error */
+	if (want == tx->ibias || (want >> 8 != tx->ibias >> 8 && abs(delta) < 0x10))
+		return 0;
+	ret = tx_dac(tx, TX_IBIAS, tx->ibias, want);
+	if (ret)
+		return ret;
+	tx->ibias = want;
+	tx->iav = tx_iav(tx->ibias, tx->imod);
+	return 0;
+}
+
+/* Light by the laser's monitor diode, stock en7571_TxPower_get_8472(). */
+int en7571_tx_power(struct en7571_tx *tx, const u32 *cal, u32 *uw)
+{
+	u32 w = en7571_cal(cal, EN7571_CAL_TX_POINT), adc;
+	s32 span = (s32)(w & 0xffff) - (s32)tx->zero;
+	int ret;
+
+	if (w == EN7571_CAL_UNSET || span <= 0 || !tx->programmed)
+		return -ENODATA;
+	ret = tx_pwradc(tx, &adc);
+	if (ret)
+		return ret;
+	/* the point's high half is mW x100 */
+	*uw = adc > tx->zero ? (u32)div_s64((s64)(adc - tx->zero) * (w >> 16) * 10, span) : 0;
+	return 0;
+}
+
+void en7571_tx_show(const struct en7571_tx *tx, struct en7571_tx_info *i)
+{
+	i->programmed = tx->programmed;
+	i->on = tx->on;
+	i->ibias = tx->ibias;
+	i->imod = tx->imod;
+	i->iav_percent = tx->cal_iav ? 100 * tx->iav / tx->cal_iav : 0;
+	i->power_target = tx->cal_pav;
 }

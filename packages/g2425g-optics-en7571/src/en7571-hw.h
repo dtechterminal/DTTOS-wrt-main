@@ -160,6 +160,7 @@ static inline bool en7571_rx_write_ok(u16 reg, u8 mask, u8 open)
 #define EN7571_CAL_TEMP		0x24	/* [15:0] chip minus BOSA, degC */
 #define EN7571_CAL_APD_V1	0x30	/* V x10 at DAC 0x00 and 0x40 */
 #define EN7571_CAL_APD_V2	0x34	/* V x10 at DAC 0x80 and 0xc0 */
+#define EN7571_CAL_TX_POINT	0x40	/* [31:16] mW x100, [15:0] monitor diode */
 #define EN7571_CAL_RX_P1	0x50	/* [31:16] uW x100, [15:0] RSSI */
 #define EN7571_CAL_RX_P2	0x54
 #define EN7571_CAL_RX_P3	0x58

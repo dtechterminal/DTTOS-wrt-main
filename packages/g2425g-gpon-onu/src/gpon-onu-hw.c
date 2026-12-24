@@ -16,7 +16,8 @@
  * Differences from the reference driver, all on the safety side:
  *  - no IRQ: the MAC interrupt reaches the CPU only through QDMA_WAN on the
  *    EN7528; this module polls every jiffy (10 ms);
- *  - the laser (GPIO21 + UX3320 soft TX disable) is switched only through
+ *  - the laser (the board's transmit-disable pin, GPIO21 on the G-2425G,
+ *    and the optics chip's own gate) is switched only through
  *    onu-ctl.c's gates (arm, sync, Upstream_Overhead, identity, calibrated
  *    optics, dark test/check), never by the PHY;
  *  - GPIO21: the board DT hogs it high ("pon-tx-disable"). At probe this
@@ -71,7 +72,7 @@
 #include "onu-phy-extra.h"
 #include "onu-timing.h"
 #include "onu-vlan.h"
-#include "ux3320-onu.h"
+#include "onu-optics.h"
 
 /* GPON MAC registers, relative to 0x1fb64000 (airoha_xpon.h names) */
 #define GPON_ONU_ID			0x000
@@ -161,11 +162,18 @@
 #define GPIO_DATA			0x004
 #define GPIO_OE				0x014
 #define GPIO_CTRL1			0x020	/* 2 bits per pin, pins 16..31 */
-#define TXDIS_PIN			21
+/*
+ * The board's transmit-disable pin, high = laser off (16..31):
+ *  - Nokia G-2425G: GPIO21;
+ *  - Richerlink RH802W: GPIO16, its only one. Stock drives it low while it is
+ *    registered and high to switch the transmitter off (phy_tx_ctl()).
+ */
+#define TXDIS_PIN_G2425G		21
+#define TXDIS_PIN_RH802W		16
 #define TXDIS_HOG_LABEL			"pon-tx-disable"
 #define TXDIS_ONU_LABEL			"pon-tx-disable-onu"
 /*
- * GPIO16: stock /userfs/led.conf.G2425GA LED_PHY_TX_POWER_DISABLE (42) ->
+ * GPIO16 on the G-2425G: stock /userfs/led.conf.G2425GA LED_PHY_TX_POWER_DISABLE (42) ->
  * GPIO 16 (the generic led.conf says 27; it is not this board's file).
  * Stock keeps GPIO16 an output driven low (CTRL1 0x01005401, data bit 16
  * clear) at all times; under OpenWrt it is an unclaimed input reading high.
@@ -214,7 +222,7 @@ static bool mbi_tx_release;
 module_param(mbi_tx_release, bool, 0444);
 static bool tx_power_gpio = true;
 module_param(tx_power_gpio, bool, 0444);
-MODULE_PARM_DESC(tx_power_gpio, "drive GPIO16 (stock LED_PHY_TX_POWER_DISABLE) low while the laser is on (default 1)");
+MODULE_PARM_DESC(tx_power_gpio, "G-2425G: drive GPIO16 (stock LED_PHY_TX_POWER_DISABLE) low while the laser is on (default 1)");
 static uint int_enable;
 module_param(int_enable, uint, 0444);
 MODULE_PARM_DESC(int_enable, "GPON MAC INT_ENABLE mask (status bits may latch only when enabled; stock 0x77ff0bfd; default 0)");
@@ -267,7 +275,7 @@ module_param(o5_eqd_mode, uint, 0444);
 MODULE_PARM_DESC(o5_eqd_mode, "how a Ranging_Time in O5 is written: 1 = like the O4 EqD (byte part to G_EQD, bit part to the PHY; default), 0 = stock ploam_eqd_adjustment() arithmetic with the TX sync offset");
 static uint laser_hw = 7;
 module_param(laser_hw, uint, 0444);
-MODULE_PARM_DESC(laser_hw, "laser-on steps actually done (test): bit0 GPIO16 supply, bit1 UX3320 soft TX enable, bit2 GPIO21 TX_DISABLE low; 0 = dry run, optics stay dark (default 7)");
+MODULE_PARM_DESC(laser_hw, "laser-on steps actually done (test): bit0 GPIO16 supply, bit1 the optics chip's TX enable, bit2 TX_DISABLE pin low; 0 = dry run, optics stay dark (default 7)");
 static int mac_3cc = -1;
 module_param(mac_3cc, int, 0444);
 MODULE_PARM_DESC(mac_3cc, "value for MAC 0x3cc at start (stock O5 reads 1; gpon_dev_init writes 0 under a flag); -1 = leave (test, default -1)");
@@ -359,8 +367,11 @@ struct gpon_onu {
 	void __iomem *scu;
 	void __iomem *gpio;
 	struct phy *phy;
-	struct g2425g_ux3320 *ux;
+	const struct onu_optics_ops *opt;	/* the optics chip's module */
+	bool opt_en7571;
+	void *ux;				/* and its chip */
 	struct device *ux_dev;
+	unsigned int txdis_pin;
 	struct gpio_device *gdev;
 	struct gpio_desc *txdis;
 	struct gpio_desc *txpwr;
@@ -379,7 +390,7 @@ struct gpon_onu {
 	bool arm_pending;
 	unsigned long next_slow;
 	u32 optics_fail;
-	struct g2425g_ux3320_ddm ddm;
+	struct onu_optics_ddm ddm;
 	bool ddm_valid;
 
 	u32 byte_delay, bit_delay;
@@ -446,15 +457,15 @@ static u64 onu_now_ms(void)
 	return jiffies64_to_msecs(get_jiffies_64());
 }
 
-/* GPIO21: output enabled, driver enabled, level as asked */
+/* the TX_DISABLE pin: output enabled, driver enabled, level as asked */
 static bool txdis_pin_is(struct gpon_onu *o, bool high)
 {
 	u32 ctrl1 = readl(o->gpio + GPIO_CTRL1);
 	u32 oe = readl(o->gpio + GPIO_OE);
 	u32 data = readl(o->gpio + GPIO_DATA);
 
-	return (ctrl1 & BIT(2 * (TXDIS_PIN - 16))) && (oe & BIT(TXDIS_PIN)) &&
-	       !!(data & BIT(TXDIS_PIN)) == high;
+	return (ctrl1 & BIT(2 * (o->txdis_pin - 16))) && (oe & BIT(o->txdis_pin)) &&
+	       !!(data & BIT(o->txdis_pin)) == high;
 }
 
 /* TX power-disable pin data bit */
@@ -464,7 +475,7 @@ static bool txpwr_pin_high(struct gpon_onu *o)
 }
 
 /* ------------------------------------------------------------------
- * GPIO21: take the line over from the board hog, give it back
+ * TX_DISABLE pin: take the line over from the board hog, give it back
  * ---------------------------------------------------------------- */
 
 static int onu_gpio_take(struct gpon_onu *o)
@@ -486,7 +497,7 @@ static int onu_gpio_take(struct gpon_onu *o)
 	if (!gc)
 		return -ENODEV;
 
-	label = gpiochip_dup_line_label(gc, TXDIS_PIN);
+	label = gpiochip_dup_line_label(gc, o->txdis_pin);
 	if (IS_ERR(label))
 		return PTR_ERR(label);
 	if (!label || strcmp(label, TXDIS_HOG_LABEL))
@@ -494,30 +505,32 @@ static int onu_gpio_take(struct gpon_onu *o)
 	kfree(label);
 	if (ret)
 		return dev_err_probe(o->dev, ret,
-				     "GPIO21 is not held by the \"" TXDIS_HOG_LABEL "\" hog: refusing\n");
+				     "GPIO%u is not held by the \"" TXDIS_HOG_LABEL "\" hog: refusing\n", o->txdis_pin);
 	if (!txdis_pin_is(o, true))
 		return dev_err_probe(o->dev, -EPERM,
-				     "GPIO21 TX_DISABLE is not driven high: refusing\n");
+				     "GPIO%u TX_DISABLE is not driven high: refusing\n", o->txdis_pin);
 
-	desc = gpio_device_get_desc(o->gdev, TXDIS_PIN);
+	desc = gpio_device_get_desc(o->gdev, o->txdis_pin);
 	if (IS_ERR(desc))
 		return PTR_ERR(desc);
 	gpiochip_free_own_desc(desc);
-	o->txdis = gpiochip_request_own_desc(gc, TXDIS_PIN, TXDIS_ONU_LABEL,
+	o->txdis = gpiochip_request_own_desc(gc, o->txdis_pin, TXDIS_ONU_LABEL,
 					     GPIO_ACTIVE_HIGH, GPIOD_OUT_HIGH);
 	if (IS_ERR(o->txdis)) {
 		ret = PTR_ERR(o->txdis);
 		o->txdis = NULL;
 		/* put the hog's claim back: output high */
-		desc = gpiochip_request_own_desc(gc, TXDIS_PIN, TXDIS_HOG_LABEL,
+		desc = gpiochip_request_own_desc(gc, o->txdis_pin, TXDIS_HOG_LABEL,
 						 GPIO_ACTIVE_HIGH, GPIOD_OUT_HIGH);
 		if (IS_ERR(desc))
-			dev_crit(o->dev, "GPIO21 could not be re-claimed (%ld)\n", PTR_ERR(desc));
-		return dev_err_probe(o->dev, ret, "cannot request GPIO21\n");
+			dev_crit(o->dev, "GPIO%u could not be re-claimed (%ld)\n",
+				 o->txdis_pin, PTR_ERR(desc));
+		return dev_err_probe(o->dev, ret, "cannot request GPIO%u\n", o->txdis_pin);
 	}
 	if (!txdis_pin_is(o, true))
-		return dev_err_probe(o->dev, -EIO, "GPIO21 not high after the takeover\n");
-	if (tx_power_gpio) {
+		return dev_err_probe(o->dev, -EIO, "GPIO%u not high after the takeover\n",
+				     o->txdis_pin);
+	if (tx_power_gpio && o->txdis_pin != TXPWR_PIN) {
 		o->txpwr = gpiochip_request_own_desc(gc, TXPWR_PIN, TXPWR_LABEL,
 						     GPIO_ACTIVE_HIGH, GPIOD_OUT_HIGH);
 		if (IS_ERR(o->txpwr)) {
@@ -545,15 +558,15 @@ static void onu_gpio_give_back(struct gpon_onu *o)
 		gpiochip_free_own_desc(o->txdis);
 		o->txdis = NULL;
 		gc = gpio_device_get_chip(o->gdev);
-		desc = gc ? gpiochip_request_own_desc(gc, TXDIS_PIN, TXDIS_HOG_LABEL,
+		desc = gc ? gpiochip_request_own_desc(gc, o->txdis_pin, TXDIS_HOG_LABEL,
 						      GPIO_ACTIVE_HIGH, GPIOD_OUT_HIGH) :
 			    ERR_PTR(-ENODEV);
 		/* left requested on purpose, as the hog had it */
 		if (IS_ERR(desc))
-			dev_crit(o->dev, "GPIO21 could not be re-claimed (%ld); the pin stays high\n",
-				 PTR_ERR(desc));
+			dev_crit(o->dev, "GPIO%u could not be re-claimed (%ld); the pin stays high\n",
+				 o->txdis_pin, PTR_ERR(desc));
 		if (!txdis_pin_is(o, true))
-			dev_crit(o->dev, "GPIO21 is not high after release\n");
+			dev_crit(o->dev, "GPIO%u is not high after release\n", o->txdis_pin);
 	}
 	if (o->gdev) {
 		gpio_device_put(o->gdev);
@@ -580,7 +593,7 @@ static int hw_laser(void *hw, bool on)
 			msleep(20);
 		}
 		if (laser_hw & BIT(1)) {
-			ret = g2425g_ux3320_soft_tx_disable(o->ux, false);
+			ret = o->opt->soft_tx_disable(o->ux, false);
 			if (ret)
 				return ret;
 		}
@@ -589,12 +602,14 @@ static int hw_laser(void *hw, bool on)
 		ret = gpiod_set_raw_value_cansleep(o->txdis, 0);
 		if (!ret && !txdis_pin_is(o, false))
 			ret = -EIO;
+		if (!ret && o->opt->released)
+			ret = o->opt->released(o->ux);
 		return ret;
 	}
 
 	/* off: everything, in this order, whatever fails on the way */
 	ret = gpiod_set_raw_value_cansleep(o->txdis, 1);
-	ret2 = g2425g_ux3320_soft_tx_disable(o->ux, true);
+	ret2 = o->opt->soft_tx_disable(o->ux, true);
 	hw_mpi_tx(o, false);
 	if (o->phy_on)
 		airoha_xpon_phy_set_gpon_oper_state(o->phy, AIROHA_XPON_PHY_GPON_OPER_DISABLED);
@@ -625,7 +640,7 @@ static int hw_burst_counts(struct gpon_onu *o, u32 *mac, u32 *phy, u32 *mac_bst,
 static int hw_dark_check(void *hw, u32 ms, struct onu_dark_result *res)
 {
 	struct gpon_onu *o = hw;
-	struct g2425g_ux3320_ddm d;
+	struct onu_optics_ddm d;
 	u32 mac0, phy0, mac1, phy1, waited;
 	u8 act;
 	int ret;
@@ -641,7 +656,7 @@ static int hw_dark_check(void *hw, u32 ms, struct onu_dark_result *res)
 		    !(mac_rd(o, GPON_MBI_MPI_STOP) & MPI_TX_STOP) ||
 		    ((laser_hw & BIT(2)) && !txdis_pin_is(o, false)))
 			return -EIO;
-		ret = g2425g_ux3320_read_ddm(o->ux, &d);
+		ret = o->opt->read_ddm(o->ux, &d);
 		if (ret)
 			return ret;
 		ret = hw_burst_counts(o, &mac1, &phy1, &res->mac_tx_bursts, &res->phy_tx_bursts);
@@ -660,9 +675,8 @@ static int hw_dark_check(void *hw, u32 ms, struct onu_dark_result *res)
 static int hw_optics_ready(void *hw)
 {
 	struct gpon_onu *o = hw;
-	struct g2425g_ux3320_cal cal;
 
-	return g2425g_ux3320_tx_calibrated(o->ux, &cal) ? -ENODEV : 0;
+	return o->opt->tx_ready(o->ux) ? -ENODEV : 0;
 }
 
 static void hw_mpi_tx(void *hw, bool run)
@@ -2178,14 +2192,17 @@ static void onu_read(struct gpon_onu *o, struct onu_readings *r, bool slow)
 
 	r->gpio_valid = true;
 	r->txdis_high = txdis_pin_is(o, true);
-	/* dry run (laser_hw without GPIO21): the pin stays high, by design */
+	/* dry run (laser_hw without the pin): the pin stays high, by design */
 	if (!(laser_hw & BIT(2)) && o->ctl.laser_on && r->txdis_high)
 		r->txdis_high = false;
 
 	if (slow) {
-		struct g2425g_ux3320_ddm d;
+		struct onu_optics_ddm d;
 
-		if (!g2425g_ux3320_read_ddm(o->ux, &d) && !d.data_not_ready) {
+		if (o->opt->track && o->ctl.laser_on)
+			o->opt->track(o->ux, onu_ctl_state(&o->ctl) == ONU_O5);
+
+		if (!o->opt->read_ddm(o->ux, &d) && !d.data_not_ready) {
 			o->optics_fail = 0;
 			o->ddm = d;
 			o->ddm_valid = true;
@@ -2396,7 +2413,7 @@ static ssize_t arm_store(struct device *dev, struct device_attribute *attr,
 		o->arm_pending = false;
 		onu_ctl_disarm(&o->ctl, "disarmed through sysfs");
 	} else if (!o->ctl.laser_on && !txdis_pin_is(o, true)) {
-		why = "GPIO21 is not driven high";
+		why = "the TX_DISABLE pin is not driven high";
 		ret = -EPERM;
 	} else {
 		ret = onu_ctl_arm(&o->ctl, onu_now_ms(), &why);
@@ -2422,7 +2439,7 @@ static ssize_t dark_test_store(struct device *dev, struct device_attribute *attr
 		return ret ?: -EINVAL;
 	mutex_lock(&o->lock);
 	if (!txdis_pin_is(o, true)) {
-		why = "GPIO21 is not driven high";
+		why = "the TX_DISABLE pin is not driven high";
 		ret = -EPERM;
 	} else {
 		ret = onu_ctl_dark_test(&o->ctl, onu_now_ms(), &why);
@@ -2617,6 +2634,26 @@ ATTRIBUTE_GROUPS(onu);
  * probe / teardown
  * ---------------------------------------------------------------- */
 
+/* the ops of the chip in front of this board's PHY, by its compatible */
+static int onu_optics_get_ops(struct gpon_onu *o, struct device_node *fe)
+{
+	o->opt_en7571 = of_device_is_compatible(fe, "airoha,en7571");
+	if (o->opt_en7571)
+		o->opt = symbol_get(g2425g_en7571_optics);
+	else
+		o->opt = symbol_get(g2425g_ux3320_optics);
+	return o->opt ? 0 : -EPROBE_DEFER;
+}
+
+static void onu_optics_put_ops(struct gpon_onu *o)
+{
+	if (o->opt && o->opt_en7571)
+		symbol_put(g2425g_en7571_optics);
+	else if (o->opt)
+		symbol_put(g2425g_ux3320_optics);
+	o->opt = NULL;
+}
+
 static void onu_teardown(void *data)
 {
 	struct gpon_onu *o = data;
@@ -2664,9 +2701,10 @@ static void onu_teardown(void *data)
 	}
 	onu_gpio_give_back(o);
 	if (o->ux) {
-		g2425g_ux3320_put(o->ux);
+		o->opt->put(o->ux);
 		o->ux = NULL;
 	}
+	onu_optics_put_ops(o);
 	if (o->omci_set_link) {
 		symbol_put(g2425g_omci_set_link);
 		o->omci_set_link = NULL;
@@ -2724,6 +2762,7 @@ static int onu_probe(struct platform_device *pdev)
 	if (!o)
 		return -ENOMEM;
 	o->dev = dev;
+	o->txdis_pin = (uintptr_t)device_get_match_data(dev);
 	mutex_init(&o->lock);
 	INIT_DELAYED_WORK(&o->poll, onu_poll);
 	INIT_WORK(&o->flow_flush_work, onu_flow_flush_work);
@@ -2755,12 +2794,16 @@ static int onu_probe(struct platform_device *pdev)
 	fe = of_parse_phandle(dev->of_node, "optical-frontends", 0);
 	if (!fe)
 		return dev_err_probe(dev, -ENODEV, "no optical-frontends phandle\n");
-	o->ux = g2425g_ux3320_get(fe, &o->ux_dev);
+	ret = onu_optics_get_ops(o, fe);
+	if (!ret)
+		o->ux = o->opt->get(fe, &o->ux_dev);
 	of_node_put(fe);
+	if (ret)
+		return dev_err_probe(dev, ret, "the optics chip's transmit-capable module is not loaded\n");
 	if (IS_ERR(o->ux)) {
 		ret = PTR_ERR(o->ux);
 		o->ux = NULL;
-		return dev_err_probe(dev, ret, "UX3320 not bound to ux3320-onu\n");
+		return dev_err_probe(dev, ret, "the optics chip is not bound to its transmit-capable driver\n");
 	}
 
 	ret = onu_gpio_take(o);
@@ -2824,9 +2867,10 @@ static int onu_probe(struct platform_device *pdev)
 }
 
 static const struct of_device_id onu_of_match[] = {
-	{ .compatible = "nokia,g2425g-gpon-onu" },
+	{ .compatible = "nokia,g2425g-gpon-onu", .data = (void *)TXDIS_PIN_G2425G },
+	{ .compatible = "richerlink,rh802w-gpon-onu", .data = (void *)TXDIS_PIN_RH802W },
 	/* the node of the default DT (gpon-rxmon and gpon-onu are exclusive) */
-	{ .compatible = "nokia,g2425g-gpon-rxmon" },
+	{ .compatible = "nokia,g2425g-gpon-rxmon", .data = (void *)TXDIS_PIN_G2425G },
 	{ }
 };
 MODULE_DEVICE_TABLE(of, onu_of_match);
