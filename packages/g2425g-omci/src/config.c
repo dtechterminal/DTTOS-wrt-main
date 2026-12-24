@@ -210,6 +210,12 @@ static void cfg_cb(void *arg, const char *stype, const char *sname, const char *
 	} else if (!strcmp(stype, "profile")) {
 		if (!strcmp(opt, "equipment_id"))
 			str(c->equipment_id, sizeof(c->equipment_id), v);
+		else if (!strcmp(opt, "mib"))
+			c->mib = !strcmp(v, "rh802w") ? MIB_RH802W : MIB_G2425G;
+		else if (!strcmp(opt, "vendor_id"))
+			str(c->onu_vendor, sizeof(c->onu_vendor), v);
+		else if (!strcmp(opt, "product_code"))
+			c->product_code = (uint16_t)strtoul(v, NULL, 0);
 		else if (!strcmp(opt, "model"))
 			str(c->model, sizeof(c->model), v);
 		else if (!strcmp(opt, "iphost_mac_offset"))
