@@ -360,8 +360,11 @@ function deviceinfo() {
 	let rel = openwrt_release();
 	let ri = (src == 'ri') ? read_ri() : null;
 	let pick = (manual, auto) => (manual ?? '') != '' ? manual : (auto ?? '');
+	/* the board: the G-2425G, else what this router calls itself */
+	let nokia = match(trim(fs.readfile(ROOT + '/tmp/sysinfo/board_name') ?? 'nokia,g-2425g'), /^nokia,/);
+	let model = nokia ? 'G-2425G' : (trim(fs.readfile(ROOT + '/tmp/sysinfo/model') ?? '') || 'OpenWrt router');
 	let d = {
-		description: 'Nokia G-2425G running OpenWrt',
+		description: `${nokia ? 'Nokia ' : ''}${model} running OpenWrt`,
 		software_version: rel.DISTRIB_REVISION ?? 'unknown'
 	};
 
@@ -384,10 +387,10 @@ function deviceinfo() {
 	else {
 		d.manufacturer = pick(id.manufacturer, 'OpenWrt');
 		d.oui = pick(id.oui, substr(lan_mac(), 0, 6));
-		d.product_class = pick(id.product_class, 'G-2425G');
-		d.model_name = pick(id.model_name, 'G-2425G');
+		d.product_class = pick(id.product_class, model);
+		d.model_name = pick(id.model_name, model);
 		d.serial_number = pick(id.serial_number, lan_mac());
-		d.hardware_version = pick(id.hardware_version, 'G-2425G');
+		d.hardware_version = pick(id.hardware_version, model);
 		d.software_version = pick(id.software_version, d.software_version);
 	}
 

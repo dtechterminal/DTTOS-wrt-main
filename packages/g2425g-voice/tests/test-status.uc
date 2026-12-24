@@ -70,6 +70,7 @@ ok(type(cat?.codecs) == 'array' && length(cat.codecs) == 11, 'status.catalog.cod
 ok(cat?.codecs?.[0]?.id == 'evs' && cat.codecs[0].installed === false, 'status.catalog: EVS not installed');
 ok(cat?.codecs?.[1]?.id == 'amrwb' && cat.codecs[1].installed === true, 'status.catalog: AMR-WB installed');
 ok(length(cat?.providers ?? []) == 3 && length(cat?.regions ?? []) > 30, 'status.catalog: providers and regions');
+ok(st.phone_port === false && st.service?.installed === false, 'status: no FXS stack, no phone port: no phone service');
 ok(st.codecs?.ulaw === true && st.codecs?.evs === false, 'status.codecs: the installed map (older UIs read it)');
 ok(st.accounts?.[0]?.offer?.provider_label == 'Jio', 'status: offer with the provider label');
 ok(st.accounts?.[0]?.registration?.state == 'registered', 'status: registration from Asterisk');

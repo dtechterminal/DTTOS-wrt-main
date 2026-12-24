@@ -258,8 +258,11 @@ function status() {
 	let st = read_json(voice.STATE_FILE);
 	let rj = read_json(voice.RENDER_FILE);
 
+	/* false: a router without a phone port (its image has no FXS stack).
+	 * The phone service needs the port, so it is not offered there */
+	out.phone_port = access('/etc/init.d/g2425g-fxs') ? true : false;
 	out.service = {
-		installed: access('/etc/init.d/g2425g-voice') ? true : false,
+		installed: out.phone_port && access('/etc/init.d/g2425g-voice') ? true : false,
 		enabled: out.voice.enabled ?? false,
 		running: svc?.instances?.asterisk?.running ? true : false,
 		state: st?.state ?? (out.voice.enabled ? 'unknown' : 'disabled'),
