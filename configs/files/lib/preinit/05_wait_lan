@@ -53,7 +53,8 @@ g2425g_kmsg() {
 
 # How the previous boot ended, from pstore: "warm" (RAM kept: a record of
 # it is there), "cold" (RAM lost: power cut) or "unknown" (no pstore).
-# ramoops is built in and registered before preinit runs.
+# Needs a ramoops node in the device tree and kmod-ramoops, which procd loads
+# (modules-boot.d) before preinit runs; a board without them reads "unknown".
 g2425g_prev_end() {
 	local p=$PPE_PSTORE f end=cold
 

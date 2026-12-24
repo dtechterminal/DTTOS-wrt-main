@@ -40,7 +40,9 @@ echo "NC $1" >> "$MARK"
 echo $(( $(cat "$UPTIME") + 3 )) > "$UPTIME"; exit 1''',
         "timeout": 'shift; exec "$@"',
         # MAXUP ends a case in which nc is never called (nothing to check)
+        # and the start trial (/sbin/boot-guard) ends at uptime TRIAL_END
         "sleep": '''echo SLEEP >> "$MARK"; echo $(( $(cat "$UPTIME") + $1 )) > "$UPTIME"
+[ -z "$TRIAL_END" ] || [ "$(cat "$UPTIME")" -lt "$TRIAL_END" ] || rm -f "$PPE_TRIAL_PID"
 [ -z "$MAXUP" ] || [ "$(cat "$UPTIME")" -lt "$MAXUP" ] || { echo END >> "$MARK"; kill -TERM $PPID; }''',
         # the default route appears at uptime IP_FROM (never when NOIP is set)
         # and is gone from IP_GONE to IP_BACK. The gateway's neighbour entry
@@ -81,9 +83,13 @@ if [ "$n" -lt "$CALLS" ]; then echo "1 active calls"; else echo "0 active calls"
 
 def run_watchdog(temp, seq, persistent=True, calls="", call_wait=4, resolv="", fxs_up=True,
                  arp_from=0, ping_from="", ping_seq=(), ip_from=0, ip_gone=None, noip=False,
-                 maxup="", module=True, cuts=False, beyond=""):
+                 maxup="", module=True, cuts=False, beyond="",
+                 trial_pid=None, trial_end=""):
     log, state, rlog = temp / "markers", temp / "econet-ppe", temp / "recovery.log"
     (temp / "cuts").unlink(missing_ok=True)
+    (temp / "trial.pid").unlink(missing_ok=True)
+    if trial_pid is not None:
+        (temp / "trial.pid").write_text(f"{trial_pid}\n")
     if cuts:
         (temp / "cuts").write_text("2\n")
     for f in (log, rlog, Path(f"{log}.calls"), Path(f"{log}.flushed")):
@@ -109,7 +115,8 @@ def run_watchdog(temp, seq, persistent=True, calls="", call_wait=4, resolv="", f
                PSEQ=str(temp / "pseq"), IP_FROM=str(ip_from), NOIP="1" if noip else "",
                IP_GONE=str(ip_gone[0]) if ip_gone else "", IP_BACK=str(ip_gone[1]) if ip_gone else "",
                MAXUP=str(maxup), PPE_CUTS=str(temp / "cuts"), PPE_CUTS_OK="50",
-               PPE_BEYOND=beyond, WDPID=str(temp / "wdpid"))
+               PPE_BEYOND=beyond, WDPID=str(temp / "wdpid"),
+               PPE_TRIAL_PID=str(temp / "trial.pid"), PPE_TRIAL_WAIT="400", TRIAL_END=str(trial_end))
     subprocess.run(["rm", "-rf", str(temp / "module")], check=True)
     if module:
         (temp / "module").mkdir()
@@ -241,6 +248,24 @@ def watchdog_cases(temp):
         events, state, _, _ = run_watchdog(temp, seq, cuts=True)
         assert state == "on" and "REBOOT -f" not in events, (name, events)
         assert (temp / "cuts").exists() != cleared, name
+        print("watchdog", name, "pass")
+
+
+def trial_cases(temp):
+    """A board whose early restarts go back to stock: the recovery saves the off switch at once
+    and reboots only when the start trial is over."""
+    dead = subprocess.Popen(["true"])
+    dead.wait()
+    for name, opts, up in [
+        ("trial-ends", dict(trial_pid=os.getpid(), trial_end=200), (200, 215)),
+        ("trial-stuck", dict(trial_pid=os.getpid()), (420, 450)),
+        ("trial-gone", dict(trial_pid=dead.pid), (20, 40)),
+        ("trial-ended-before", {}, (20, 40)),
+    ]:
+        events, state, rlog, uptime = run_watchdog(temp, FAIL * 2, **opts)
+        assert "REBOOT -f" in events and state == "off" and "boot grace" in rlog, (name, events)
+        assert events.index("SYNC") < events.index("REBOOT -f"), (name, events)
+        assert up[0] <= uptime <= up[1], (name, uptime)
         print("watchdog", name, "pass")
 
 
@@ -542,6 +567,7 @@ with tempfile.TemporaryDirectory() as directory:
     temp = Path(directory)
     stubs(temp)
     watchdog_cases(temp)
+    trial_cases(temp)
     initd_cases(temp)
     preinit_cases(temp)
     rearm_cases(temp)
