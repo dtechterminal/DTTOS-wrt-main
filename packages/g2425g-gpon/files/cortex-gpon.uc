@@ -271,11 +271,13 @@ const methods = {
 			out.provider_wan = null;
 			const dp = json(readfile('/var/run/g2425g-omci/datapath.json') ?? 'null');
 			const w = type(dp?.wan) == 'array' ? dp.wan[0] : null;
+			// no rule names the VLAN: the one the OLT filters for
+			const vid = w?.vid ?? w?.filter_vid;
 
 			if (w)
 				out.provider_wan = {
 					provisioned: dp.provisioned === true,
-					vid: type(w.vid) == 'int' && w.vid >= VID_MIN && w.vid <= VID_MAX ? w.vid : null,
+					vid: type(vid) == 'int' && vid >= VID_MIN && vid <= VID_MAX ? vid : null,
 					proto: w.proto in [ 'pppoe', 'dhcp', 'static' ] ? w.proto : null,
 					omci: w.omci === true
 				};

@@ -107,6 +107,8 @@ eq(s.rx_power_dbm, -16.99, 'rx_power_dbm');
 eq(s.onu.onu_id, 7, 'onu_id');
 eq(s.service, { phase: 'up', last: 'registered (O5, ONU-ID 7)' }, 'service passthrough');
 eq(s.provider_wan, { provisioned: true, vid: 4094, proto: 'pppoe', omci: true }, 'provider_wan, top VLAN');
+put('/var/run/g2425g-omci/datapath.json', '{"provisioned":true,"wan":[{"vid":null,"proto":"pppoe","omci":true,"filter_vid":977}]}');
+eq(status().provider_wan.vid, 977, 'provider_wan: the VLAN the OLT filters for');
 
 put('/sys/bus/i2c/drivers/ux3320-onu/0-0050/status', 'driver=ux3320 0.2-onu\ntx_power_uw=0\n');
 for (let v in [ 0, 4095 ]) {
