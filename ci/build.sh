@@ -569,6 +569,21 @@ check_trx() {
 	echo "$profile: .trx $size bytes (slot $TRX_MAX)"
 }
 
+# The install.sh of a device without a one-line installer. The signature of a
+# release covers SHA256SUMS, which names no release; cortex-update reads the
+# tag from the RELEASE= line of the install.sh listed there (update.uc
+# installer_release) and refuses a signed release without one.
+name_release() {
+	cat <<EOF
+#!/bin/sh
+# Names the release its signed $SUMS_ASSET belongs to: the updater on the router
+# reads the next line. It installs nothing.
+RELEASE='$RELEASE'
+echo "\$RELEASE: this router has no one-line installer. See https://github.com/$REPO#readme" >&2
+exit 1
+EOF
+}
+
 # another device: check its images and put them in dist/ with their hashes
 stage_bundle_device() {
 	local bin=$OPENWRT_DIR/bin/targets/$TARGET p pre
@@ -584,7 +599,8 @@ stage_bundle_device() {
 	for p in $PROFILES; do
 		cp "$bin/openwrt-econet-en7528-$p-squashfs-tclinux.trx" "$bin/openwrt-econet-en7528-$p-squashfs-sysupgrade.bin" "$DIST/"
 	done
-	(cd "$DIST" && sha256sum openwrt-* > "$SUMS_ASSET")
+	name_release > "$DIST/install.sh"
+	(cd "$DIST" && sha256sum install.sh openwrt-* > "$SUMS_ASSET")
 	changelog > "$DIST/release-notes.md"
 	ls -l "$DIST"
 }

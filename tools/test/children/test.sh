@@ -33,5 +33,14 @@ for f in README.md notes/a.txt packages/a/README.md packages/a/tests/run.sh tool
 done
 is "affects: nothing changed" "$(sh "$G/ci/children.sh" affects "$base" "$base" && echo yes || echo no)" no
 is "affects: an unknown old commit" "$(sh "$G/ci/children.sh" affects 1111111111111111111111111111111111111111 "$base" && echo yes || echo no)" yes
+
+# the install.sh that names a child's release for the updater: cortex-update's
+# installer_release() takes one RELEASE= line and no second one
+eval "$(sed -n '/^name_release() {/,/^}/p' "$TOP/ci/build.sh")"
+SUMS_ASSET=SHA256SUMS REPO=me/one RELEASE=v2027.1.2
+name_release > "$W/install.sh"
+is "release name: one line the updater takes" "$(grep -Ex "RELEASE='[A-Za-z0-9._+-]{1,64}'" "$W/install.sh")" "RELEASE='v2027.1.2'"
+is "release name: run by hand it installs nothing" "$(sh "$W/install.sh" 2>&1 || echo "exit $?")" "v2027.1.2: this router has no one-line installer. See https://github.com/me/one#readme
+exit 1"
 [ "$fails" = 0 ] || { echo "$fails failed"; exit 1; }
 echo "children: all passed"
