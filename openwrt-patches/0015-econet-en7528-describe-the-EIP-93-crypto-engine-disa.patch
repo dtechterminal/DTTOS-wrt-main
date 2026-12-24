@@ -1,7 +1,7 @@
-From 985d9c4bbff6416bae51cfaab4d66f16ed60c492 Mon Sep 17 00:00:00 2001
+From 719fcc79a1bc198795da8c8029497d2b2daafd93 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Tue, 1 Dec 2026 18:03:45 +0530
-Subject: [PATCH 15/57] econet: en7528: describe the EIP-93 crypto engine,
+Subject: [PATCH 15/58] econet: en7528: describe the EIP-93 crypto engine,
  disabled
 
 The EN7528 has the Inside Secure EIP-93 at 0x1fb70000 (GIC shared 28,

@@ -1,8 +1,8 @@
-From 9f1f1879621974052071cbe88de7ca73f3fd81bc Mon Sep 17 00:00:00 2001
+From a73cb33b00ac9ea57df3c4d1b577364d39ab028c Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Thu, 24 Dec 2026 04:40:26 +0530
-Subject: [PATCH] econet-eth: TCP segmentation, receive merging and a switch
- tag fix
+Subject: [PATCH 58/58] econet-eth: TCP segmentation, receive merging and a
+ switch tag fix
 
 Three driver patches for traffic that goes through the router's CPU:
 
@@ -27,7 +27,7 @@ Co-Authored-By: Claude Code <noreply@anthropic.com>
  create mode 100644 package/kernel/econet-eth/patches/122-rx-gro-behind-switch-tag.patch
 
 diff --git a/package/kernel/econet-eth/Makefile b/package/kernel/econet-eth/Makefile
-index 981df01..3fcdc86 100644
+index 981df010..3fcdc86d 100644
 --- a/package/kernel/econet-eth/Makefile
 +++ b/package/kernel/econet-eth/Makefile
 @@ -1,7 +1,7 @@
@@ -41,7 +41,7 @@ index 981df01..3fcdc86 100644
  PKG_SOURCE_URL:=https://github.com/cjdelisle/econet_eth.git
 diff --git a/package/kernel/econet-eth/patches/120-qdma-tx-scatter-gather-tso.patch b/package/kernel/econet-eth/patches/120-qdma-tx-scatter-gather-tso.patch
 new file mode 100644
-index 0000000..b7cb6f9
+index 00000000..b7cb6f92
 --- /dev/null
 +++ b/package/kernel/econet-eth/patches/120-qdma-tx-scatter-gather-tso.patch
 @@ -0,0 +1,427 @@
@@ -474,7 +474,7 @@ index 0000000..b7cb6f9
 + #define ETX_VLAN_EN					BIT(18)
 diff --git a/package/kernel/econet-eth/patches/121-special-tag-late-dsa.patch b/package/kernel/econet-eth/patches/121-special-tag-late-dsa.patch
 new file mode 100644
-index 0000000..57ac727
+index 00000000..57ac7278
 --- /dev/null
 +++ b/package/kernel/econet-eth/patches/121-special-tag-late-dsa.patch
 @@ -0,0 +1,85 @@
@@ -565,7 +565,7 @@ index 0000000..57ac727
 + 	set_etx_channel(&msg.etx, ch);
 diff --git a/package/kernel/econet-eth/patches/122-rx-gro-behind-switch-tag.patch b/package/kernel/econet-eth/patches/122-rx-gro-behind-switch-tag.patch
 new file mode 100644
-index 0000000..b1d4419
+index 00000000..b1d4419d
 --- /dev/null
 +++ b/package/kernel/econet-eth/patches/122-rx-gro-behind-switch-tag.patch
 @@ -0,0 +1,163 @@
@@ -733,5 +733,5 @@ index 0000000..b1d4419
 + 	.ndo_init		= en75_dev_init,
 + 	.ndo_uninit		= en75_dev_uninit,
 -- 
-2.56.1
+2.47.3
 

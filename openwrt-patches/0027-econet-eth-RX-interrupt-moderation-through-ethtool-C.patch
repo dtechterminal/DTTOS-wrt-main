@@ -1,7 +1,7 @@
-From c94af832abc787c29da6cf740e0d33d1af422815 Mon Sep 17 00:00:00 2001
+From 025e257a72638b2b2b5f747b22972a81ef6c3adf Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Tue, 1 Dec 2026 21:20:52 +0530
-Subject: [PATCH 27/57] econet-eth: RX interrupt moderation through ethtool -C
+Subject: [PATCH 27/58] econet-eth: RX interrupt moderation through ethtool -C
 
 The QDMA raised one RX interrupt per received frame: rx_int_delay was
 written 0 at init and nothing else touched it. Below the rate where the

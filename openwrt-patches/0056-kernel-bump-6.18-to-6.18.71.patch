@@ -1,7 +1,7 @@
-From 2ddd42eab41d370b490a93616d711397f0d85618 Mon Sep 17 00:00:00 2001
+From b388c95e07a9ec24ae4afcd2f65f67219446ca43 Mon Sep 17 00:00:00 2001
 From: g2425gwatch bot <ankurpandeyvns@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 11:32:03 +0000
-Subject: [PATCH 56/57] kernel: bump 6.18 to 6.18.71
+Subject: [PATCH 56/58] kernel: bump 6.18 to 6.18.71
 
 Linux 6.18.70 -> 6.18.71, the latest 6.18 long-term release.
 

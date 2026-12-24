@@ -1,7 +1,7 @@
-From d0865bb553d57c3aa6d420a3b787ee26885a1073 Mon Sep 17 00:00:00 2001
+From 8f036c4cfa8fe0f88a462b0db46af06be50a6d90 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Wed, 2 Dec 2026 12:32:22 +0530
-Subject: [PATCH 36/57] uhttpd: let browsers cache versioned LuCI assets
+Subject: [PATCH 36/58] uhttpd: let browsers cache versioned LuCI assets
 
 Send a bounded private immutable cache hint for GET and HEAD of versioned LuCI JS, CSS, icons and fonts. Retain the hint on 304 responses.
 

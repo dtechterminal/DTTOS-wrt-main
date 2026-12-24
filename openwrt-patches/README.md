@@ -3,13 +3,13 @@
 The port's OpenWrt changes, exported from the local `nokia-g2425g` branch with
 `git format-patch`. They apply on top of upstream openwrt/openwrt `main` at:
 
-    6940081090f51d46b54afe50891fa724056656e4  (2026-12-23 wifi-scripts: iwinfo: add the AICSemi AIC8800 family)
+    204b548ec542e82ac02e180d434ee637c7724c9f  (2026-12-24 linux-atm: make the debug tool collections meta packages)
 
 To rebuild the tree:
 
     git clone https://github.com/openwrt/openwrt.git openwrt
     cd openwrt
-    git checkout -b nokia-g2425g 6940081090f51d46b54afe50891fa724056656e4
+    git checkout -b nokia-g2425g 204b548ec542e82ac02e180d434ee637c7724c9f
     git am ../openwrt-patches/*.patch
     ln -s ../configs/files files          # test overlay: early SSH, bootcount
     cp ../configs/feeds.conf feeds.conf   # feeds pinned to the tested revisions
