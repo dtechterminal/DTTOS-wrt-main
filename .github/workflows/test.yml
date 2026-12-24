@@ -3,8 +3,9 @@ name: test
 # Host tests on every push and pull request: the single-source guard
 # (ci/ssot.sh), the drift lint, the flash tools and installer, and every
 # package's tests. ucode is built from the revision the OpenWrt base pins
-# (package/utils/ucode), with the module set of OpenWrt's host ucode; the
-# tests stub uci and ubus.
+# (package/utils/ucode at ci/build.sh OPENWRT_BASE, read when the job runs,
+# so a base bump moves the tests too), with the module set of OpenWrt's
+# host ucode; the tests stub uci and ubus.
 #
 # On main, once the tests pass, the notify job tells every child repository
 # (ci/children.tsv) that there is a new parent. Each child then builds and
@@ -18,9 +19,6 @@ on:
 permissions:
   contents: read
 
-env:
-  UCODE_REV: dfc64d41fd720163ac21d9feb9cb224d1a80fd75
-
 jobs:
   test:
     runs-on: ubuntu-24.04
@@ -32,6 +30,11 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq cmake libjson-c-dev zlib1g-dev busybox-static squashfs-tools
           H=$RUNNER_TEMP/host
+          base=$(RELEASE=test ci/build.sh base)
+          UCODE_REV=$(curl -fsSL --retry 3 "https://raw.githubusercontent.com/openwrt/openwrt/$base/package/utils/ucode/Makefile" |
+            sed -n 's/^PKG_SOURCE_VERSION:=\([0-9a-f]\{40\}\)$/\1/p')
+          [ -n "$UCODE_REV" ] || { echo "::error::no ucode revision in OpenWrt $base"; exit 1; }
+          echo "OpenWrt $base pins ucode $UCODE_REV"
           git clone -q https://github.com/ucode-lang/ucode.git "$H/ucode"
           git -C "$H/ucode" checkout -q "$UCODE_REV"
           cmake -S "$H/ucode" -B "$H/ucode/build" -DCMAKE_INSTALL_PREFIX="$H/hostpkg" \
