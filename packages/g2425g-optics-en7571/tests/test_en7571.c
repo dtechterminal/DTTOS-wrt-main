@@ -321,6 +321,8 @@ static void test_maths(void)
 	CHECK(en7571_identify(0, 3) == EN757X_UNKNOWN && en7571_identify(0xff, 0xff) == EN757X_UNKNOWN);
 	CHECK(en7571_adc_line(&adc, 322, 160));
 	CHECK(abs(en7571_adc_uv(&adc, 322) - 1760000) < 10 && abs(en7571_adc_uv(&adc, 160) - 875000) < 100);
+	CHECK(en7571_adc_line(&adc, 0x28e, 0x144) && abs(adc.offset_uv) < 10000);
+	CHECK(!en7571_adc_line(&adc, 0x28e, 0x1a4));	/* far from zero */
 	CHECK(!en7571_adc_line(&adc, 160, 322) && !en7571_adc_line(&adc, 5, 5));
 	CHECK(!en7571_adc_line(&adc, 1023, 0) && !en7571_adc_line(&adc, 20, 10));
 	CHECK(en7571_efuse_mc(10) == 3000 && en7571_efuse_mc(0xf6) == -3000);
