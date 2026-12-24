@@ -1,0 +1,9 @@
+== trace
+devmem 0x1fbf0220 32
+devmem 0x1fbf0214 32
+devmem 0x1fbf0204 32
+gpon-onu-step: arm
+== output
+state=O2
+armed=0
+== exit 0

@@ -84,6 +84,7 @@ struct fake {
 	u32 int_status;
 	u32 tx_power_uw;	/* 0 = derived from the laser state */
 	bool force_gpio_low;
+	u32 pending;		/* PLOAM messages waiting during the dark check */
 	bool tx_fault;
 };
 
@@ -106,6 +107,11 @@ static int f_laser(void *hw, bool on)
 		F.mpi_tx = false;
 	}
 	return 0;
+}
+
+static u32 f_ploam_pending(void *hw)
+{
+	return F.pending;
 }
 
 static u32 last_dark_ms;
@@ -175,7 +181,7 @@ static void f_set_o3_preamble(void *hw, bool preranged)
 {
 	(void)hw;
 	/* chosen before the burst setup, while the MAC is still in O2 */
-	CHECK(F.act == ONU_O2 && !F.laser);
+	CHECK(F.act == ONU_O2 && (!F.laser || (C.standby && !F.mpi_tx)));
 	F.o3_preranged = preranged;
 	F.o3_preamble_calls++;
 }
@@ -278,6 +284,7 @@ static const struct onu_hw_ops fake_ops = {
 	.gem_encrypt = f_gem_encrypt,
 	.laser = f_laser,
 	.dark_check = f_dark_check,
+	.ploam_pending = f_ploam_pending,
 	.optics_ready = f_optics_ready,
 	.mpi_tx = f_mpi_tx,
 	.set_activation = f_set_activation,
@@ -316,7 +323,10 @@ static void invariants(void)
 		CHECK(C.armed);
 		CHECK(C.synced);
 		CHECK(!C.halted);
-		CHECK(C.pp.state >= ONU_O3 && C.pp.state <= ONU_O5);
+		if (C.standby)
+			CHECK(!F.mpi_tx && F.act <= ONU_O2 && C.pp.state <= ONU_O2);
+		else
+			CHECK(C.pp.state >= ONU_O3 && C.pp.state <= ONU_O5);
 	}
 	if (!C.laser_on) {
 		CHECK(!F.laser);
@@ -444,12 +454,14 @@ static struct onu_params params(void)
 }
 
 static enum onu_o3_preamble setup_o3_preamble = ONU_O3_PRE_AUTO;
+static u32 setup_standby;
 
 static void setup(const char *name, bool identity)
 {
 	struct onu_params p = params();
 
 	p.o3_preamble = setup_o3_preamble;
+	p.standby_ms = setup_standby;
 
 	cur_test = name;
 	printf("%s\n", name);
@@ -1045,6 +1057,96 @@ static void t_rogue(void)
 	CHECK(C.halted && !F.laser && C.pp.state == ONU_O1);
 }
 
+static void deactivated_o5(const char *name)
+{
+	setup(name, true);
+	to_o5();
+	F.tx_power_uw = 1;		/* dark from here on */
+	rx(ONU_ID, PLOAMD_DEACTIVATE_ONU_ID, NULL);
+}
+
+static void t_standby(void)
+{
+	int i;
+
+	setup_standby = 7000;
+	deactivated_o5("standby: back to O3 without a second dark check");
+	CHECK(F.laser && C.standby && C.armed && C.pp.state == ONU_O2 && !F.mpi_tx);
+	i = F.dark_checks;
+	run(1000, true, 1);
+	CHECK(C.standby && !C.halted);
+	rx_uo();
+	CHECK(C.pp.state == ONU_O3 && F.laser && F.mpi_tx && !C.standby && F.dark_checks == i);
+	rx_assign(ONU_ID, SN);
+	rx_ranging(ONU_ID, 12345);
+	CHECK(C.pp.state == ONU_O5);
+	run(1000, true, 1);
+	CHECK(!C.halted);
+
+	deactivated_o5("standby: ends in laser off and disarm");
+	run(6900, true, 0);
+	CHECK(C.standby);
+	run(200, true, 0);
+	CHECK(!F.laser && !C.armed && !C.halted && C.pp.state == ONU_O2);
+
+	deactivated_o5("standby: a burst halts");
+	run(300, true, 0);
+	F.phy_bursts++;
+	run(20, true, 0);
+	CHECK(C.halted && !F.laser);
+
+	deactivated_o5("standby: light halts");
+	run(2400, true, 0);
+	F.tx_power_uw = 900;		/* the held level of the last burst */
+	CHECK(!C.halted);
+	run(200, true, 0);
+	CHECK(C.halted && !F.laser);
+
+	deactivated_o5("standby: optics fault halts");
+	F.tx_fault = true;
+	run(20, true, 0);
+	CHECK(C.halted && !F.laser);
+
+	deactivated_o5("standby: sync loss switches off");
+	run(20, false, 0);
+	CHECK(!F.laser && !C.standby && !C.armed);
+
+	deactivated_o5("standby: disarm switches off");
+	onu_ctl_disarm(&C, "test");
+	CHECK(!F.laser && !C.standby && !C.armed);
+
+	deactivated_o5("standby: not for ever");
+	for (i = 2; i <= 4; i++) {
+		CHECK(C.standby);
+		rx_uo();
+		rx_assign(ONU_ID, SN);
+		rx_ranging(ONU_ID, 12345);
+		run(500, true, 1);
+		CHECK(C.pp.state == ONU_O5);
+		rx(ONU_ID, PLOAMD_DEACTIVATE_ONU_ID, NULL);
+	}
+	CHECK(!C.standby && !F.laser && !C.armed && C.pp.state == ONU_O2);
+	setup_standby = 0;
+}
+
+/* messages that waited during the dark check were sent to an ONU in O2 */
+static void t_stale_messages(void)
+{
+	setup("stale Assign_ONU-ID after the dark check", true);
+	CHECK(arm() == 0);
+	F.pending = 3;
+	rx_uo();
+	F.pending = 0;
+	CHECK(C.pp.state == ONU_O3);
+	rx_uo();
+	rx_ebl();				/* used although it waited */
+	CHECK(F.t3[0] == 121 && F.t3[1] == 55);
+	rx_assign(ONU_ID, SN);			/* the third: too old */
+	CHECK(C.pp.state == ONU_O3 && F.onu_id != ONU_ID);
+	rx_assign(ONU_ID, SN);			/* a new one */
+	CHECK(C.pp.state == ONU_O4 && F.onu_id == ONU_ID);
+}
+
 static void t_gates(void)
 {
 	/* options 0x01: power level mode 1; 0x10: SN masking */
@@ -1454,6 +1556,8 @@ int main(int argc, char **argv)
 	t_deactivate();
 	t_password();
 	t_rogue();
+	t_standby();
+	t_stale_messages();
 	t_gates();
 	t_dark_test();
 	t_identity();

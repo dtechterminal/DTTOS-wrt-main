@@ -16,7 +16,7 @@ struct device;
 struct device_node;
 
 struct onu_optics_ddm {
-	u8 status;		/* the chip's own status byte, for the log */
+	u16 status;		/* the chip's own status bits, for the log */
 	bool data_not_ready, rx_los, tx_fault, soft_tx_disable, tx_disable_pin;
 	int temperature_mc;
 	u32 voltage_uv;

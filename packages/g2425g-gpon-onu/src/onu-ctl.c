@@ -14,6 +14,9 @@
 
 /* the DDM is refreshed about once a second; give it time after laser off */
 #define ONU_OPTICS_SETTLE_MS		2500
+/* fast returns after a Deactivate in a row, and what counts as a good link */
+#define ONU_STANDBY_MAX			3
+#define ONU_STANDBY_GOOD_MS		60000
 
 #define ctl_eventf(c, crit, ...) do {						\
 	onu_snprintf((c)->last_event, sizeof((c)->last_event), __VA_ARGS__);	\
@@ -43,6 +46,7 @@ static void ctl_laser_off(struct onu_ctl *c, const char *why)
 {
 	int ret = c->hw->laser(c->hw_priv, false);
 
+	c->standby = false;
 	if (c->laser_on) {
 		c->laser_on = false;
 		c->laser_off_at = c->now;
@@ -213,6 +217,8 @@ static int cb_set_overhead(void *priv, const struct onu_burst_overhead *uo)
 	if (!why && c->hw->optics_ready(c->hw_priv))
 		why = "optics: no calibrated transmitter setup";
 	if (why) {
+		if (c->standby)
+			ctl_deactivate(c, why, true);
 		ctl_gate_note(c, why);
 		return -EAGAIN;
 	}
@@ -226,6 +232,17 @@ static int cb_set_overhead(void *priv, const struct onu_burst_overhead *uo)
 	}
 	if (c->ebl_valid)
 		c->hw->set_t3(c->hw_priv, c->ebl[0], c->ebl[1]);
+
+	if (c->standby) {
+		/* released, dark-checked, and watched ever since */
+		c->standby = false;
+		c->prev_valid = false;
+		c->frame_excess_polls = 0;
+		c->hw->set_serial(c->hw_priv, c->sn);
+		c->hw->mpi_tx(c->hw_priv, true);
+		ctl_eventf(c, false, "from standby: O2 -> O3");
+		return 0;
+	}
 
 	ret = c->hw->laser(c->hw_priv, true);
 	c->laser_on = true;
@@ -260,6 +277,13 @@ static int cb_set_overhead(void *priv, const struct onu_burst_overhead *uo)
 	c->burst_excess_polls = 0;
 	c->late_start_logged = false;
 	c->grant_mismatch_logged = false;
+
+	/*
+	 * What arrived during the dark check was sent to an ONU in O2, which
+	 * ignores it. Without this an Assign_ONU-ID of seconds ago took the
+	 * ONU to O4 after the OLT's ranging requests had gone by.
+	 */
+	c->stale_rx = c->hw->ploam_pending(c->hw_priv);
 
 	c->hw->set_serial(c->hw_priv, c->sn);
 	c->hw->mpi_tx(c->hw_priv, true);
@@ -344,7 +368,8 @@ static void cb_state_changed(void *priv, enum onu_state old, enum onu_state now)
 	switch (now) {
 	case ONU_O1:
 	case ONU_O2:
-		ctl_laser_off(c, now == ONU_O1 ? "state O1" : "state O2");
+		if (!c->standby)
+			ctl_laser_off(c, now == ONU_O1 ? "state O1" : "state O2");
 		c->hw->mpi_tx(c->hw_priv, false);
 		c->hw->set_onu_id(c->hw_priv, ONU_ID_UNASSIGNED);
 		c->hw->us_fec(c->hw_priv, false);
@@ -352,6 +377,7 @@ static void cb_state_changed(void *priv, enum onu_state old, enum onu_state now)
 		c->ber_interval_ms = 0;
 		c->omci_gem_valid = false;
 		c->alloc_ids = 0;
+		c->stale_rx = 0;
 		break;
 	case ONU_O3:
 		if (!c->laser_on || c->halted) {
@@ -365,6 +391,7 @@ static void cb_state_changed(void *priv, enum onu_state old, enum onu_state now)
 		c->to1_start = c->now;
 		break;
 	case ONU_O5:
+		c->o5_at = c->now;
 		c->to1_count = 0;
 		break;
 	case ONU_O6:
@@ -378,11 +405,71 @@ static void cb_state_changed(void *priv, enum onu_state old, enum onu_state now)
 	}
 }
 
+/* Deactivate_ONU-ID: stop sending; may the laser path stay ready (onu-ctl.h)? */
+static bool ctl_stand_by(struct onu_ctl *c)
+{
+	if (!c->p.standby_ms || c->pp.state != ONU_O5 || !c->armed || !c->laser_on ||
+	    c->halted || !c->on_base_valid)
+		return false;
+	if (c->now - c->o5_at >= ONU_STANDBY_GOOD_MS)
+		c->standby_count = 0;
+	if (c->standby_count >= ONU_STANDBY_MAX)
+		return false;
+	c->standby_count++;
+	c->hw->mpi_tx(c->hw_priv, false);
+	c->standby = true;
+	c->standby_base = false;
+	c->standby_at = c->now;
+	ctl_eventf(c, false, "OLT sent Deactivate_ONU-ID: sending stopped, back to O2 at once (%u of %u)",
+		   c->standby_count, ONU_STANDBY_MAX);
+	onu_ploam_reset(&c->pp);
+	if (c->synced && !c->halted)
+		onu_ploam_start(&c->pp);
+	return true;
+}
+
+/* Every poll in standby: nothing may leave the box. False after a stop. */
+static bool ctl_check_standby(struct onu_ctl *c, const struct onu_readings *r)
+{
+	u64 t = c->now - c->standby_at;
+	u32 mac = r->mac_tx_bursts + r->mac_tx_gem;
+	u32 phy = r->phy_tx_bursts + r->phy_tx_frames;
+
+	if (r->mac_valid) {
+		if (!r->mpi_tx_stopped) {
+			ctl_halt(c, "MPI TX running in standby");
+			return false;
+		}
+		if (!c->standby_base) {
+			/* a burst in flight at the Deactivate may still count */
+			if (t >= c->p.settle_ms) {
+				c->sb_mac = mac;
+				c->sb_phy = phy;
+				c->standby_base = true;
+			}
+		} else if (mac != c->sb_mac || phy != c->sb_phy) {
+			ctl_halt(c, "upstream burst counters moved in standby");
+			return false;
+		}
+	}
+	if (r->optics_valid && t >= ONU_OPTICS_SETTLE_MS && r->tx_power_uw > c->p.dark_tx_uw) {
+		ctl_halt(c, "optical TX power measured in standby");
+		return false;
+	}
+	if (t >= c->p.standby_ms) {
+		ctl_deactivate(c, "no Upstream_Overhead in standby", true);
+		return false;
+	}
+	return true;
+}
+
 static void cb_deactivate(void *priv)
 {
 	struct onu_ctl *c = priv;
 
 	c->deactivations++;
+	if (ctl_stand_by(c))
+		return;
 	ctl_deactivate(c, "OLT sent Deactivate_ONU-ID", true);
 }
 
@@ -417,7 +504,8 @@ void onu_ctl_init(struct onu_ctl *c, const struct onu_hw_ops *hw, void *hw_priv,
 	c->p = *p;
 	c->dark_ret = 1;
 	c->onu_id_hw = ONU_ID_UNASSIGNED;
-	c->o3_preranged = p->o3_preamble == ONU_O3_PRE_PRERANGED;
+	c->o3_preranged = p->o3_preamble == ONU_O3_PRE_PRERANGED ||
+			  (p->o3_preamble == ONU_O3_PRE_AUTO && p->o3_auto_preranged);
 	onu_ploam_init(&c->pp, &ctl_ploam_ops, c);
 }
 
@@ -490,6 +578,7 @@ int onu_ctl_arm(struct onu_ctl *c, u64 now_ms, const char **why)
 	}
 	c->armed = true;
 	c->armed_at = now_ms;
+	c->standby_count = 0;
 	c->tx_window_valid = false;
 	c->to1_count = 0;
 	c->gate[0] = '\0';
@@ -566,6 +655,14 @@ void onu_ctl_rx(struct onu_ctl *c, const u32 w[ONU_PLOAM_WORDS])
 		return;
 	c->ploam_rx++;
 	onu_ploam_unpack(w, &onu_id, &type, content);
+	if (c->stale_rx) {
+		c->stale_rx--;
+		/* the burst length follows its Upstream_Overhead: still wanted */
+		if (onu_id != ONU_ID_BCAST || type != PLOAMD_EXT_BURST_LENGTH) {
+			onu_memzero(content, sizeof(content));
+			return;
+		}
+	}
 	if (onu_id == ONU_ID_BCAST && type == PLOAMD_UPSTREAM_OVERHEAD) {
 		const char *bad = NULL;
 
@@ -858,6 +955,9 @@ void onu_ctl_tick(struct onu_ctl *c, const struct onu_readings *r)
 		if (c->halted)
 			return;
 	}
+
+	if (c->standby && !ctl_check_standby(c, r))
+		return;
 
 	/* 3. timers */
 	/* tx_max_ms 0: no laser time limit */

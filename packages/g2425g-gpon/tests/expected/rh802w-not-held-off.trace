@@ -1,0 +1,17 @@
+== trace
+devmem 0x1fbf0220 32
+devmem 0x1fbf0214 32
+devmem 0x1fbf0204 32
+gpon-onu-step: insmod i2c-en7528-sif 
+insmod i2c-en7528-sif 
+gpon-onu-step: insmod optical_frontend 
+insmod optical_frontend 
+devmem 0x1fbf0220 32
+devmem 0x1fbf0214 32
+devmem 0x1fbf0204 32
+gpon-onu-step: insmod en7571-laser laser_unlock=1
+insmod en7571-laser laser_unlock=1
+gpon-onu-step: failed: en7571-laser did not bind or does not hold the laser off
+== output
+g2425g-gpon-onu: en7571-laser did not bind or does not hold the laser off
+== exit 1

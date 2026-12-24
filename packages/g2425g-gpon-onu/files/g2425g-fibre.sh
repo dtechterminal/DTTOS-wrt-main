@@ -2,7 +2,8 @@
 # g2425g-fibre: keeps the GPON link up (Nokia G-2425G). Run by procd from
 # /etc/init.d/g2425g-fibre; never by hand while that service runs.
 #
-#   loads the optics (I2C + UX3320), writes the receive-side init batches
+#   on a board with GPON_RXINIT=1 (/lib/g2425g/gpon.sh; the RH802W's EN7571
+#   needs none of it) loads the optics (I2C + UX3320), writes the receive-side init batches
 #   (RXINIT_DIR if present, else the built-in constants when the optics
 #   chip and the bosa loop mode match them), loads the ONU driver, starts omcid and
 #   arms the transmitter. While the ONU is registered (O5) it watches; when
@@ -64,18 +65,20 @@ if [ -r "$RXINIT_DIR/bank6.txt" ] && [ -r "$RXINIT_DIR/bank3.txt" ]; then
 fi
 
 if [ -z "$(onu_dir)" ]; then
-	$GPON load optics >/dev/null 2>&1 || { log "optics load failed"; exit 1; }
-	if [ -z "$src" ]; then
-		id=$(chip_id); lm=$(bosa_loop_mode)
-		case "$id" in
-		UX3320S0) src=$RXINIT_DEF ;;
-		blank) src=$RXINIT_DEF_B1 ;;
-		esac
-		[ -n "$src" ] && [ "$lm" = 2 ] ||
-			waitfor no-rxinit "optics ${id:-unknown}, loop mode ${lm:-unreadable}: the built-in receive init is for UX3320S0 or a blank chip ID, in loop mode 2; put this unit's bank6.txt and bank3.txt in $RXINIT_DIR"
+	if [ "$GPON_RXINIT" = 1 ]; then
+		$GPON load optics >/dev/null 2>&1 || { log "optics load failed"; exit 1; }
+		if [ -z "$src" ]; then
+			id=$(chip_id); lm=$(bosa_loop_mode)
+			case "$id" in
+			UX3320S0) src=$RXINIT_DEF ;;
+			blank) src=$RXINIT_DEF_B1 ;;
+			esac
+			[ -n "$src" ] && [ "$lm" = 2 ] ||
+				waitfor no-rxinit "optics ${id:-unknown}, loop mode ${lm:-unreadable}: the built-in receive init is for UX3320S0 or a blank chip ID, in loop mode 2; put this unit's bank6.txt and bank3.txt in $RXINIT_DIR"
+		fi
+		log "optics receive init from $src"
+		$GPON rxinit "$src/bank6.txt" "$src/bank3.txt" >/dev/null 2>&1 || { log "optics receive init failed"; exit 1; }
 	fi
-	log "optics receive init from $src"
-	$GPON rxinit "$src/bank6.txt" "$src/bank3.txt" >/dev/null 2>&1 || { log "optics receive init failed"; exit 1; }
 	# the OMCI channel first: gpon-onu hooks up the OMCI transmit path
 	# when it probes, so a provider loaded later (by omcid) leaves the
 	# ONU receive-only and the OLT never provisions a service

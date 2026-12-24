@@ -1,0 +1,8 @@
+== trace
+devmem 0x1fbf0220 32
+devmem 0x1fbf0214 32
+devmem 0x1fbf0204 32
+gpon-onu-step: failed: GPIO16 is not driven high: refusing to load anything
+== output
+g2425g-gpon-onu: GPIO16 is not driven high: refusing to load anything
+== exit 1

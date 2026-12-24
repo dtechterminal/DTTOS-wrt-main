@@ -206,6 +206,9 @@ MODULE_PARM_DESC(dark_live_ms, "dark check before every O2 -> O3 on the PON (def
 static uint dark_tx_uw = 50;
 module_param(dark_tx_uw, uint, 0444);
 MODULE_PARM_DESC(dark_tx_uw, "TX power (uW) above which the laser counts as emitting while it must be dark (default 50)");
+static int standby_ms = -1;
+module_param(standby_ms, int, 0444);
+MODULE_PARM_DESC(standby_ms, "after a Deactivate_ONU-ID in O5 keep the laser path ready (nothing sent) this long for a fast return, 0..10000 ms; 0 = laser off and disarm (default: RH802W 7000, else 0)");
 static uint tx_power_max_uw = 5000;
 module_param(tx_power_max_uw, uint, 0444);
 MODULE_PARM_DESC(tx_power_max_uw, "TX power (uW) above which the ONU halts (default 5000, about +7 dBm)");
@@ -234,7 +237,7 @@ module_param(o4_phy_oper, uint, 0444);
 MODULE_PARM_DESC(o4_phy_oper, "PHY GPON operational state in O4 (2 = ranging: the O3/O4 extended preamble the OLT ranges with; 3 = operation; default 2)");
 static uint o3_phy_oper;
 module_param(o3_phy_oper, uint, 0444);
-MODULE_PARM_DESC(o3_phy_oper, "PHY GPON operational state in O3, i.e. which extended preamble Serial_Number_ONU bursts carry (2 = ranging: the O3/O4 length, as stock; 3 = operation: the O5 length, the driver before r11; 0 = auto: 3, then the other one after an O3 window ends at TO1 with no ONU-ID; default 0)");
+MODULE_PARM_DESC(o3_phy_oper, "PHY GPON operational state in O3, i.e. which extended preamble Serial_Number_ONU bursts carry (2 = ranging: the O3/O4 length, as stock; 3 = operation: the O5 length, the driver before r11; 0 = auto: 3 (RH802W: 2), then the other one after an O3 window ends at TO1 with no ONU-ID; default 0)");
 static bool o3_int_clear = true;
 module_param(o3_int_clear, bool, 0644);
 MODULE_PARM_DESC(o3_int_clear, "clear all MAC INT_STATUS bits right before O3 (default 1)");
@@ -1835,7 +1838,13 @@ static void hw_event(void *hw, bool crit, const char *msg)
 		dev_info(o->dev, "%s\n", msg);
 }
 
+static u32 hw_ploam_pending(void *hw)
+{
+	return (mac_rd(hw, GPON_PLOAMd_FIFO_STS) & PLOAMd_FIFO_USED_MASK) / ONU_PLOAM_WORDS;
+}
+
 static const struct onu_hw_ops onu_hw_ops = {
+	.ploam_pending = hw_ploam_pending,
 	.laser = hw_laser,
 	.dark_check = hw_dark_check,
 	.optics_ready = hw_optics_ready,
@@ -2276,7 +2285,7 @@ static void onu_poll(struct work_struct *work)
 	 * measured level (issue #178).
 	 */
 	if (!halted && o->ctl.halted && r.optics_valid)
-		dev_warn(o->dev, "optics at the halt: TX power raw 0x%04x, bias %u uA, %d mC, %u uV, status 0x%02x\n",
+		dev_warn(o->dev, "optics at the halt: TX power raw 0x%04x, bias %u uA, %d mC, %u uV, status 0x%04x\n",
 			 o->ddm.tx_power_raw, o->ddm.bias_ua, o->ddm.temperature_mc,
 			 o->ddm.voltage_uv, o->ddm.status);
 	onu_drain_ploam(o);
@@ -2746,7 +2755,7 @@ static int onu_probe(struct platform_device *pdev)
 	    dark_test_ms < dark_live_ms || !max_to1 || tx_power_max_uw > 10000 ||
 	    (o3_phy_oper && o3_phy_oper != 2 && o3_phy_oper != 3) ||
 	    int_delay_adj < -256 || int_delay_adj > 256 ||
-	    fine_delay < -1 || fine_delay > 255 || o5_eqd_mode > 1)
+	    standby_ms < -1 || standby_ms > 10000 || fine_delay < -1 || fine_delay > 255 || o5_eqd_mode > 1)
 		return dev_err_probe(dev, -EINVAL, "module parameter out of range\n");
 	p.tx_max_ms = tx_max_seconds * 1000;	/* 0: no laser time limit */
 	p.max_to1 = max_to1;
@@ -2763,6 +2772,10 @@ static int onu_probe(struct platform_device *pdev)
 		return -ENOMEM;
 	o->dev = dev;
 	o->txdis_pin = (uintptr_t)device_get_match_data(dev);
+	/* measured there: the OLT answers the long preamble only */
+	p.o3_auto_preranged = o->txdis_pin == TXDIS_PIN_RH802W;
+	/* the same OLT provisions only an ONU that is back in 2 s */
+	p.standby_ms = standby_ms >= 0 ? standby_ms : o->txdis_pin == TXDIS_PIN_RH802W ? 7000 : 0;
 	mutex_init(&o->lock);
 	INIT_DELAYED_WORK(&o->poll, onu_poll);
 	INIT_WORK(&o->flow_flush_work, onu_flow_flush_work);

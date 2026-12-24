@@ -1,0 +1,22 @@
+== trace
+gpon-onu-step: disarm
+devmem 0x1fbf0220 32
+devmem 0x1fbf0214 32
+devmem 0x1fbf0204 32
+gpon-onu-step: rmmod gpon_onu
+rmmod gpon_onu
+gpon-onu-step: rmmod phy_airoha_xpon_en7528_onu
+rmmod phy_airoha_xpon_en7528_onu
+gpon-onu-step: rmmod phy_airoha_xpon_onu
+rmmod phy_airoha_xpon_onu
+gpon-onu-step: rmmod en7571_laser
+rmmod en7571_laser
+devmem 0x1fbf0220 32
+devmem 0x1fbf0214 32
+devmem 0x1fbf0204 32
+== output
+state=O2
+laser=off
+armed=0
+GPIO16 TX_DISABLE: driven high (laser off)
+== exit 0

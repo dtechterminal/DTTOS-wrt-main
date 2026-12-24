@@ -70,23 +70,46 @@ same "SHA-256 pins: dxs-extract.c = g2425g-dxs-firmware" \
 G=$GPON/files/gpon.sh
 kbuild() { echo $(sed -n 's/^obj-m += \(.*\)\.o$/\1/p' "$1"); }
 same "gpon.sh GPON_RX_MODULES = g2425g-gpon src/Kbuild" "$(val "$G" GPON_RX_MODULES)" "$(kbuild $GPON/src/Kbuild)"
-same "gpon.sh GPON_ONU_MODULES = g2425g-gpon-onu src/Kbuild" "$(val "$G" GPON_ONU_MODULES)" "$(kbuild $ONU/src/Kbuild)"
+# the Richerlink RH802W's values, over gpon.sh's as its last lines do
+GR=$GPON/files/gpon-rh802w.sh
+RH=$(mktemp)
+trap 'rm -f "$RH"' EXIT
+cat "$G" "$GR" > "$RH"
+same "gpon.sh sources gpon-rh802w.sh" "$(grep -c '^richerlink,rh802w) \. /lib/g2425g/gpon-rh802w\.sh ;;$' "$G")" 1
+# the ONU package builds every board's optics; the other modules are shared
+sorted() { echo $(for m in "$@"; do echo "$m"; done | sort -u); }
+# shellcheck disable=SC2046
+same "GPON_ONU_MODULES of every board = g2425g-gpon-onu src/Kbuild" \
+	"$(sorted $(val "$G" GPON_ONU_MODULES) $(val "$RH" GPON_ONU_MODULES))" "$(sorted $(kbuild $ONU/src/Kbuild))"
 # the load sequences keep one call per module (the laser checks sit
 # between them): their order is the list's
-ins_order() { echo $(sed -n 's/^[[:space:]]*ins \([^ $]*\).*$/\1/p' "$1" | uniq); }
+ins_order() { echo $(sed -n 's/^[[:space:]]*ins \([^ $"]*\).*$/\1/p' "$1" | uniq); }
 same "g2425g-gpon load order = GPON_RX_MODULES" "$(ins_order $GPON/files/g2425g-gpon.sh)" "$(val "$G" GPON_RX_MODULES)"
-same "g2425g-gpon-onu load order = GPON_ONU_MODULES" "$(ins_order $ONU/files/g2425g-gpon-onu.sh)" "$(val "$G" GPON_ONU_MODULES)"
+# g2425g-gpon-onu: the optics by name (GPON_ONU_OPTICS), and before them the
+# two modules it loads itself where nothing receive-only goes first
+for f in "$G" "$RH"; do
+	optics=$(val "$f" GPON_ONU_OPTICS)
+	same "g2425g-gpon-onu load order = GPON_ONU_MODULES ($optics)" \
+		"$(sed "s/^\([[:space:]]*ins \)\"\$GPON_ONU_OPTICS\"/\1$optics/" $ONU/files/g2425g-gpon-onu.sh |
+			ins_order /dev/stdin)" "i2c-en7528-sif optical_frontend $(val "$f" GPON_ONU_MODULES)"
+done
 all=" $(echo "$(val "$G" GPON_RX_MODULES) $(val "$G" GPON_ONU_MODULES)" | tr - _) "
 for m in $(sed -n 's/^[[:space:]]*rm_mod \([a-z0-9_]*\)$/\1/p' $ONU/files/g2425g-gpon-onu.sh) \
 	$(grep -o "loaded(mods, '[a-z0-9_]*')" $GPON/files/cortex-gpon.uc | sed "s/.*'\(.*\)')/\1/"); do
 	case $all in *" $m "*) ;; *) echo "module $m (g2425g-gpon-onu.sh rm_mod / cortex-gpon.uc loaded) is not in gpon.sh"; bad=1 ;; esac
 done
 # txdis_gpio_ok(): DATA/OE bit = the GPIO, CTRL1 (pins 16..31) bit 2 * (GPIO - 16)
-gpio=$(val "$G" GPON_TXDIS_GPIO)
-same "txdis_gpio_ok OE/DATA mask = 1 << GPON_TXDIS_GPIO" \
-	"$(grep -c "\$(( oe & $(printf '0x%x' $((1 << gpio))) ))" "$G")" 1
-same "txdis_gpio_ok CTRL1 mask = bit 2 * (GPON_TXDIS_GPIO - 16)" \
-	"$(grep -c "\$(( ctrl1 & $(printf '0x%x' $((1 << (2 * (gpio - 16))))) ))" "$G")" 1
+txdis() { # file, CTRL1, OE, DATA -> yes or no
+	sh -c '. "$1"; c=$2 o=$3 d=$4
+		devmem() { case $1 in 0x1fbf0220) echo "$c" ;; 0x1fbf0214) echo "$o" ;; *) echo "$d" ;; esac; }
+		if txdis_gpio_ok; then echo yes; else echo no; fi' _ "$@"
+}
+for t in "$G 0x400 0x200000" "$RH 0x1 0x10000"; do
+	# shellcheck disable=SC2086
+	set -- $t
+	same "txdis_gpio_ok ($1): output, driven high" "$(txdis "$1" "$2" "$3" "$3")" yes
+	same "txdis_gpio_ok ($1): each bit counts" "$(txdis "$1" 0 "$3" "$3") $(txdis "$1" "$2" 0 "$3") $(txdis "$1" "$2" "$3" 0)" "no no no"
+done
 
 # pon0: gpon.sh, the C header, g2425g.cwmp and the first-boot shell steps
 pon=$(val "$G" GPON_NETDEV)

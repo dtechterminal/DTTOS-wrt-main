@@ -1,7 +1,7 @@
 #
 # EcoNet EN7571 optics, RECEIVE-ONLY, for boards with that chip in front of
 # the EN7528 (Richerlink RH802W). In no image: not selected by any config,
-# and the RH802W's DROP_PACKAGES leaves the name out. Not tested on hardware.
+# and the RH802W's DROP_PACKAGES leaves the name out. Tested there 2026-12-24.
 #
 # The Nokia G-2425G has a UX3320 instead (package g2425g-gpon), which also
 # has the bus driver and the optical frontend class used here.
