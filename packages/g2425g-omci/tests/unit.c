@@ -897,6 +897,7 @@ static void test_veip_service(struct omci_ctx *ctx)
 		      "\"pcp\":\"copy\",\"gem_by_pcp\":[300,300,300,300,300,300,300,300]}") != NULL, "VLAN 100 via GEM 300");
 	OK(strstr(json, "{\"name\":\"internet\",\"vid\":100,\"device\":\"pon0.100\",\"proto\":\"pppoe\",\"omci\":true,")
 	   != NULL, "internet WAN on pon0.100, passed by the OLT");
+	OK(!strstr(json, "filter_vid"), "no hint when a rule names the VLAN");
 	free(json);
 
 	/*
@@ -948,6 +949,7 @@ static void test_veip_service(struct omci_ctx *ctx)
 			      "\"pcp\":\"copy\",\"gem_by_pcp\":[158,158,158,158,158,158,158,158]}") != NULL, "#75: untagged passes on GEM 158");
 		OK(strstr(json, "{\"name\":\"internet\",\"vid\":null,\"device\":\"pon0\",\"proto\":\"pppoe\",\"omci\":true,") != NULL,
 		   "#75: no Internet VLAN learned (the router's own VLAN is kept)");
+		OK(strstr(json, "\"filter_vid\":977}") != NULL, "#75: the VLAN the OLT filters for, as a hint");
 		free(json);
 	}
 

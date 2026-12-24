@@ -59,6 +59,7 @@ struct dp {
 	/* router-side WAN */
 	int inet_vid;		/* -1 untagged */
 	int inet_net;		/* network VID, -1 none */
+	int inet_filter;	/* the one VID the OLT filters for when no rule names one, else -1 */
 	bool inet_omci;
 	int wan2_vid;
 	bool wan2_omci;
@@ -307,6 +308,36 @@ static bool vid_passes(const struct dp *dp, uint16_t vid)
 	return v && v->action != G2425G_VLAN_DROP;
 }
 
+/*
+ * A transparent service: the OLT gives no rule with a VLAN, the router has to
+ * send its frames tagged, and only the VLAN filter on the ANI side of the
+ * bridge says with which one. That VID, or -1 when the filters name none or
+ * several, or when untagged frames get their tag here.
+ */
+static int filter_vid(struct omci_ctx *ctx, const struct dp *dp)
+{
+	const struct g2425g_omci_vlan *u = vlan_for(dp, G2425G_VID_UNTAGGED);
+	int vid = -1;
+
+	if (u && u->action == G2425G_VLAN_PUSH)
+		return -1;
+	for (struct me *m = ctx->head; m; m = m->next) {
+		if (m->cls != 47 || me_uint(m, 0) != dp->bridge || (me_uint(m, 2) != 3 && me_uint(m, 2) != 5))
+			continue;
+		struct me *f = me_find(ctx, 84, m->id);
+		unsigned n = f ? (unsigned)me_uint(f, 2) : 0;
+
+		for (unsigned i = 0; i < n && i < 12; i++) {
+			int v = be16(me_attr(f, 0) + 2 * i) & 0x0fff;
+
+			if (v < 1 || v > 4094 || (vid >= 0 && v != vid))
+				return -1;
+			vid = v;
+		}
+	}
+	return vid >= 0 && vid_passes(dp, (uint16_t)vid) ? vid : -1;
+}
+
 static void build_mcast(struct omci_ctx *ctx, struct dp *dp, struct me *bp)
 {
 	for (struct me *m = ctx->head; m; m = m->next) {
@@ -429,6 +460,7 @@ struct dp *dp_build(struct omci_ctx *ctx)
 	dp->wan2_proto = ctx->cfg.wan2_proto;
 	dp->wan2_service = ctx->cfg.wan2_service;
 	dp->inet_net = -1;
+	dp->inet_filter = -1;
 	if (ctx->cfg.internet_vlan >= 0)
 		dp->inet_vid = ctx->cfg.internet_vlan ? ctx->cfg.internet_vlan : -1;
 	else if (dp->ds_egress_vid > 0)
@@ -449,6 +481,10 @@ struct dp *dp_build(struct omci_ctx *ctx)
 		dp->inet_omci = v && v->action != G2425G_VLAN_DROP;
 		if (dp->inet_omci && v->net_vid != 0xffff)
 			dp->inet_net = v->net_vid;
+	}
+	if (dp->inet_vid < 0 && ctx->cfg.internet_vlan < 0 && bp) {
+		/* a hint for the setup page only: the WAN stays as the owner set it */
+		dp->inet_filter = filter_vid(ctx, dp);
 	}
 	dp->wan2_vid = ctx->cfg.wan2_vlan;
 	dp->wan2_omci = dp->wan2_vid > 0 && vid_passes(dp, (uint16_t)dp->wan2_vid);
@@ -560,6 +596,8 @@ void dp_json(const struct dp *dp, FILE *f)
 		fprintf(f, "%d", dp->inet_net);
 	else
 		fputs("null", f);
+	if (dp->inet_filter > 0)
+		fprintf(f, ",\"filter_vid\":%d", dp->inet_filter);
 	fputc('}', f);
 	if (dp->wan2_vid > 0)
 		fprintf(f, ",{\"name\":\"wan2\",\"vid\":%d,\"device\":\"" G2425G_PON_NETDEV ".%d\",\"proto\":\"%s\","
