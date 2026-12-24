@@ -1,16 +1,3 @@
-diff --git a/packages/cortex-report/Makefile b/packages/cortex-report/Makefile
-index 7b64810..3d3e7c3 100644
---- a/packages/cortex-report/Makefile
-+++ b/packages/cortex-report/Makefile
-@@ -15,7 +15,7 @@ include $(TOPDIR)/rules.mk
- 
- PKG_NAME:=cortex-report
- PKG_VERSION:=1.0
--PKG_RELEASE:=5
-+PKG_RELEASE:=6
- PKG_LICENSE:=GPL-2.0-only
- PKG_MAINTAINER:=Ankur Pandey <ankurpandeyvns@gmail.com>
- 
 diff --git a/packages/cortex-report/files/cortex-report.uc b/packages/cortex-report/files/cortex-report.uc
 index 9ab36ac..5907188 100644
 --- a/packages/cortex-report/files/cortex-report.uc
@@ -121,19 +108,6 @@ index 128955a..0f58a2d 100644
  	const jmax = match(js, /const LOGO_MAX = ([0-9]+) \* ([0-9]+);/);
  	check(jmax && +jmax[1] * +jmax[2] == info.max, 'brand.js LOGO_MAX is the router\'s');
  	check(sprintf('%J', lst(match(js, /const LOGO_TYPES = (\[[^\]]*\])/)?.[1])) == sprintf('%J', info.types), 'brand.js LOGO_TYPES is the router\'s');
-diff --git a/packages/luci-theme-cortex/Makefile b/packages/luci-theme-cortex/Makefile
-index 4821954..aadb4af 100644
---- a/packages/luci-theme-cortex/Makefile
-+++ b/packages/luci-theme-cortex/Makefile
-@@ -14,7 +14,7 @@ include $(TOPDIR)/rules.mk
- PKG_NAME:=luci-theme-cortex
- LUCI_NAME:=luci-theme-cortex
- PKG_VERSION:=1.0.0
--PKG_RELEASE:=3
-+PKG_RELEASE:=4
- 
- LUCI_TITLE:=Cortex theme
- LUCI_DESCRIPTION:=Card-based LuCI theme with a dark icon rail, section \
 diff --git a/packages/luci-theme-cortex/htdocs/luci-static/cortex/logo-other.svg b/packages/luci-theme-cortex/htdocs/luci-static/cortex/logo-other.svg
 new file mode 100644
 index 0000000..4a91c9d
