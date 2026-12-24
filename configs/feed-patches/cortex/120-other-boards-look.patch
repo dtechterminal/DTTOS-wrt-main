@@ -1,0 +1,227 @@
+diff --git a/packages/cortex-report/Makefile b/packages/cortex-report/Makefile
+index 7b64810..3d3e7c3 100644
+--- a/packages/cortex-report/Makefile
++++ b/packages/cortex-report/Makefile
+@@ -15,7 +15,7 @@ include $(TOPDIR)/rules.mk
+ 
+ PKG_NAME:=cortex-report
+ PKG_VERSION:=1.0
+-PKG_RELEASE:=5
++PKG_RELEASE:=6
+ PKG_LICENSE:=GPL-2.0-only
+ PKG_MAINTAINER:=Ankur Pandey <ankurpandeyvns@gmail.com>
+ 
+diff --git a/packages/cortex-report/files/cortex-report.uc b/packages/cortex-report/files/cortex-report.uc
+index 9ab36ac..5907188 100644
+--- a/packages/cortex-report/files/cortex-report.uc
++++ b/packages/cortex-report/files/cortex-report.uc
+@@ -327,7 +327,7 @@ echo "dropbear log (newest 60 lines):"; logread -e dropbear 2>/dev/null | tail -
+ 		text = substr(text, 0, MAX - 200 * 1024) + '\n\n[... cut: the report was too long ...]\n\n' + substr(text, -(200 * 1024 - 100));
+ 	}
+ 
+-	let hdr = 'G-2425G OpenWrt issue report. Made by the router and redacted before you saw it:\n' +
++	let hdr = `${board?.model ?? 'G-2425G'} OpenWrt issue report. ` + 'Made by the router and redacted before you saw it:\n' +
+ 		'addresses, MAC addresses, phone numbers, user names, passwords, Wi-Fi names, serials\n' +
+ 		'and device names are replaced by tokens like <v4-1>. Read it before you share it.\n' +
+ 		`Hidden: ${join(', ', map(sort(keys(red.counts)), (k) => `${k} ${red.counts[k]}`)) || 'nothing'}\n`;
+diff --git a/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/brand.js b/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/brand.js
+index 520f2ed..e3b789f 100644
+--- a/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/brand.js
++++ b/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/brand.js
+@@ -22,7 +22,7 @@ const LOGO_TYPES = [ 'svg', 'png' ];
+ /* the web directory of the custom files (cortex-brand.uc DIR, header.ut) */
+ const CUSTOM_DIR = 'cortex-custom';
+ const DIR = L.resource(`../${CUSTOM_DIR}`);
+-const SHIPPED = L.resource('../cortex/brand-logo.svg');
++const SHIPPED = 'brand-logo.svg';
+ /* boards the login page's product photo shows (sysauth.ut keeps the same
+    pattern; tests/brand checks they match) */
+ const PHOTO_MODEL = /G-2425G/;
+@@ -49,7 +49,7 @@ return baseclass.extend({
+ 		const img = E('img', { 'class': 'u-logo-prev', 'alt': '' });
+ 		const what = E('span', { 'class': 'u-muted' });
+ 		const msg = E('span', { 'class': 'u-logo-msg' });
+-		let max = LOGO_MAX, types = LOGO_TYPES;
++		let max = LOGO_MAX, types = LOGO_TYPES, shipped = SHIPPED;
+ 		const file = E('input', { 'type': 'file', 'accept': LOGO_TYPES.map((t) => `.${t}`).concat(LOGO_TYPES.map((t) => MIME[t])).join(','), 'hidden': '' });
+ 		const rm = E('button', { 'type': 'button', 'class': 'btn' }, [ _('Remove') ]);
+ 		const say = (t, bad) => { dom.content(msg, t || ''); msg.className = `u-logo-msg${bad ? ' u-bad' : t ? ' u-ok' : ''}`; };
+@@ -58,9 +58,10 @@ return baseclass.extend({
+ 			const own = cur?.file;
+ 
+ 			if (cur?.max > 0) max = cur.max;
++			if (cur?.shipped) shipped = cur.shipped;
+ 			if (Array.isArray(cur?.types) && cur.types.length) types = cur.types;
+ 
+-			img.src = own ? `${DIR}/${cur.file}?v=${cur.mtime}` : SHIPPED;
++			img.src = own ? `${DIR}/${cur.file}?v=${cur.mtime}` : L.resource(`../cortex/${cur?.shipped || shipped}`);
+ 			/* KB here is 1024 bytes on purpose, unlike data.fmtBytes(): the limit
+ 			   is shown as max / 1024 ("64 KB", the router's MAX), so a file at the
+ 			   limit reads 64.0 KB, not 65.5 KB */
+diff --git a/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/slot.js b/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/slot.js
+index a8a175c..e97613d 100644
+--- a/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/slot.js
++++ b/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/slot.js
+@@ -97,7 +97,7 @@ return baseclass.extend({
+ 
+ 	revert() {
+ 		return guarded(callRevert, _('Return to the stock firmware?'), [
+-			E('p', {}, [ _('The router restarts into the Nokia firmware in slot A. Every device loses its connection while it restarts.') ]),
++			E('p', {}, [ _('The router restarts into the stock firmware in slot A. Every device loses its connection while it restarts.') ]),
+ 			E('p', {}, [ _('OpenWrt stays in slot B. To come back to it later, run the installer again from the stock firmware.') ])
+ 		], _('Return to stock'), 'cbi-button-negative important', () => {
+ 			ui.showModal(_('Restarting into the stock firmware…'), [
+diff --git a/packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-brand.uc b/packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-brand.uc
+index 400e9f5..b5bb64e 100644
+--- a/packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-brand.uc
++++ b/packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-brand.uc
+@@ -13,7 +13,7 @@
+ // Licensed to the public under the Apache License 2.0.
+ 'use strict';
+ 
+-import { writefile, rename, unlink, mkdir, chmod, stat } from 'fs';
++import { readfile, writefile, rename, unlink, mkdir, chmod, stat } from 'fs';
+ 
+ /*
+  * The custom logo's rules, enforced here. The web UI (cortex/brand.js)
+@@ -25,6 +25,12 @@ const DIR = '/www/luci-static/cortex-custom';
+ const MAX = 64 * 1024;
+ const TYPES = [ 'svg', 'png' ];
+ 
++/* the logo the theme shows without an upload: Nokia's wordmark only on a
++   Nokia board (header.ut keeps the same pattern; tests/brand checks it) */
++function shipped() {
++	return match(readfile('/tmp/sysinfo/model') ?? '', /^Nokia /) ? 'brand-logo.svg' : 'logo-other.svg';
++}
++
+ function current() {
+ 	for (let t in TYPES) {
+ 		const st = stat(`${DIR}/logo.${t}`);
+@@ -152,7 +158,7 @@ function svgProblem(s) {
+ const methods = {
+ 	logo: {
+ 		call: function() {
+-			return { ...current(), max: MAX, types: TYPES };
++			return { ...current(), max: MAX, types: TYPES, shipped: shipped() };
+ 		}
+ 	},
+ 
+diff --git a/packages/luci-app-cortex/tests/brand/test.uc b/packages/luci-app-cortex/tests/brand/test.uc
+index 128955a..0f58a2d 100644
+--- a/packages/luci-app-cortex/tests/brand/test.uc
++++ b/packages/luci-app-cortex/tests/brand/test.uc
+@@ -98,6 +98,10 @@ if (length(ARGV) > 1) {
+ 	check(plugin.logo_set.call({ args: { type: 'gif', data: b64enc('x') } })?.error == 'Use an SVG or PNG image.', 'other types refused');
+ 	check(index(plugin.logo_set.call({ args: { type: 'png', data: b64enc(sprintf('%65537s', '')) } })?.error ?? '', 'larger than 64 KB') > 0, 'size limit message');
+ 
++	check(info.shipped == (match(read('/tmp/sysinfo/model'), /^Nokia /) ? 'brand-logo.svg' : 'logo-other.svg'), 'logo method names the shipped logo of this board');
++	check(index(hdr, "fs.readfile('/tmp/sysinfo/model') ?? '', /^Nokia /)") > 0 &&
++		index(read(ARGV[0]), "readfile('/tmp/sysinfo/model') ?? '', /^Nokia /)") > 0, 'header.ut and the router choose the shipped logo by the same rule');
++
+ 	const jmax = match(js, /const LOGO_MAX = ([0-9]+) \* ([0-9]+);/);
+ 	check(jmax && +jmax[1] * +jmax[2] == info.max, 'brand.js LOGO_MAX is the router\'s');
+ 	check(sprintf('%J', lst(match(js, /const LOGO_TYPES = (\[[^\]]*\])/)?.[1])) == sprintf('%J', info.types), 'brand.js LOGO_TYPES is the router\'s');
+diff --git a/packages/luci-theme-cortex/Makefile b/packages/luci-theme-cortex/Makefile
+index 4821954..aadb4af 100644
+--- a/packages/luci-theme-cortex/Makefile
++++ b/packages/luci-theme-cortex/Makefile
+@@ -14,7 +14,7 @@ include $(TOPDIR)/rules.mk
+ PKG_NAME:=luci-theme-cortex
+ LUCI_NAME:=luci-theme-cortex
+ PKG_VERSION:=1.0.0
+-PKG_RELEASE:=3
++PKG_RELEASE:=4
+ 
+ LUCI_TITLE:=Cortex theme
+ LUCI_DESCRIPTION:=Card-based LuCI theme with a dark icon rail, section \
+diff --git a/packages/luci-theme-cortex/htdocs/luci-static/cortex/logo-other.svg b/packages/luci-theme-cortex/htdocs/luci-static/cortex/logo-other.svg
+new file mode 100644
+index 0000000..4a91c9d
+--- /dev/null
++++ b/packages/luci-theme-cortex/htdocs/luci-static/cortex/logo-other.svg
+@@ -0,0 +1,12 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
++<symbol id="glyph" viewBox="0 0 32 32">
++<!-- a router with two antennas: for boards of other makers than Nokia (logo.svg) -->
++<path d="M9 7v11M23 7v11" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>
++<path fill-rule="evenodd" d="M7.5 17h17a2.5 2.5 0 0 1 2.5 2.5v4a2.5 2.5 0 0 1-2.5 2.5h-17A2.5 2.5 0 0 1 5 23.500v-4A2.5 2.5 0 0 1 7.500 17zM9.500 20a1.500 1.500 0 1 0 0 3 1.500 1.500 0 0 0 0-3zM14.500 20a1.500 1.500 0 1 0 0 3 1.500 1.500 0 0 0 0-3z" fill="currentColor"/>
++</symbol>
++<symbol id="mark" viewBox="0 0 32 32">
++<rect width="32" height="32" rx="8" fill="#005aff"/>
++<use href="#glyph" color="#fff"/>
++</symbol>
++<use href="#mark"/>
++</svg>
+diff --git a/packages/luci-theme-cortex/ucode/template/themes/cortex/header.ut b/packages/luci-theme-cortex/ucode/template/themes/cortex/header.ut
+index a769306..c09cd8e 100644
+--- a/packages/luci-theme-cortex/ucode/template/themes/cortex/header.ut
++++ b/packages/luci-theme-cortex/ucode/template/themes/cortex/header.ut
+@@ -14,7 +14,7 @@
+ 	const docroot = http.getenv('DOCUMENT_ROOT') || '/www';
+ 	let cxsum = 0;
+ 
+-	for (let f in [ `${media}/cascade.css`, `${media}/icons.svg`, `${media}/logo.svg`, `${resource}/menu-cortex.js` ]) {
++	for (let f in [ `${media}/cascade.css`, `${media}/icons.svg`, `${media}/logo.svg`, `${media}/logo-other.svg`, `${resource}/menu-cortex.js` ]) {
+ 		const st = fs.stat(docroot + f);
+ 		if (st) cxsum += st.mtime + st.size;
+ 	}
+@@ -28,14 +28,18 @@
+ 	const cxv = `${pkgs_update_time ?? 0}-${sprintf('%x', cxsum % 0xffffffff)}`;
+ 
+ 	/* Header logo: an uploaded one (Settings > System > Appearance) wins,
+-	   then the theme's shipped wordmark, then the built-in glyph tile. The
++	   then the theme's shipped wordmark on a Nokia board, then the built-in glyph tile. The
+ 	   URL carries the file's mtime so a new upload shows at once; the width
+ 	   follows the image's aspect ratio at the CSS height. */
+ 	/* the custom files' web directory and the logo types in order of
+ 	   preference: cortex-brand.uc DIR and TYPES (tests/brand checks) */
+ 	const cxcustom = 'cortex-custom', cxlogo_types = [ 'svg', 'png' ];
++	/* the shipped wordmark and glyph are Nokia's: a board of another maker
++	   gets the neutral glyph and its own name (cortex-brand.uc nokia()) */
++	const cxnokia = !!match(fs.readfile('/tmp/sysinfo/model') ?? '', /^Nokia /);
++	const cxmark = `${media}/${cxnokia ? 'logo.svg' : 'logo-other.svg'}`;
+ 	const cxbrand = ((root) => {
+-		for (let c in [ ...map(cxlogo_types, (t) => [ `${root}/${cxcustom}/logo.${t}`, t ]), [ `${media}/brand-logo.svg`, 'svg' ] ]) {
++		for (let c in [ ...map(cxlogo_types, (t) => [ `${root}/${cxcustom}/logo.${t}`, t ]), ...(cxnokia ? [ [ `${media}/brand-logo.svg`, 'svg' ] ] : []) ]) {
+ 			const st = fs.stat(docroot + c[0]);
+ 
+ 			if (st?.type != 'file' || !st.size)
+@@ -66,6 +70,7 @@
+ 	/* the login page (sysauth.ut) reads the logo through this object */
+ 	if (type(cx_out) == 'object') {
+ 		cx_out.brand = cxbrand;
++		cx_out.mark = cxmark;
+ 		cx_out.v = cxv;
+ 	}
+ 
+@@ -302,6 +307,8 @@
+ 		<link rel="stylesheet" href="{{ media }}/cascade.css?v={{ cxv }}">
+ 		{% if (cxfav?.type == 'file'): %}
+ 		<link rel="icon" href="{{ replace(media, /\/[^\/]*$/, '') }}/{{ cxcustom }}/favicon.svg?v={{ cxfav.mtime }}" sizes="any">
++		{% elif (!cxnokia): %}
++		<link rel="icon" href="{{ cxmark }}?v={{ cxv }}" sizes="any" type="image/svg+xml">
+ 		{% else %}
+ 		<link rel="icon" href="{{ media }}/favicon.ico?v={{ cxv }}" sizes="16x16 32x32 48x48" type="image/x-icon">
+ 		{% endif %}
+@@ -323,7 +330,7 @@
+ 			    in nokia.com's favicon; never a UniFi mark), then the app label: the brand wordmark (shipped
+ 			    Nokia logo or an upload) and the router's name. -#}
+ 			<a class="u-brand" href="{{ url('admin') }}" aria-label="{{ _('Dashboard') }}">
+-				<svg viewBox="0 0 32 32" aria-hidden="true"><use href="{{ media }}/logo.svg?v={{ cxv }}#glyph"/></svg>
++				<svg viewBox="0 0 32 32" aria-hidden="true"><use href="{{ cxmark }}?v={{ cxv }}#glyph"/></svg>
+ 			</a>
+ 			<span class="u-appname" title="{{ striptags(boardinfo.model ?? '') }}">
+ 				{% if (cxbrand?.svg): %}
+diff --git a/packages/luci-theme-cortex/ucode/template/themes/cortex/sysauth.ut b/packages/luci-theme-cortex/ucode/template/themes/cortex/sysauth.ut
+index f59b625..daa5cd4 100644
+--- a/packages/luci-theme-cortex/ucode/template/themes/cortex/sysauth.ut
++++ b/packages/luci-theme-cortex/ucode/template/themes/cortex/sysauth.ut
+@@ -19,7 +19,7 @@
+ 		{% elif (cx.brand): %}
+ 		<img class="u-login-logo" src="{{ cx.brand.url }}" style="aspect-ratio:{{ cx.brand.r }}" alt="{{ _('Logo') }}">
+ 		{% else %}
+-		<svg class="u-login-mark" viewBox="0 0 32 32" aria-hidden="true"><use href="{{ media }}/logo.svg#mark"/></svg>
++		<svg class="u-login-mark" viewBox="0 0 32 32" aria-hidden="true"><use href="{{ cx.mark ?? `${media}/logo.svg` }}#mark"/></svg>
+ 		{% endif %}
+ 		{# the router's name; on wide screens it moves under the photo #}
+ 		<h1 class="u-login-ver">{{ striptags(board.hostname ?? '') }}</h1>
