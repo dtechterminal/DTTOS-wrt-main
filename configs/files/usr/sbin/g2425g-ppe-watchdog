@@ -41,7 +41,12 @@
 # Recovery writes only /etc/econet-ppe; flow_offloading_hw stays set and fw4
 # falls back to the software flowtable. `echo on > /etc/econet-ppe; reboot`
 # brings hardware NAT back. Tunables: PPE_INTERVAL, PPE_GRACE, PPE_LIMIT,
-# PPE_OUTAGE_LIMIT, PPE_CALL_WAIT, PPE_BEYOND.
+# PPE_OUTAGE_LIMIT, PPE_CALL_WAIT, PPE_BEYOND, PPE_TRIAL_WAIT.
+#
+# Some routers (Richerlink RH802W: /sbin/boot-guard) go back to the stock
+# firmware when they restart before a start has proved itself. The reboot here
+# waits for such a trial to end, so that a stuck PPE costs only the PPE. The
+# trial has its own time limit and its own way back to stock.
 #
 # Must change together with /lib/preinit/05_wait_lan,
 # /lib/preinit/81_g2425g_ppe_latch, /etc/init.d/g2425g-ppe-watchdog,
@@ -59,6 +64,8 @@ LIMIT=${PPE_LIMIT:-60}                # seconds without a good check afterwards
 OUTAGE_LIMIT=${PPE_OUTAGE_LIMIT:-900} # seconds while the gateway is down too
 CALL_WAIT=${PPE_CALL_WAIT:-60}        # wait at most 10 min for a phone call to end
 BEYOND=${PPE_BEYOND-1.1.1.1 8.8.8.8}  # only asked when the gateway looks wedged
+TRIAL_PID=${PPE_TRIAL_PID:-/tmp/boot-guard.pid}  # there while a start is on trial
+TRIAL_WAIT=${PPE_TRIAL_WAIT:-900}     # seconds, longer than the trial's own limit
 
 # Sets now to the uptime in whole seconds, without a fork.
 uptime_now() {
@@ -121,8 +128,14 @@ switch_ppe_off() {
 	sync
 }
 
+trial_running() {
+	local pid
+
+	[ -r "$TRIAL_PID" ] && read -r pid < "$TRIAL_PID" && kill -0 "$pid" 2>/dev/null
+}
+
 recover() {
-	local n=0
+	local n=0 t0
 
 	logger -t g2425g-ppe "$1; turning the PPE off and rebooting"
 	switch_ppe_off "$1" ||
@@ -130,6 +143,12 @@ recover() {
 	while ! phone_idle && [ "$n" -lt "$CALL_WAIT" ]; do
 		n=$((n + 1))
 		sleep "$INTERVAL"
+	done
+	uptime_now
+	t0=$now
+	while trial_running && [ $((now - t0)) -lt "$TRIAL_WAIT" ]; do
+		sleep "$INTERVAL"
+		uptime_now
 	done
 	# The voice service treats an unclean reboot within 60 s of loading the
 	# FXS stack as an FXS crash and keeps the line down. The line is up, so
