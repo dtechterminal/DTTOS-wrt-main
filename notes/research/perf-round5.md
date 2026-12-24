@@ -15,10 +15,12 @@ Linux 6.18.70, iperf3 on the router against the gateway, hardware NAT off,
 - With patch 120 alone sending gave 689 (1 stream) and 862 (4 streams).
   Runs vary by 10% or more with the CPUs the flows and iperf3 land on.
 - "Checksums already verified" is `rx_csum_mode=0`, a test setting that
-  skips the software checksum. The RX descriptor's IP and L4 flags stay
-  zero while the PPE is off. Whether they fill in with it on, so that the
-  same speed comes with hardware NAT, is **not measured yet**
-  (`rx_csum_hw` in `/sys/module/econet_eth/parameters` counts it).
+  skips the software checksum. On the router measured here the RX
+  descriptor's IP and L4 flags were zero with the PPE off. On the second
+  router `rx_csum_hw` (in `/sys/module/econet_eth/parameters`, the frames
+  the hardware verified) rose with the PPE off too, so some frames do carry
+  them. What share, and whether it grows with the PPE on, is **not
+  measured yet**.
 - RPS masks c, e and f and `tcp_tso_win_divisor` 1 and 3 made no clear
   difference, so the defaults stay.
 - Not measured: routed or NAT traffic, and WiFi, at these speeds.
