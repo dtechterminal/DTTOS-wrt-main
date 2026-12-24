@@ -1687,13 +1687,15 @@ export function render(cfg, opts) {
 	/* ---- indications.conf: the stock file with our default country ---- */
 	if (opts?.stock_indications != null) {
 		let s = opts.stock_indications;
+		let country = `country=${M.region}\t\t; set by g2425g-voice`;
 
-		if (!match(s, regexp(`^\\[${replace(M.region, '-', '\\-')}\\]`)))
+		/* (^|\n): in newer ucode ^ is only the start of the whole text */
+		if (!match(s, regexp(`(^|\n)\\[${replace(M.region, '-', '\\-')}\\]`)))
 			push(warnings, `tone region ${M.region} is not in the stock indications.conf; keeping its default`);
-		else if (match(s, /^country *=/))
-			s = replace(s, /^country *=[^\n]*/, `country=${M.region}\t\t; set by g2425g-voice`);
+		else if (match(s, /(^|\n)country *=/))
+			s = replace(s, /(^|\n)country *=[^\n]*/, (m, nl) => nl + country);
 		else
-			s = replace(s, /^\[general\][^\n]*\n/, `[general]\ncountry=${M.region}\t\t; set by g2425g-voice\n`);
+			s = replace(s, /(^|\n)\[general\][^\n]*\n/, (m, nl) => `${nl}[general]\n${country}\n`);
 
 		files['indications.conf'] = s;
 	}
