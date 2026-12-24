@@ -200,23 +200,28 @@ struct en7571_adc {
 
 /*
  * Two on-chip references, 1.76 V and 0.875 V, give the line (stock
- * en7571_ADC_calibration()). A step far from the usual 5.474 mV means the
- * samples were rubbish.
+ * en7571_ADC_calibration(), which takes any step). An RH802W gave 0x28e and
+ * 0x144: 2.68 mV a code. The line has to pass near zero, or the samples were
+ * rubbish.
  */
-#define EN7571_ADC_SLOPE_MIN	4000000
+#define EN7571_ADC_SLOPE_MIN	2000000
 #define EN7571_ADC_SLOPE_MAX	7500000
+#define EN7571_ADC_OFFSET_MAX	100000	/* uV */
 
 static inline bool en7571_adc_line(struct en7571_adc *adc, u32 bg1v76, u32 bg0v875)
 {
-	s32 slope;
+	s32 slope, offset;
 
 	if (bg1v76 <= bg0v875 || bg1v76 > 0xffff)
 		return false;
 	slope = 885000000 / (s32)(bg1v76 - bg0v875);
 	if (slope < EN7571_ADC_SLOPE_MIN || slope > EN7571_ADC_SLOPE_MAX)
 		return false;
+	offset = 1760000 - (s32)div_s64((s64)slope * bg1v76, 1000);
+	if (offset < -EN7571_ADC_OFFSET_MAX || offset > EN7571_ADC_OFFSET_MAX)
+		return false;
 	adc->slope_nv = slope;
-	adc->offset_uv = 1760000 - (s32)div_s64((s64)slope * bg1v76, 1000);
+	adc->offset_uv = offset;
 	return true;
 }
 
