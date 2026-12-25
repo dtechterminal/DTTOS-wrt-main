@@ -1,7 +1,7 @@
-From c9ecc64959b39dad837f6248996759063ed29b27 Mon Sep 17 00:00:00 2001
+From faba21e7d920e2d9517bc75b29570414b0f7b2ba Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Wed, 2 Dec 2026 15:11:40 +0530
-Subject: [PATCH 38/58] kernel: install the CBC template with EIP-93
+Subject: [PATCH 38/59] kernel: install the CBC template with EIP-93
 
 The EIP-93 skcipher initialization allocates a software CBC fallback of the same algorithm. Include the CBC template with the driver so a registered accelerated CBC transform can be opened on a fresh image.
 

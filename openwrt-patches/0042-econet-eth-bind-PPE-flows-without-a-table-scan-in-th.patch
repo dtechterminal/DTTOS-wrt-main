@@ -1,7 +1,7 @@
-From 4b51acd6b7a41f49c6f6dbf909b73387054717a5 Mon Sep 17 00:00:00 2001
+From 2f218975e25d4cdaf338af38192d4d3d1b66d899 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Thu, 3 Dec 2026 06:56:10 +0530
-Subject: [PATCH 42/58] econet-eth: bind PPE flows without a table scan in the
+Subject: [PATCH 42/59] econet-eth: bind PPE flows without a table scan in the
  RX path
 
 When the descriptor candidate missed, the RX softirq scanned all 16384

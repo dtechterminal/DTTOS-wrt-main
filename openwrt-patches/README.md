@@ -3,13 +3,13 @@
 The port's OpenWrt changes, exported from the local `nokia-g2425g` branch with
 `git format-patch`. They apply on top of upstream openwrt/openwrt `main` at:
 
-    204b548ec542e82ac02e180d434ee637c7724c9f  (2026-12-24 linux-atm: make the debug tool collections meta packages)
+    b1a5dd519a2a62de7b2103972f7fe102ef279925  (2026-12-25 realtek: dsa: lag: update RTL93xx port members only after setup succeeds)
 
 To rebuild the tree:
 
     git clone https://github.com/openwrt/openwrt.git openwrt
     cd openwrt
-    git checkout -b nokia-g2425g 204b548ec542e82ac02e180d434ee637c7724c9f
+    git checkout -b nokia-g2425g b1a5dd519a2a62de7b2103972f7fe102ef279925
     git am ../openwrt-patches/*.patch
     ln -s ../configs/files files          # test overlay: early SSH, bootcount
     cp ../configs/feeds.conf feeds.conf   # feeds pinned to the tested revisions

@@ -1,7 +1,7 @@
-From 3f63c52cb7f429ffabf67f2f4f8246b5eb2a56d2 Mon Sep 17 00:00:00 2001
+From 5dde14651167448db6a58edde30b9703b5ed4487 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Wed, 2 Dec 2026 15:21:29 +0530
-Subject: [PATCH 39/58] econet: prefer software for standalone AES-CBC
+Subject: [PATCH 39/59] econet: prefer software for standalone AES-CBC
 
 On the EN7528 an EIP-93 transform sends small standalone CBC requests back to software and adds a repeatable 7% at 16 bytes. Hide the standalone transform from generic allocation. Keep EIP-93 authenc registration and priority for accelerated IPsec.
 

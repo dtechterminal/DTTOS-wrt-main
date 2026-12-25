@@ -1,7 +1,7 @@
-From f6df8517cf39f8117b9988a00a6d8b8ed261a66a Mon Sep 17 00:00:00 2001
+From 908dbf529223a29a4e381beb3ccb194eec6b8c6b Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Wed, 2 Dec 2026 12:28:48 +0530
-Subject: [PATCH 34/58] musl: accelerate EN7528 memory copies and fills
+Subject: [PATCH 34/59] musl: accelerate EN7528 memory copies and fills
 
 Use the MIPS32r2 Bionic forward copy and unrolled fill loops with an overlap-safe backward copy. Keep the patch scoped to EN7528 and omit prepare-for-store hints that can zero neighboring bytes.
 

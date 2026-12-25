@@ -1,7 +1,7 @@
-From fe2fc1869eccf005837e8b831823a75c29e44896 Mon Sep 17 00:00:00 2001
+From b6a837732bab8eba8ad30972823e1928ac2a5c7b Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Thu, 3 Dec 2026 08:19:18 +0530
-Subject: [PATCH 45/58] mt76: mt7615: allow scans on an AP interface without
+Subject: [PATCH 45/59] mt76: mt7615: allow scans on an AP interface without
  offload firmware
 
 mac80211 adds NL80211_FEATURE_AP_SCAN only for drivers whose ops have
