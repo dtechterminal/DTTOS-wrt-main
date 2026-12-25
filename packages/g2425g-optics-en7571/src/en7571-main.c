@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * EcoNet/Airoha EN7571 optics (laser driver, receiver, photodiode bias) as
- * an optical frontend, RECEIVE-ONLY. For the Richerlink RH802W; not tested
+ * an optical frontend, RECEIVE-ONLY. For the Richerlink RH821GWV-DG; not tested
  * on hardware.
  *
  * Why this cannot switch the laser on:
@@ -684,13 +684,13 @@ static int en7571_optics_read_ddm(void *chip, struct onu_optics_ddm *d)
 	c->soft_tx_disable = !en7571_tx_is_on(priv->tx);
 	c->tx_disable_pin = en7571_tx_held_off(priv->tx);
 	/* The latch is always set while the pin holds the laser off (seen on
-	 * the RH802W; clearing it does nothing then). Stock clears it right
+	 * the RH821GWV-DG; clearing it does nothing then). Stock clears it right
 	 * after it lets the pin go: from there on it is a fault. */
 	c->tx_fault = !c->tx_disable_pin && ((l.safe & EN7571_SAFE_TX_FAULT) ||
 					     (l.stat & EN7571_TX_ROGUE));
 	c->data_not_ready = !priv->ddm_on;
 	ret = en7571_tx_power(priv->tx, priv->cal, &uw);
-	/* The first sample after a cold start read 91 uW once on the RH802W,
+	/* The first sample after a cold start read 91 uW once on the RH821GWV-DG,
 	 * with the pin holding the laser off and no current: the ONU driver
 	 * halted for good. Light that is really there is in the next 1024
 	 * samples too, so ask again and take the lower one. */

@@ -9,13 +9,13 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=g2425g-voice
 PKG_VERSION:=1.0
-PKG_RELEASE:=34
+PKG_RELEASE:=35
 PKG_LICENSE:=GPL-2.0-only
 PKG_MAINTAINER:=Ankur Pandey <ankurpandeyvns@gmail.com>
 
 include $(INCLUDE_DIR)/package.mk
 
-# The RH802W has no phone port here: this package is on it for bridge mode,
+# The RH821GWV-DG has no phone port here: this package is on it for bridge mode,
 # the TR-069 settings and the lists the web UI reads, without the FXS stack
 define Package/g2425g-voice
   SECTION:=utils
@@ -23,7 +23,7 @@ define Package/g2425g-voice
   SUBMENU:=Voice over IP
   TITLE:=G-2425G phone service (FXS line, SIP accounts, Asterisk config)
   DEPENDS:=+ucode +ucode-mod-fs +ucode-mod-uci +ucode-mod-ubus +rpcd-mod-ucode +jsonfilter \
-	+!TARGET_econet_en7528_DEVICE_richerlink_rh802w:g2425g-fxs +!TARGET_econet_en7528_DEVICE_richerlink_rh802w:g2425g-dxs-extract +curl +ca-bundle
+	+!TARGET_econet_en7528_DEVICE_richerlink_rh821gwv-dg:g2425g-fxs +!TARGET_econet_en7528_DEVICE_richerlink_rh821gwv-dg:g2425g-dxs-extract +curl +ca-bundle
   PKGARCH:=all
 endef
 
@@ -61,7 +61,7 @@ define Package/g2425g-voice/install
 	$(INSTALL_DATA) ./files/voice.uc $(1)/usr/share/ucode/g2425g/voice.uc
 	$(INSTALL_DATA) ./files/voice-paths.sh $(1)/usr/share/g2425g-voice/paths.sh
 	$(INSTALL_BIN) ./files/voice-generate.uc $(1)/usr/libexec/g2425g-voice/generate
-ifneq ($(CONFIG_TARGET_econet_en7528_DEVICE_richerlink_rh802w),y)
+ifneq ($(CONFIG_TARGET_econet_en7528_DEVICE_richerlink_rh821gwv-dg),y)
 	# without a phone port this file is left out: the web UI shows its phone
 	# pages where it is
 	$(INSTALL_BIN) ./files/g2425g-voice.run $(1)/usr/libexec/g2425g-voice/run

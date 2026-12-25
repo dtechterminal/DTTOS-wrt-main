@@ -70,12 +70,12 @@ same "SHA-256 pins: dxs-extract.c = g2425g-dxs-firmware" \
 G=$GPON/files/gpon.sh
 kbuild() { echo $(sed -n 's/^obj-m += \(.*\)\.o$/\1/p' "$1"); }
 same "gpon.sh GPON_RX_MODULES = g2425g-gpon src/Kbuild" "$(val "$G" GPON_RX_MODULES)" "$(kbuild $GPON/src/Kbuild)"
-# the Richerlink RH802W's values, over gpon.sh's as its last lines do
-GR=$GPON/files/gpon-rh802w.sh
+# the Richerlink RH821GWV-DG's values, over gpon.sh's as its last lines do
+GR=$GPON/files/gpon-rh821gwv.sh
 RH=$(mktemp)
 trap 'rm -f "$RH"' EXIT
 cat "$G" "$GR" > "$RH"
-same "gpon.sh sources gpon-rh802w.sh" "$(grep -c '^richerlink,rh802w) \. /lib/g2425g/gpon-rh802w\.sh ;;$' "$G")" 1
+same "gpon.sh sources gpon-rh821gwv.sh" "$(grep -c '^richerlink,rh821gwv-dg) \. /lib/g2425g/gpon-rh821gwv\.sh ;;$' "$G")" 1
 # the ONU package builds every board's optics; the other modules are shared
 sorted() { echo $(for m in "$@"; do echo "$m"; done | sort -u); }
 # shellcheck disable=SC2046

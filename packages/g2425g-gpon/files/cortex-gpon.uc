@@ -5,7 +5,7 @@
 //     build:        "rx-only",
 //     laser:        "off (RX-only build)",
 //     tx_disable:   { gpio21: "asserted" | "not-asserted" | "unknown",
-//                     // gpio21: the board's TX_DISABLE GPIO (RH802W: 16)
+//                     // gpio21: the board's TX_DISABLE GPIO (RH821GWV-DG: 16)
 //                     optics_pin: true | false | null,     // UX3320 A2 0x6e bit 7 (pin sense;
 //                                                          //  reads 0 while the chip is unconfigured)
 //                     optics_soft: true | false | null,    // A2 0x6e bit 6, soft TX disable
@@ -56,7 +56,7 @@ import { readfile, glob, access } from 'fs';
 import { log } from 'math';
 
 const GPON_SH = '/lib/g2425g/gpon.sh';
-const GPON_RH802W_SH = '/lib/g2425g/gpon-rh802w.sh';
+const GPON_RH821GWV_SH = '/lib/g2425g/gpon-rh821gwv.sh';
 /* 802.1Q VLAN IDs a provider service can use */
 const VID_MIN = 1, VID_MAX = 4094;
 
@@ -75,8 +75,8 @@ function facts() {
 	let text = readfile(GPON_SH) ?? '';
 
 	/* the include sources the board's own values the same way */
-	if (trim(readfile('/tmp/sysinfo/board_name') ?? '') == 'richerlink,rh802w')
-		text += '\n' + (readfile(GPON_RH802W_SH) ?? '');
+	if (trim(readfile('/tmp/sysinfo/board_name') ?? '') == 'richerlink,rh821gwv-dg')
+		text += '\n' + (readfile(GPON_RH821GWV_SH) ?? '');
 	for (let l in split(text, '\n')) {
 		const m = match(l, /^(GPON_[A-Z0-9_]+)=(.*)$/);
 

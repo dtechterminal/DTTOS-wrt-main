@@ -1,9 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later OR MIT */
 /*
- * PROPOSAL, used by no build: what the Richerlink RH802W's device tree needs
+ * PROPOSAL, used by no build: what the Richerlink RH821GWV-DG's device tree needs
  * for the receive-only EN7571 driver. It belongs into that router's own
  * repository (device/openwrt-patches), included at the end of
- * en7528_richerlink_rh802w.dts. Not tested on hardware.
+ * en7528_richerlink_rh821gwv-dg.dts. Not tested on hardware.
  *
  * It does not name GPIO 16, the transmit-disable pin: the board file keeps
  * it reserved (gpio-reserved-ranges), and that has to stay. There is no

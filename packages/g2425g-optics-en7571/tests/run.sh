@@ -37,8 +37,8 @@ grep -q 'KERNEL_MAKE.*EN7571_ALLOW_LASER_TRANSMIT=n modules' "$here/../Makefile"
 grep -q 'en7571-laser' "$here/../Makefile" && no "the package ships the laser module"
 # the device tree proposal reads as many calibration bytes as the driver
 n=$(sed -n 's/^#define EN7571_CAL_BYTES[[:space:]]*\(0x[0-9a-f]*\).*/\1/p' "$src/en7571-hw.h")
-grep -q "reg = <0x[0-9a-f]* $n>;" "$here/../dts/rh802w-pon-rx.dtsi" || no "calibration size: dts and en7571-hw.h differ"
-grep -vE '^( \*|/\*)' "$here/../dts/rh802w-pon-rx.dtsi" | grep -qE 'gpio|disable' && no "the device tree proposal names a pin"
+grep -q "reg = <0x[0-9a-f]* $n>;" "$here/../dts/rh821gwv-pon-rx.dtsi" || no "calibration size: dts and en7571-hw.h differ"
+grep -vE '^( \*|/\*)' "$here/../dts/rh821gwv-pon-rx.dtsi" | grep -qE 'gpio|disable' && no "the device tree proposal names a pin"
 # the receive-only source without the transmitter's parts
 ${CC:-cc} -E -P -I"$tmp/inc" -I"$here" "$src/en7571-main.c" |
 	sed -n '/^enum en757x_chip\|^enum en7571_chip/,$p' >"$tmp/main.i"

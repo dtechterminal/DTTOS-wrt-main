@@ -165,11 +165,11 @@
 /*
  * The board's transmit-disable pin, high = laser off (16..31):
  *  - Nokia G-2425G: GPIO21;
- *  - Richerlink RH802W: GPIO16, its only one. Stock drives it low while it is
+ *  - Richerlink RH821GWV-DG: GPIO16, its only one. Stock drives it low while it is
  *    registered and high to switch the transmitter off (phy_tx_ctl()).
  */
 #define TXDIS_PIN_G2425G		21
-#define TXDIS_PIN_RH802W		16
+#define TXDIS_PIN_RH821GWV		16
 #define TXDIS_HOG_LABEL			"pon-tx-disable"
 #define TXDIS_ONU_LABEL			"pon-tx-disable-onu"
 /*
@@ -208,7 +208,7 @@ module_param(dark_tx_uw, uint, 0444);
 MODULE_PARM_DESC(dark_tx_uw, "TX power (uW) above which the laser counts as emitting while it must be dark (default 50)");
 static int standby_ms = -1;
 module_param(standby_ms, int, 0444);
-MODULE_PARM_DESC(standby_ms, "after a Deactivate_ONU-ID in O5 keep the laser path ready (nothing sent) this long for a fast return, 0..10000 ms; 0 = laser off and disarm (default: RH802W 7000, else 0)");
+MODULE_PARM_DESC(standby_ms, "after a Deactivate_ONU-ID in O5 keep the laser path ready (nothing sent) this long for a fast return, 0..10000 ms; 0 = laser off and disarm (default: RH821GWV-DG 7000, else 0)");
 static uint tx_power_max_uw = 5000;
 module_param(tx_power_max_uw, uint, 0444);
 MODULE_PARM_DESC(tx_power_max_uw, "TX power (uW) above which the ONU halts (default 5000, about +7 dBm)");
@@ -237,7 +237,7 @@ module_param(o4_phy_oper, uint, 0444);
 MODULE_PARM_DESC(o4_phy_oper, "PHY GPON operational state in O4 (2 = ranging: the O3/O4 extended preamble the OLT ranges with; 3 = operation; default 2)");
 static uint o3_phy_oper;
 module_param(o3_phy_oper, uint, 0444);
-MODULE_PARM_DESC(o3_phy_oper, "PHY GPON operational state in O3, i.e. which extended preamble Serial_Number_ONU bursts carry (2 = ranging: the O3/O4 length, as stock; 3 = operation: the O5 length, the driver before r11; 0 = auto: 3 (RH802W: 2), then the other one after an O3 window ends at TO1 with no ONU-ID; default 0)");
+MODULE_PARM_DESC(o3_phy_oper, "PHY GPON operational state in O3, i.e. which extended preamble Serial_Number_ONU bursts carry (2 = ranging: the O3/O4 length, as stock; 3 = operation: the O5 length, the driver before r11; 0 = auto: 3 (RH821GWV-DG: 2), then the other one after an O3 window ends at TO1 with no ONU-ID; default 0)");
 static bool o3_int_clear = true;
 module_param(o3_int_clear, bool, 0644);
 MODULE_PARM_DESC(o3_int_clear, "clear all MAC INT_STATUS bits right before O3 (default 1)");
@@ -2773,9 +2773,9 @@ static int onu_probe(struct platform_device *pdev)
 	o->dev = dev;
 	o->txdis_pin = (uintptr_t)device_get_match_data(dev);
 	/* measured there: the OLT answers the long preamble only */
-	p.o3_auto_preranged = o->txdis_pin == TXDIS_PIN_RH802W;
+	p.o3_auto_preranged = o->txdis_pin == TXDIS_PIN_RH821GWV;
 	/* the same OLT provisions only an ONU that is back in 2 s */
-	p.standby_ms = standby_ms >= 0 ? standby_ms : o->txdis_pin == TXDIS_PIN_RH802W ? 7000 : 0;
+	p.standby_ms = standby_ms >= 0 ? standby_ms : o->txdis_pin == TXDIS_PIN_RH821GWV ? 7000 : 0;
 	mutex_init(&o->lock);
 	INIT_DELAYED_WORK(&o->poll, onu_poll);
 	INIT_WORK(&o->flow_flush_work, onu_flow_flush_work);
@@ -2881,7 +2881,7 @@ static int onu_probe(struct platform_device *pdev)
 
 static const struct of_device_id onu_of_match[] = {
 	{ .compatible = "nokia,g2425g-gpon-onu", .data = (void *)TXDIS_PIN_G2425G },
-	{ .compatible = "richerlink,rh802w-gpon-onu", .data = (void *)TXDIS_PIN_RH802W },
+	{ .compatible = "richerlink,rh821gwv-dg-gpon-onu", .data = (void *)TXDIS_PIN_RH821GWV },
 	/* the node of the default DT (gpon-rxmon and gpon-onu are exclusive) */
 	{ .compatible = "nokia,g2425g-gpon-rxmon", .data = (void *)TXDIS_PIN_G2425G },
 	{ }

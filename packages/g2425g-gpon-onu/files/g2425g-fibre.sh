@@ -2,7 +2,7 @@
 # g2425g-fibre: keeps the GPON link up (Nokia G-2425G). Run by procd from
 # /etc/init.d/g2425g-fibre; never by hand while that service runs.
 #
-#   on a board with GPON_RXINIT=1 (/lib/g2425g/gpon.sh; the RH802W's EN7571
+#   on a board with GPON_RXINIT=1 (/lib/g2425g/gpon.sh; the RH821GWV-DG's EN7571
 #   needs none of it) loads the optics (I2C + UX3320), writes the receive-side init batches
 #   (RXINIT_DIR if present, else the built-in constants when the optics
 #   chip and the bosa loop mode match them), loads the ONU driver, starts omcid and

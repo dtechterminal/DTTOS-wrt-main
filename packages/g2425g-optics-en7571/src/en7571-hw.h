@@ -12,7 +12,7 @@
  * The chip has a flat file of 32-bit little-endian registers at 16-bit byte
  * addresses. Every address here is that of one byte.
  *
- * Sources: the stock phy.ko of the Richerlink RH802W (functions en7571_*),
+ * Sources: the stock phy.ko of the Richerlink RH821GWV-DG (functions en7571_*),
  * and the GPL-2.0 driver drivers/net/optical/airoha/en7571* of
  * github.com/Sirherobrine23/airoha_kernel, commit
  * 83fc64e197ba81758c38054245335d4d81ea7816 (Matheus Sampaio Queiroga).
@@ -202,7 +202,7 @@ struct en7571_adc {
 
 /*
  * Two on-chip references, 1.76 V and 0.875 V, give the line (stock
- * en7571_ADC_calibration(), which takes any step). An RH802W gave 0x28e and
+ * en7571_ADC_calibration(), which takes any step). An RH821GWV-DG gave 0x28e and
  * 0x144: 2.68 mV a code. The line has to pass near zero, or the samples were
  * rubbish.
  */

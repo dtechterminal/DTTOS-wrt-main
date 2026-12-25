@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * EcoNet/Airoha EN7571: the TRANSMITTER. Written from the stock phy.ko of
- * the RH802W and the GPL-2.0 driver named in en7571-hw.h. Compiled only with
+ * the RH821GWV-DG and the GPL-2.0 driver named in en7571-hw.h. Compiled only with
  * EN7571_ALLOW_LASER_TRANSMIT=y, into en7571-laser.ko (package
  * g2425g-gpon-onu).
  *
@@ -196,7 +196,7 @@ struct en7571_tx *en7571_tx_probe(struct i2c_client *client)
 	if (!laser_unlock)
 		return tx;
 	/* measured on this board: low = laser on, high = off */
-	if (of_machine_is_compatible("richerlink,rh802w"))
+	if (of_machine_is_compatible("richerlink,rh821gwv-dg"))
 		tx->pin = 16;
 	tx->gpio = devm_ioremap(dev, TX_GPIO_BASE, 0x80);
 	if (!tx->gpio)

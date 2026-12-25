@@ -211,7 +211,9 @@ static void cfg_cb(void *arg, const char *stype, const char *sname, const char *
 		if (!strcmp(opt, "equipment_id"))
 			str(c->equipment_id, sizeof(c->equipment_id), v);
 		else if (!strcmp(opt, "mib"))
-			c->mib = !strcmp(v, "rh802w") ? MIB_RH802W : MIB_G2425G;
+			/* rh802w: its name until 2026-12-25, in settings saved before */
+			c->mib = !strcmp(v, "rh821gwv") || !strcmp(v, "rh802w") ?
+				 MIB_RH821GWV : MIB_G2425G;
 		else if (!strcmp(opt, "vendor_id"))
 			str(c->onu_vendor, sizeof(c->onu_vendor), v);
 		else if (!strcmp(opt, "product_code"))
