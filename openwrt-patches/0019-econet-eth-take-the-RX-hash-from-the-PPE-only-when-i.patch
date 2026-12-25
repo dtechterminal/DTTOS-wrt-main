@@ -1,7 +1,7 @@
-From 92aea20e9884cc746e8f9a74db4a98cce628ff36 Mon Sep 17 00:00:00 2001
+From f18b28e0c5d06bf3fb2ce76af7e0212c926a9266 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Tue, 1 Dec 2026 20:09:07 +0530
-Subject: [PATCH 19/58] econet-eth: take the RX hash from the PPE only when it
+Subject: [PATCH 19/59] econet-eth: take the RX hash from the PPE only when it
  hashed the flow
 
 With the PPE running, the RX descriptor's ppe_entry is the FOE slot of

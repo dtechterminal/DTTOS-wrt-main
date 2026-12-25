@@ -1,7 +1,7 @@
-From 08feaa0e894006e7d45097c06f5f7642d591b8fe Mon Sep 17 00:00:00 2001
+From e9b1097f70e6ef323f4eee9a83b6e1bb8bffed42 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Tue, 1 Dec 2026 20:09:07 +0530
-Subject: [PATCH 21/58] econet-eth: give GDM2 its own register block
+Subject: [PATCH 21/59] econet-eth: give GDM2 its own register block
 
 GDM2 was set up with GDM1's registers (port0, FE+0x400), so its
 forwarding config, MAC address, RX length limits, special-tag and
