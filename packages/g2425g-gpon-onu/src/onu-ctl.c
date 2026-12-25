@@ -147,7 +147,7 @@ static int cb_set_eqd_o4(void *priv, u32 eqd)
 	}
 	c->eqd_hw = eqd;
 	c->hw->set_eqd(c->hw_priv, eqd);
-	ctl_eventf(c, false, "ranged: EqD %u bits", eqd);
+	/* no log line here: cb_state_changed() writes it once the MAC is in O5 */
 	return 0;
 }
 
@@ -363,6 +363,12 @@ static void cb_state_changed(void *priv, enum onu_state old, enum onu_state now)
 
 	/* the MAC is never put in O7: O1 is its known-quiet state */
 	c->hw->set_activation(c->hw_priv, now == ONU_O7 ? ONU_O1 : now);
+	/*
+	 * After the MAC is in O5: a log line takes 5-10 ms on the serial console,
+	 * and until then the MAC leaves the OLT's O5 grants unanswered.
+	 */
+	if (now == ONU_O5)
+		ctl_eventf(c, false, "ranged: EqD %u bits", c->eqd_hw);
 	ctl_eventf(c, false, "state %s -> %s", onu_state_name(old), onu_state_name(now));
 
 	switch (now) {

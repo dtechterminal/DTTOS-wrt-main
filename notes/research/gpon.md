@@ -1262,3 +1262,21 @@ gpon-onu r19 (#151): an Upstream_Overhead with a non-zero power level mode (opti
 refused. Some Airtel OLTs set it on every Upstream_Overhead, so the ONU stayed in O2 with the laser off. The
 stock firmware keeps its normal TX (about 2.5 dBm) on those OLTs, so gpon-onu does the same: it accepts the
 mode, keeps TX unchanged and logs the mode once. SN masking (bit 4) is still refused.
+
+### 13.8 Deactivated right after ranging, before any OMCI (2026-12-25, issue #136)
+
+An Airtel line with the 0xab5983 OLT type (options 0x20, lengths 41/18, internal delay 14). Every
+attempt gets the same ONU-ID and the same EqD to the bit, then Deactivate_ONU-ID within about 55 ms
+of the Ranging_Time, with no OMCI frame and no Configure_Port-ID. After 5 such attempts on one boot
+and 8 on the next, the same sequence held and the service came up. That is not #129, where 7 OMCI
+frames go each way first.
+
+The kernel log's own times show what the driver did meanwhile. Each line takes 5-10 ms on the
+serial console (115200 baud), and three lines came between writing the EqD and writing O5 to the MAC
+("ranged", "GPON PHY operational state", "O5 timing"): the PHY stayed on the O3/O4 preamble for about
+6 ms and the MAC in O4 for about 26 ms. Grants in that time go unanswered. gpon-onu r23 writes the
+EqD, the PHY state and the MAC state first and logs after that; the PHY state line is now
+debug-only. No register value changed.
+
+Not proven to be the cause: Tata's OLT accepts the same delay, and it isn't known when this OLT
+sends its first O5 grant. Untested on a router.

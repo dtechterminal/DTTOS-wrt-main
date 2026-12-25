@@ -48,6 +48,7 @@ struct fake {
 	u8 act;
 	u8 onu_id;
 	u32 eqd;
+	bool ranged;		/* EqD written, MAC not in O5 yet */
 	bool fec;
 	u8 serial[8];
 	bool serial_set;
@@ -148,6 +149,7 @@ static void f_set_activation(void *hw, enum onu_state s)
 {
 	(void)hw;
 	F.act = (u8)s;
+	F.ranged = false;
 }
 
 static void f_set_serial(void *hw, const u8 *sn)
@@ -196,6 +198,7 @@ static void f_set_eqd(void *hw, u32 eqd)
 {
 	(void)hw;
 	F.eqd = eqd;
+	F.ranged = true;
 }
 
 static void f_adjust_eqd(void *hw, u32 cur, u32 eqd)
@@ -261,6 +264,8 @@ static int f_read_bip(void *hw, u32 *count)
 static void f_event(void *hw, bool crit, const char *msg)
 {
 	(void)hw;
+	/* a log line is slow (serial console): none between the EqD and O5 */
+	CHECK(!F.ranged);
 	if (crit)
 		F.crit_events++;
 	if (verbose)

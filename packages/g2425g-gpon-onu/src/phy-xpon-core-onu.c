@@ -598,9 +598,10 @@ int airoha_xpon_phy_set_gpon_oper_state(struct phy *phy,
 	}
 
 	airoha_xpon_phy_rmw(priv, XPON_GPON_EXT_PREAMBLE, mask, val);
-	dev_info(priv->dev,
-		 "GPON PHY operational state=%u reg=%#010x\n",
-		 state, airoha_xpon_phy_read(priv, XPON_GPON_EXT_PREAMBLE));
+	/* debug only: the MAC state is written after this, and a console line is slow */
+	dev_dbg(priv->dev,
+		"GPON PHY operational state=%u reg=%#010x\n",
+		state, airoha_xpon_phy_read(priv, XPON_GPON_EXT_PREAMBLE));
 	return 0;
 }
 EXPORT_SYMBOL_GPL(airoha_xpon_phy_set_gpon_oper_state);
