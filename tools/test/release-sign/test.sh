@@ -99,9 +99,16 @@ cat >"$T/bin/gh" <<'EOF'
 #!/bin/sh
 # stub gh for the release-sign tests: "release view|download|upload" on
 # the directory $GH_REL, which stands for release $GH_TAG of $GH_REPO;
-# "api repos/$GH_REPO/releases/latest" says $GH_LATEST
+# "api repos/$GH_REPO/releases/latest" says $GH_LATEST; when that is "none"
+# it fails, and the release list has $GH_FULL full releases
 echo "gh $*" >>"$GH_LOG"
 if [ "$1" = api ]; then
+	if [ "$GH_LATEST" = none ]; then
+		case $2 in
+		"repos/$GH_REPO/releases?per_page=100") [ -n "${GH_FULL:-}" ] || exit 1; echo "$GH_FULL"; exit 0 ;;
+		*) echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
+		esac
+	fi
 	[ "$2" = "repos/$GH_REPO/releases/latest" ] || { echo "stub gh: api $2" >&2; exit 9; }
 	echo "$GH_LATEST"; exit 0
 fi
@@ -339,6 +346,10 @@ t "check: a latest release from before signatures is noted" sh "$R/check.sh" "$T
 t "check: the note says those boxes do not check" grep -q "do not check signatures" "$T/last.out"
 t "check: a tag that is the latest release already" env GH_LATEST="$TAG" sh "$R/check.sh" "$TAG"
 t "check: the note says it is the latest" grep -q "already the latest" "$T/last.out"
+t "check: the first release of a repository" env GH_LATEST=none GH_FULL=0 sh "$R/check.sh" "$TAG"
+t "check: the note says there is none yet" grep -q "no latest release yet" "$T/last.out"
+f "check: no answer about the latest, but there are releases" "cannot find the latest" env GH_LATEST=none GH_FULL=2 sh "$R/check.sh" "$TAG"
+f "check: no answer at all is refused" "cannot find the latest" env GH_LATEST=none sh "$R/check.sh" "$TAG"
 feeds "$TAG" "$pin_none"
 f "check: a tag whose firmware has no keys is refused" "trusts no release key" sh "$R/check.sh" "$TAG"
 echo "src-git-full cortex file://$T/feed^main" >"$T/feeds/$TAG"
