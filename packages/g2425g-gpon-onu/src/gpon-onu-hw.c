@@ -1454,7 +1454,6 @@ static void hw_set_activation(void *hw, enum onu_state state)
 		break;
 	case ONU_O5:
 		airoha_xpon_phy_set_gpon_oper_state(o->phy, AIROHA_XPON_PHY_GPON_OPER_OPERATION);
-		onu_note_o5_timing(o);
 		break;
 	default:
 		airoha_xpon_phy_set_gpon_oper_state(o->phy, AIROHA_XPON_PHY_GPON_OPER_DISABLED);
@@ -1468,6 +1467,8 @@ static void hw_set_activation(void *hw, enum onu_state state)
 		onu_gem_sync(o, true);
 		if (o->ndev && o->dp_up)
 			netif_carrier_on(o->ndev);
+		/* logs, so last: nothing may print before the MAC is in O5 */
+		onu_note_o5_timing(o);
 	} else {
 		if (o->ndev)
 			netif_carrier_off(o->ndev);
