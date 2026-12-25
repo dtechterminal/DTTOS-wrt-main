@@ -139,6 +139,15 @@ export function jio_acs_url() {
 	return `https://${JIO_ACS.host}:${JIO_ACS.port}${JIO_ACS.path}`;
 }
 
+/* Hathway's TR-069 ACS, as the stock firmware of its boxes has it (read on a
+ * Richerlink RH821GWV-DG). One login for the box model, not one per customer:
+ * never in this repository, see CWMP_STOCK_DIR. */
+export const HATHWAY_ACS = { host: 'cwmp.hathway.com', port: 8088, interval: '14400' };
+
+export function hathway_acs_url() {
+	return `http://${HATHWAY_ACS.host}:${HATHWAY_ACS.port}/`;
+}
+
 /* an account's SIP user as the phone number it stands for ("+91-" and the
  * 10 digits), for a provider whose user is not the number itself; null
  * otherwise (the user is shown as it is) */
@@ -478,26 +487,51 @@ export function cwmp_field_ok(name, v, allow_empty) {
 export const CWMP_SERIAL_RE = '^[A-Za-z0-9._-]{1,64}$';
 
 /* TR-069 presets: a provider's ACS with this router standing in for the
- * box it replaces. Keys: the preset ids (status cwmp.presets). */
-export const CWMP_PRESETS = { jio: { provider: 'jio' } };
+ * box it replaces. Keys: the preset ids (status cwmp.presets). login: what
+ * the ACS asks for, 'box' (the old box's serial and password) or 'user' (a
+ * user name and password; Settings > Management offers these). */
+export const CWMP_PRESETS = {
+	jio: { provider: 'jio', label: 'JioFiber', login: 'box' },
+	hathway: { provider: 'hathway', label: 'Hathway', login: 'user' }
+};
+
+/* CWMP_STOCK_DIR/<preset id>: a program of a router whose stock firmware is
+ * that provider's. It prints { username, password, identity } from the stock
+ * settings in this unit's own flash, so nobody has to type them in. */
+export const CWMP_STOCK_DIR = '/usr/libexec/g2425g-cwmp/stock';
+
+/* what a preset leaves behind in main and acs: gone with another ACS URL */
+export const CWMP_PRESET_CLEAR = { main: { preset: '', keep_wan: '', unknown_empty: '' }, acs: { address: '' } };
+const CWMP_NO_IDENTITY = { source: '', manufacturer: '', oui: '', product_class: '', serial_number: '', model_name: '', software_version: '', hardware_version: '' };
 
 /*
  * The g2425g-cwmp sections preset id writes, by section: { main, acs,
  * identity }, or null for an unknown preset or a bad argument. a: {
- * serial (the old box's), password (its TR-069 password), interface (the
- * WAN; default CWMP_DEFAULTS.interface) }. Provision mode: the ACS may
+ * serial (the old box's; login 'box'), username (login 'user'), password (its
+ * TR-069 password), interface (the WAN; default CWMP_DEFAULTS.interface),
+ * identity (login 'user': what this unit's stock firmware reports; none: the
+ * router's own) }. Provision mode: the ACS may
  * set the phone line, never the WAN (keep_wan: set up by the wizard) nor
  * flash firmware; the names only the Sercomm box has (Device.X_RJIL_...)
  * read as empty until set.
  */
 export function cwmp_preset(id, a) {
 	if (!(id in CWMP_PRESETS) || type(a) != 'object') return null;
-	if (type(a.serial) != 'string' || !match(a.serial, regexp(CWMP_SERIAL_RE))) return null;
+	if (CWMP_PRESETS[id].login == 'user' ? !cwmp_field_ok('acs_username', a.username, false) :
+		type(a.serial) != 'string' || !match(a.serial, regexp(CWMP_SERIAL_RE))) return null;
 	if (!cwmp_field_ok('acs_password', a.password, false)) return null;
 
 	let iface = a.interface ?? CWMP_DEFAULTS.interface;
 
 	if (type(iface) != 'string' || !match(iface, /^[A-Za-z0-9_]{1,15}$/)) return null;
+
+	if (id == 'hathway')
+		return {
+			main: { mode: 'provision', datamodel: 'igd', interface: iface, unknown_empty: '1', keep_wan: '1', preset: id },
+			acs: { discovery: 'manual', url: hathway_acs_url(), address: '', username: a.username, password: a.password,
+				periodic_enable: '1', periodic_interval: HATHWAY_ACS.interval },
+			identity: { ...CWMP_NO_IDENTITY, ...(type(a.identity) == 'object' ? { source: 'manual', ...a.identity } : {}) }
+		};
 
 	return {
 		main: { mode: 'provision', datamodel: 'device', interface: iface, unknown_empty: '1', keep_wan: '1', preset: id },
