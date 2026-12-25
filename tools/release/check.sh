@@ -12,7 +12,7 @@
 #   - the keys the boxes on the release that is latest now trust: they are
 #     the ones offered TAG, so a key rotation that left them behind would
 #     lock every box out of updates. Skipped, with a note, when TAG is the
-#     latest release or that firmware has no keys (from before signatures:
+#     latest release, when there is none yet or that firmware has no keys (from before signatures:
 #     those boxes do not check signatures at all).
 # A firmware's trusted keys are luci-cortex's FEED_KEYS (lib.sh) at the
 # cortex pin in configs/feeds.conf of that tag (git show, so the tags must
@@ -131,9 +131,17 @@ feed_keys "$tag" "$w/keys-tag" || rc=$?
 verify "$w/keys-tag" "the keys of the firmware at $tag"
 
 # the boxes in the field: the release that is latest now
-latest=$(gh api "repos/$repo/releases/latest" --jq .tag_name) || die "gh cannot find the latest release of $repo"
-is_tag "$latest" || die "the latest release of $repo has an odd tag: '$latest'"
-if [ "$latest" = "$tag" ]; then
+# A repository's first release has none before it: GitHub then answers 404.
+# Only a release list without a full release is taken as that
+if ! latest=$(gh api "repos/$repo/releases/latest" --jq .tag_name); then
+	n=$(gh api "repos/$repo/releases?per_page=100" --jq '[.[] | select((.prerelease or .draft) | not)] | length') &&
+		[ "$n" = 0 ] || die "gh cannot find the latest release of $repo"
+	latest=
+fi
+[ -z "$latest" ] || is_tag "$latest" || die "the latest release of $repo has an odd tag: '$latest'"
+if [ -z "$latest" ]; then
+	echo "check: note: $repo has no latest release yet: no boxes to check for"
+elif [ "$latest" = "$tag" ]; then
 	echo "check: note: $tag is already the latest release"
 else
 	rc=0
