@@ -724,6 +724,18 @@ ok(length(voice.call_list(voice.parse_call_log(''))) == 0 && length(voice.parse_
 			voice.cwmp_preset('jio', { serial: 'S1', password: 'x', interface: 'wan;x' }) == null && voice.cwmp_preset('jio', null) == null,
 			'cwmp_preset: a bad preset, serial, password or interface is refused');
 		ok('jio' in voice.CWMP_PRESETS && voice.cwmp_mode('provision') == 'provision', 'cwmp presets: jio');
+
+		let h = voice.cwmp_preset('hathway', { username: 'user-example', password: 'pw-example' });
+
+		ok(h?.main?.mode == 'provision' && h.main.datamodel == 'igd' && h.main.interface == 'wan' && h.main.keep_wan == '1' && h.main.preset == 'hathway' &&
+			h.acs.url == voice.hathway_acs_url() && voice.valid_acs_url(h.acs.url) && voice.url_host(h.acs.url) == voice.HATHWAY_ACS.host &&
+			h.acs.address == '' && h.acs.username == 'user-example' && h.acs.password == 'pw-example' &&
+			+h.acs.periodic_interval >= voice.cwmp_periodic_min('provision') && +h.acs.periodic_interval <= voice.CWMP_PERIODIC_MAX &&
+			h.identity.source == '' && h.identity.serial_number == '', `cwmp_preset hathway: typed login, the router's own identity (${sprintf('%J', h?.main)})`);
+		h = voice.cwmp_preset('hathway', { username: 'u', password: 'x', identity: { product_class: 'BOX' } });
+		ok(h?.identity?.source == 'manual' && h.identity.product_class == 'BOX' && h.identity.serial_number == '', 'cwmp_preset hathway: the stock identity');
+		ok(voice.cwmp_preset('hathway', { username: '', password: 'x' }) == null && voice.cwmp_preset('hathway', { username: 'u' }) == null &&
+			voice.cwmp_preset('hathway', { serial: 'S1', password: 'x' }) == null, 'cwmp_preset hathway: no user name or password is refused');
 	}
 	ok(voice.cidr4_ok('') && voice.cidr4_ok('192.0.2.0/24') && voice.cidr4_ok('192.0.2.1') && !voice.cidr4_ok('x'), 'cidr4_ok');
 	let cs = voice.cwmp_settings({ datamodel: 'bogus' }, { discovery: 'dhcp', verify_tls: '0' });

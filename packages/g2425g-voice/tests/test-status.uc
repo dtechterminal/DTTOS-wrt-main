@@ -137,7 +137,7 @@ global.UCI['g2425g-cwmp'] = {
 {
 	const cw = methods.status.call({ args: {} }).cwmp;
 
-	ok(join(',', cw?.presets ?? []) == 'jio' && cw?.preset == null && type(cw?.serial_re) == 'string', `status.cwmp presets (${sprintf('%J', cw?.presets)})`);
+	ok(join(',', cw?.presets ?? []) == 'jio,hathway' && cw?.preset_info?.hathway?.login == 'user' && cw?.preset_info?.hathway?.stock === false && cw?.preset == null && type(cw?.serial_re) == 'string', `status.cwmp presets (${sprintf('%J', cw?.presets)})`);
 
 	let calls = [], reply = null;
 	global.UBUS_DEFER = (o, m, a, cb) => { push(calls, [ o, m, a ]); return cb(0); };
@@ -153,6 +153,45 @@ global.UCI['g2425g-cwmp'] = {
 	ok(reply?.ok === true && set.main?.mode == 'provision' && set.main?.unknown_empty == '1' && set.main?.preset == 'jio' &&
 		set.acs?.username == 'TEST0001' && set.acs?.address != null && set.identity?.source == 'manual' && set.identity?.serial_number == 'TEST0001' &&
 		calls[length(calls) - 1]?.[1] == 'commit', `set_acs_preset: main, acs and identity staged, then committed (${length(calls)} calls)`);
+
+	/* Hathway: the login typed in, or the one of this unit's stock firmware */
+	let preset = (args) => {
+		calls = []; set = {};
+		let r = methods.set_acs_preset.call({ args: { preset: 'hathway', ...args }, reply: (x) => (reply = x) });
+
+		for (let c in calls)
+			if (c[1] == 'set') set[c[2].section] = c[2].values;
+		return r;
+	};
+	ok(preset({})?.error == 'invalid preset' && !length(calls), 'set_acs_preset hathway: no login and no stock one is refused');
+	preset({ username: 'user-example', password: 'pw-example' });
+	ok(set.acs?.username == 'user-example' && set.main?.preset == 'hathway', 'set_acs_preset hathway: a typed login');
+
+	let dir = '';
+	for (let c in [ 'usr', 'libexec', 'g2425g-cwmp', 'stock' ])
+		fs.mkdir(dir = `${dir}/${c}`, 0755);
+	fs.open(`${dir}/hathway`, 'w', 0755)?.close();
+	global.POPEN[`${dir}/hathway 2>/dev/null`] = '{ "username": "stock-user", "password": "stock-pw", "identity": { "product_class": "BOX" } }\n';
+	let st = methods.status.call({ args: {} });
+
+	ok(st.cwmp?.preset_info?.hathway?.stock === true && index(sprintf('%J', st), 'stock-pw') < 0 && index(sprintf('%J', st), 'stock-user') < 0,
+		'status.cwmp: a stock login is there, never shown');
+	preset({});
+	ok(set.acs?.username == 'stock-user' && set.acs?.password == 'stock-pw' && set.identity?.product_class == 'BOX', 'set_acs_preset hathway: the stock login');
+	preset({ username: 'mine', password: 'pw-example' });
+	ok(set.acs?.username == 'mine' && set.identity?.product_class == null, 'set_acs_preset hathway: a typed login goes first');
+
+	/* another ACS: the preset's address and rules go */
+	global.UCI['g2425g-cwmp'].main.preset = 'jio';
+	global.UCI['g2425g-cwmp'].main.keep_wan = '1';
+	global.UCI['g2425g-cwmp'].acs.address = '192.0.2.9';
+	calls = [];
+	methods.set_acs.call({ args: { url: 'https://acs.example.net/' }, reply: (r) => (reply = r) });
+	let del = {};
+
+	for (let c in calls)
+		if (c[1] == 'delete') del[c[2].section] = c[2].options;
+	ok('address' in (del.acs ?? []) && 'preset' in (del.main ?? []) && 'keep_wan' in (del.main ?? []), `set_acs: another URL ends the preset (${sprintf('%J', del)})`);
 }
 
 print(`g2425g-voice status: ${passed} passed, ${failed} failed\n`);

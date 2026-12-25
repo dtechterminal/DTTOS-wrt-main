@@ -446,6 +446,9 @@ function status() {
 		out.cwmp.provision_wait = voice.CWMP_WAIT_INTERVAL;
 		/* set_acs_preset: the presets and the one in use */
 		out.cwmp.presets = keys(voice.CWMP_PRESETS);
+		out.cwmp.preset_info = {};
+		for (let k, p in voice.CWMP_PRESETS)
+			out.cwmp.preset_info[k] = { label: p.label, login: p.login, stock: !!access(`${voice.CWMP_STOCK_DIR}/${k}`, 'x') };
 		out.cwmp.preset = m.preset ?? null;
 		out.cwmp.serial_re = voice.CWMP_SERIAL_RE;
 
@@ -664,6 +667,12 @@ function set_acs(req) {
 	if (length(errors))
 		return err('invalid ACS settings', errors);
 
+	/* another ACS than the preset's: not at its address, nor by its rules */
+	if (length(acs.url) && length(c.get(CCONF, 'main', 'preset'))) {
+		acs = { ...voice.CWMP_PRESET_CLEAR.acs, ...acs };
+		main = { ...voice.CWMP_PRESET_CLEAR.main, ...main };
+	}
+
 	let calls = [];
 
 	if (length(acs)) push(calls, ...section_calls(CCONF, 'acs', 'acs', c.get(CCONF, 'acs') != null, acs));
@@ -677,8 +686,25 @@ function set_acs(req) {
 	return run_calls(req, [ ...calls, ...commit_calls(req, CCONF) ]);
 }
 
+/* the login of this unit's own stock firmware for a preset, or null */
+function stock_acs(id) {
+	let f = `${voice.CWMP_STOCK_DIR}/${id}`;
+
+	if (!(id in voice.CWMP_PRESETS) || !access(f, 'x'))
+		return null;
+
+	let p = popen(`${f} 2>/dev/null`);
+	let r = null;
+
+	try { r = json(p?.read('all') ?? ''); } catch (e) {}
+	p?.close();
+
+	return type(r) == 'object' ? r : null;
+}
+
 /* a provider's TR-069 preset (voice.cwmp_preset()): the ACS with this
- * router standing in for the box it replaces; staged like set_acs */
+ * router standing in for the box it replaces; staged like set_acs. Without
+ * a user name and password: those of the unit's own stock firmware. */
 function set_acs_preset(req) {
 	let c = cursor();
 	let a = req.args ?? {};
@@ -686,10 +712,15 @@ function set_acs_preset(req) {
 	if (!c.load(CCONF))
 		return err('package g2425g-cwmp is not installed');
 
-	let p = voice.cwmp_preset(a.preset, { serial: to_str(a.serial), password: to_str(a.password), interface: a.interface != null ? to_str(a.interface) : null });
+	let user = voice.CWMP_PRESETS[a.preset]?.login == 'user';
+	let own = (user && !length(a.username) && !length(a.password)) ? stock_acs(a.preset) : null;
+	let p = voice.cwmp_preset(a.preset, { serial: to_str(a.serial), username: own?.username ?? to_str(a.username), password: own?.password ?? to_str(a.password),
+		identity: own?.identity, interface: a.interface != null ? to_str(a.interface) : null });
 
 	if (!p)
-		return err('invalid preset', { preset: `must be ${voice.one_of(keys(voice.CWMP_PRESETS))}`, serial: 'letters, digits, . _ or -', password: 'printable ASCII, up to 256 characters' });
+		return err('invalid preset', { preset: `must be ${voice.one_of(keys(voice.CWMP_PRESETS))}`,
+			...(user ? { username: 'printable ASCII, up to 256 characters' } : { serial: 'letters, digits, . _ or -' }),
+			password: 'printable ASCII, up to 256 characters' });
 
 	let calls = [];
 
@@ -1099,7 +1130,7 @@ const methods = {
 	},
 
 	set_acs_preset: {
-		args: { preset: 'jio', serial: 'serial', password: 'password', interface: 'wan', commit: false },
+		args: { preset: 'jio', serial: 'serial', username: 'username', password: 'password', interface: 'wan', commit: false },
 		call: set_acs_preset
 	},
 
