@@ -4,7 +4,7 @@
 ccflags-y += -I$(src)/include -include $(src)/onu-phy-rename.h
 
 obj-m += ux3320-onu.o
-# The EN7571's transmit-capable driver (Richerlink RH802W): the sources of
+# The EN7571's transmit-capable driver (Richerlink RH821GWV-DG): the sources of
 # package g2425g-optics-en7571, copied to en7571/ by Build/Prepare.
 obj-m += en7571-laser.o
 obj-m += phy-airoha-xpon-onu.o

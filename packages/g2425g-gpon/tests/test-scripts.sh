@@ -36,7 +36,7 @@ fake "$onu/files/g2425g-gpon-onu.sh" "$B/g2425g-gpon-onu"
 fake "$onu/files/g2425g-fibre.sh" "$B/g2425g-fibre"
 fake "$onu/files/g2425g-fibre.init" "$tmp/fibre.init"
 [ -f "$pkg/files/gpon.sh" ] && fake "$pkg/files/gpon.sh" "$B/lib/gpon.sh"
-fake "$pkg/files/gpon-rh802w.sh" "$B/lib/gpon-rh802w.sh"
+fake "$pkg/files/gpon-rh821gwv.sh" "$B/lib/gpon-rh821gwv.sh"
 printf '#!/bin/sh\necho "omci $*" >> %s/trace\n' "$F" > "$B/g2425g-omci"
 
 # stubs every script gets (sourced before it)
@@ -192,15 +192,15 @@ RXINIT_DIR=$tmp/rxinit MAX_SLEEPS=6 run fibre-cold g2425g-fibre
 RXINIT_DIR=$tmp/rxinit ONU_HALTED=1 run fibre-halted g2425g-fibre
 RXINIT_DIR=$tmp/rxinit ONU_SYNCED=0 MAX_SLEEPS=6 run fibre-no-signal g2425g-fibre
 
-# the Richerlink RH802W: GPIO 16 and the EN7571, with no receive init; the
+# the Richerlink RH821GWV-DG: GPIO 16 and the EN7571, with no receive init; the
 # fibre service loads everything from nothing
-export BOARD=richerlink,rh802w GPIO_CTRL1=0x1 GPIO_BITS=0x10000
-run rh802w-onu-load g2425g-gpon-onu load
-KEEP=1 run rh802w-onu-arm g2425g-gpon-onu arm
-KEEP=1 run rh802w-onu-unload g2425g-gpon-onu unload
-GPIO_BITS=0x200000 run rh802w-gpio-low g2425g-gpon-onu load
-LASER_HELD=0 run rh802w-not-held-off g2425g-gpon-onu load
-MAX_SLEEPS=6 run rh802w-fibre-cold g2425g-fibre
+export BOARD=richerlink,rh821gwv-dg GPIO_CTRL1=0x1 GPIO_BITS=0x10000
+run rh821gwv-onu-load g2425g-gpon-onu load
+KEEP=1 run rh821gwv-onu-arm g2425g-gpon-onu arm
+KEEP=1 run rh821gwv-onu-unload g2425g-gpon-onu unload
+GPIO_BITS=0x200000 run rh821gwv-gpio-low g2425g-gpon-onu load
+LASER_HELD=0 run rh821gwv-not-held-off g2425g-gpon-onu load
+MAX_SLEEPS=6 run rh821gwv-fibre-cold g2425g-fibre
 unset BOARD GPIO_CTRL1 GPIO_BITS
 
 # without the include every tool stops before it touches anything

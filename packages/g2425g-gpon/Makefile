@@ -28,7 +28,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=g2425g-gpon
 PKG_VERSION:=0.1
-PKG_RELEASE:=8
+PKG_RELEASE:=9
 PKG_LICENSE:=GPL-2.0-only GPL-2.0
 PKG_MAINTAINER:=Ankur Pandey <ankurpandeyvns@gmail.com>
 
@@ -143,7 +143,7 @@ define Package/g2425g-gpon/install
 	$(INSTALL_CONF) ./files/g2425g-gpon.config $(1)/etc/config/g2425g-gpon
 	$(INSTALL_BIN) ./files/g2425g-gpon.sh $(1)/usr/sbin/g2425g-gpon
 	$(INSTALL_DIR) $(1)/lib/g2425g
-	$(INSTALL_DATA) ./files/gpon.sh ./files/gpon-rh802w.sh $(1)/lib/g2425g/
+	$(INSTALL_DATA) ./files/gpon.sh ./files/gpon-rh821gwv.sh $(1)/lib/g2425g/
 	$(INSTALL_DATA) ./files/cortex-gpon.uc $(1)/usr/share/rpcd/ucode/cortex-gpon.uc
 	$(INSTALL_DATA) ./files/cortex-gpon.acl.json $(1)/usr/share/rpcd/acl.d/cortex-gpon.json
 endef

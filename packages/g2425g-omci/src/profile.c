@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * The MIB as the stock ONU builds it after a MIB reset: the Nokia
- * G-2425G's, and the Richerlink RH802W's (option profile.mib 'rh802w').
+ * G-2425G's, and the Richerlink RH821GWV-DG's (option profile.mib 'rh821gwv').
  *
  * G-2425G:
  * The reference trace starts at upload-next sequence 0x1d8 (472), inside
@@ -125,7 +125,7 @@ static void priority_queue(struct omci_ctx *ctx, uint16_t id, uint16_t port, uin
 }
 
 /*
- * The Richerlink RH802W (EcoNet EN7528), as its stock firmware builds the
+ * The Richerlink RH821GWV-DG (EcoNet EN7528), as its stock firmware builds the
  * MIB after a MIB reset: read from the stock OMCI program's own log of a
  * registration (every instance and its bytes; 2026-12-24). Two Ethernet
  * UNIs, two radios with four networks each, 15 T-CONTs (instances from
@@ -138,7 +138,7 @@ static void priority_queue(struct omci_ctx *ctx, uint16_t id, uint16_t port, uin
 #define RH_NTCONT	15
 #define RH_TCONT0	0x8000
 
-static void rh802w_queue(struct omci_ctx *ctx, uint16_t id, uint16_t port, uint16_t prio)
+static void rh821gwv_queue(struct omci_ctx *ctx, uint16_t id, uint16_t port, uint16_t prio)
 {
 	struct me *m = mk(ctx, 277, id);
 
@@ -150,7 +150,7 @@ static void rh802w_queue(struct omci_ctx *ctx, uint16_t id, uint16_t port, uint1
 	me_set_u16(m, 10, 0xffff);		/* back pressure occur threshold */
 }
 
-static void mib_build_rh802w(struct omci_ctx *ctx)
+static void mib_build_rh821gwv(struct omci_ctx *ctx)
 {
 	static const struct { uint16_t id; uint8_t type, ports; } slots[] = {
 		{ 0x0180, 248, 1 },	/* GPON 2488/1244 */
@@ -269,11 +269,11 @@ static void mib_build_rh802w(struct omci_ctx *ctx)
 
 	for (unsigned t = 0; t < RH_NTCONT; t++)		/* upstream queues */
 		for (unsigned p = 0; p < 8; p++)
-			rh802w_queue(ctx, (uint16_t)(RH_TCONT0 + t * 8 + p), (uint16_t)(RH_TCONT0 + t),
+			rh821gwv_queue(ctx, (uint16_t)(RH_TCONT0 + t * 8 + p), (uint16_t)(RH_TCONT0 + t),
 				     (uint16_t)(7 - p));
 	for (unsigned u = 0; u < RH_NPPTP; u++)			/* downstream queues */
 		for (unsigned p = 0; p < 8; p++)
-			rh802w_queue(ctx, (uint16_t)(u * 8 + p), (uint16_t)(0x0101 + u), (uint16_t)p);
+			rh821gwv_queue(ctx, (uint16_t)(u * 8 + p), (uint16_t)(0x0101 + u), (uint16_t)p);
 
 	for (unsigned i = 0; i < RH_NTCONT; i++) {		/* traffic schedulers */
 		m = mk(ctx, 278, (uint16_t)(RH_TCONT0 + i));
@@ -509,8 +509,8 @@ static void mib_build_g2425g(struct omci_ctx *ctx)
 
 void mib_build_default(struct omci_ctx *ctx)
 {
-	if (ctx->cfg.mib == MIB_RH802W)
-		mib_build_rh802w(ctx);
+	if (ctx->cfg.mib == MIB_RH821GWV)
+		mib_build_rh821gwv(ctx);
 	else
 		mib_build_g2425g(ctx);
 }

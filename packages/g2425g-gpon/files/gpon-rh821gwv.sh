@@ -1,4 +1,4 @@
-# Richerlink RH802W: what differs from files/gpon.sh, which sources this file
+# Richerlink RH821GWV-DG: what differs from files/gpon.sh, which sources this file
 # on that board (and says what each name means). cortex.gpon reads the
 # NAME=value lines too: the same plain format. The laser chip is an EN7571
 # (kmod-g2425g-onu-optics-en7571), which sets its receiver up from the

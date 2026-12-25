@@ -38,7 +38,7 @@ GPON_RXINIT=1
 
 # a board with other optics: its own values over the ones above
 case "$(cat /tmp/sysinfo/board_name 2>/dev/null)" in
-richerlink,rh802w) . /lib/g2425g/gpon-rh802w.sh ;;
+richerlink,rh821gwv-dg) . /lib/g2425g/gpon-rh821gwv.sh ;;
 esac
 
 # The TX_DISABLE GPIO must be an output driven high: in CTRL1 (pins 16 to 31)

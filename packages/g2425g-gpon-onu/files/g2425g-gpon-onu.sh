@@ -19,7 +19,7 @@
 # Extra options for gpon-onu: ONU_OPTS="tx_max_seconds=120" g2425g-gpon-onu load
 # 'arm' refuses unless the TX_DISABLE GPIO is driven high and the ONU reports
 # sync. The board's optics, GPIO and modules: /lib/g2425g/gpon.sh. On the
-# RH802W (EN7571) 'load' needs nothing first.
+# RH821GWV-DG (EN7571) 'load' needs nothing first.
 # The serial number and password are never printed by this script.
 
 MODDIR=${MODDIR:-/lib/modules/$(uname -r)}

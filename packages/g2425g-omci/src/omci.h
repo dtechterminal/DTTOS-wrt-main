@@ -141,7 +141,7 @@ struct override {
 #define OMCI_ROUTER_UNI_DEFAULT	0x0101
 
 /* the stock firmware whose MIB is reproduced (option profile.mib) */
-enum omci_mib { MIB_G2425G = 0, MIB_RH802W };
+enum omci_mib { MIB_G2425G = 0, MIB_RH821GWV };
 
 struct config {
 	char root[200];			/* path prefix for tests ("" on the box) */

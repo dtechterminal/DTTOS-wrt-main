@@ -37,7 +37,7 @@ static struct {
 } chip;
 static struct i2c_adapter adap;
 static struct i2c_client client;
-static bool pin_off, rh802w, have_cal;
+static bool pin_off, rh821gwv, have_cal;
 static u8 blob[EN7571_CAL_BYTES];
 static struct { void (*fn)(void *); void *data; } acts[8];
 static int nacts;
@@ -154,7 +154,7 @@ u32 readl(const void *addr)
 	CHECK(!"a GPIO register nobody knows");
 	return 0;
 }
-bool of_machine_is_compatible(const char *c) { return rh802w && !strcmp(c, "richerlink,rh802w"); }
+bool of_machine_is_compatible(const char *c) { return rh821gwv && !strcmp(c, "richerlink,rh821gwv-dg"); }
 struct i2c_client *of_find_i2c_device_by_node(struct device_node *np) { (void)np; return &client; }
 
 struct nvmem_cell *devm_nvmem_cell_get(struct device *dev, const char *name)
@@ -233,7 +233,7 @@ static void fresh(const char *name)
 		free(mem[--nmem]);
 	have_cal = true;
 	pin_off = true;
-	rh802w = true;
+	rh821gwv = true;
 	memset(blob, 0xff, sizeof(blob));
 	word(0x00, 0x04500580);
 	word(0x04, 0x02340123);
@@ -557,7 +557,7 @@ static void test_tx_locks(void)
 
 	laser_unlock = true;
 	fresh("unlocked, unknown board");
-	rh802w = false;
+	rh821gwv = false;
 	refused(cur, -EPERM);
 	CHECK(!tx_written());
 

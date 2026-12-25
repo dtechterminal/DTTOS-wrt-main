@@ -43,7 +43,7 @@
 # brings hardware NAT back. Tunables: PPE_INTERVAL, PPE_GRACE, PPE_LIMIT,
 # PPE_OUTAGE_LIMIT, PPE_CALL_WAIT, PPE_BEYOND, PPE_TRIAL_WAIT.
 #
-# Some routers (Richerlink RH802W: /sbin/boot-guard) go back to the stock
+# Some routers (Richerlink RH821GWV-DG: /sbin/boot-guard) go back to the stock
 # firmware when they restart before a start has proved itself. The reboot here
 # waits for such a trial to end, so that a stuck PPE costs only the PPE. The
 # trial has its own time limit and its own way back to stock.
