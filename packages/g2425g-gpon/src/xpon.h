@@ -185,13 +185,15 @@ struct airoha_xpon_phy_soc_data {
 	void (*reset_rx)(struct airoha_xpon_phy *priv);
 	/*
 	 * PHY offsets this chip may be touched at (without: the EN7528's), and
-	 * those that may only be read. Keep these four last: the ONU package
-	 * shares this header.
+	 * those that may only be read. Keep these and what follows last: the ONU
+	 * package shares this header.
 	 */
 	const u16 *regs;
 	const u16 *ro_regs;
 	unsigned int num_regs;
 	unsigned int num_ro_regs;
+	/* reset the receiver again in every state that is not ready, not only in 2 */
+	bool retry_any_state;
 };
 
 struct airoha_xpon_phy {
