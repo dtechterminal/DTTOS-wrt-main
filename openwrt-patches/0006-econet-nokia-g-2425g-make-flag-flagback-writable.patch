@@ -1,4 +1,4 @@
-From dfff9425bc3e0609a3ae3cbb9c4ab6b2a2f1beb7 Mon Sep 17 00:00:00 2001
+From d45f333bfe583bf650766f882da1688200f60787 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Tue, 1 Dec 2026 06:35:13 +0530
 Subject: [PATCH 06/59] econet: nokia g-2425g: make flag/flagback writable

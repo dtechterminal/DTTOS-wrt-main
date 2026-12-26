@@ -1,4 +1,4 @@
-From 04c04e5c71680af1a78ba6ccc8e715dc04e63801 Mon Sep 17 00:00:00 2001
+From d13b8fd5fcaa38bb93ead78bd499a186c456cc5a Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Thu, 24 Dec 2026 03:31:08 +0530
 Subject: [PATCH 57/59] econet: en7528: prefer the clock master role on the LAN

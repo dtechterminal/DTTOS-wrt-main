@@ -1,4 +1,4 @@
-From 7fd4bd4e5fe1a3fbf14f49673c9b65b37c451aaa Mon Sep 17 00:00:00 2001
+From af0915271e8581df08e90661b74393f032c240bc Mon Sep 17 00:00:00 2001
 From: g2425gwatch bot <ankurpandeyvns@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 22:09:41 +0000
 Subject: [PATCH 59/59] kernel: drop two booke_wdt backports that 6.18.71

@@ -1,4 +1,4 @@
-From 89c597532a8a810f43c359e1e2d5d6928e8dffff Mon Sep 17 00:00:00 2001
+From 0e35aabb0430b3ec47afbeb9d694f94d19ae992d Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Fri, 4 Dec 2026 23:57:11 +0530
 Subject: [PATCH 48/59] mt76: mt7615: wait for MT_CHFREQ after a channel switch

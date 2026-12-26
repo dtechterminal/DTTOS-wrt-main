@@ -1,4 +1,4 @@
-From 845a5e831e3629f1012e07f011b94ef027ff6016 Mon Sep 17 00:00:00 2001
+From 2f955bcb62071caa162d133aa71c683465539d26 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Tue, 1 Dec 2026 06:19:56 +0530
 Subject: [PATCH 05/59] econet: en7528: Nokia G-2425G: working Ethernet, UBI
