@@ -908,7 +908,7 @@ and `239.255.255.250` (SSDP), `ff02::1:3` (LLMNR), `ff05::2`, 233.89.188.1, 239.
 solicited-node groups. IPv4 mDNS (224.0.0.251) is link-local: the bridge never snoops it, so it is not
 affected.
 
-**Fix:** openwrt `target/linux/econet/patches-6.18/730-net-dsa-mt7530-keep-the-CPU-port-in-MDB-entries.patch`
+**Fix:** openwrt `target/linux/generic/pending-6.18/730-net-dsa-mt7530-keep-the-CPU-port-in-MDB-entries.patch`
 (about 40 lines).
 - `port_mdb_add` on a user port also sets the CPU port bit.
 - `port_mdb_del` clears the CPU bit with the last user port, unless the host holds the address. It checks
