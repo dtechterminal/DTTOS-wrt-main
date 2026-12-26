@@ -1,7 +1,7 @@
 # DTTOS-wrt-main
 
 The shared source of DTTOS, the firmware with the Cortex web UI for routers
-with the EcoNet EN7528 chip. The OpenWrt base and patches, the packages, the
+with the EcoNet EN7528 chip, and now also the Airoha EN7523. The OpenWrt base and patches, the packages, the
 web UI version ([luci-cortex](https://github.com/dtechterminal/luci-cortex)
 pin) and the build live here. Each router has a small repository of its own
 with only what is different on it.
@@ -11,6 +11,7 @@ with only what is different on it.
 | Nokia G-2425G | [g2425g-openwrt](https://github.com/dtechterminal/g2425g-openwrt) | released |
 | DASAN H660GM-A | dttos-h660gm-a (private) | builds from here; not tested on a router |
 | Richerlink RH821GWV-DG (Hathway) | [dttos-rh821gwv-dg](https://github.com/dtechterminal/dttos-rh821gwv-dg) | runs on one router, fibre included; nothing released yet |
+| GX Group MT41P (Airoha EN7523) | dttos-mt41p (private) | being ported |
 
 **No firmware is published here.** Get it from your router's repository.
 
