@@ -80,6 +80,9 @@ ok 'd["network"]["wan"] == {".type":"interface",".index":0,"device":"br-wan","pr
 ok 'd["network"]["voip"]["device"] == "pon0.4052" and d["network"]["voip"]["ip4table"] == "5052"' "bridge mode: the voice VLAN still set up"
 ok 'not any(s.get("direction") == "upstream" for s in d["igmpproxy"].values()) and "isp_iptv_mcast" not in d["firewall"]' "bridge mode: no IGMP proxy for the bridged VLAN"
 ok 'any("bridge mode" in n for n in a["notes"]) and any("passes the bridge" in n for n in a["notes"])' "bridge mode: the reasons are noted"
+# only the Internet VLAN of a LAN port bridged: the same
+run '{"network":{'"$BRW"',"brv":{".type":"device",".index":1,"type":"8021q","ifname":"lan1","vid":"4051","name":"lan1.4051"},"brw":{".type":"device",".index":2,"type":"bridge","name":"br-wan","ports":["lan1.4051","pon0.4051"]}},'"$FW"','"$TATA"'}'
+ok 'd["network"]["wan"]["proto"] == "none" and d["network"]["wan"]["device"] == "br-wan" and "isp_vlan_4051" not in d["network"] and d["network"]["voip"]["device"] == "pon0.4052"' "bridge mode on a VLAN of the LAN port: WAN unchanged, voice VLAN set up"
 run '{"network":{'"$BRW"',"brw":{".type":"device",".index":1,"type":"bridge","name":"br-wan","ports":["lan4","eth1"]}},'"$FW"','"$TATA"'}'
 ok '"voip" not in d["network"] and any("without a port on the fibre" in n for n in a["notes"])' "bridge mode without the fibre: nothing written"
 
