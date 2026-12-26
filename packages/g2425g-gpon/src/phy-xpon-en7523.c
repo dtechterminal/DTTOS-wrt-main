@@ -41,6 +41,12 @@
 
 #define EN7523_TDCSET2			0x2
 
+/*
+ * 0x860 has the name GPIO_SSR in the stock kernel, so it is a register of the
+ * pins (likely who shares them). Stock clears bit 10 there, and so do we.
+ */
+#define EN7523_SCU_GPIO_SSR		ECONET_SCU_PHY_CTRL0
+
 /* chip SCU, only read */
 #define EN7523_CHIP_SCU_STRAP		0x254
 #define  EN7523_STRAP_XTAL_25M		BIT(19)	/* 0: 40 MHz */
@@ -120,6 +126,16 @@ static int en7523_mode_config(struct airoha_xpon_phy *priv)
 	return 0;
 }
 
+/* Fails on what a dead register gives: that must never be written back. */
+static int en7523_scu_read(struct airoha_xpon_phy *priv, u32 reg, u32 *val)
+{
+	int ret = regmap_read(priv->scu, reg, val);
+
+	if (!ret && (*val == 0xdeadbeef || *val == ~0U))
+		ret = dev_err_probe(priv->dev, -EIO, "SCU %#x reads %#x: refusing\n", reg, *val);
+	return ret;
+}
+
 /*
  * What stock does between the PHY reset and phy_fw_ready(1): the end of
  * pon_phy_scu_reset_init(), with the mode set before and once more after it.
@@ -131,6 +147,12 @@ static int en7523_configure(struct airoha_xpon_phy *priv)
 
 	if (priv->submode != AIROHA_XPON_PHY_SUBMODE_GPON)
 		return dev_err_probe(priv->dev, -EOPNOTSUPP, "only GPON is supported\n");
+
+	/* before anything is written */
+	ret = en7523_scu_read(priv, ECONET_SCU_PHY_CTRL1, &val);
+	ret = ret ?: en7523_scu_read(priv, EN7523_SCU_GPIO_SSR, &val);
+	if (ret)
+		return ret;
 
 	/* the core puts it back at power-off */
 	if (!priv->wan_conf_saved &&
@@ -149,8 +171,10 @@ static int en7523_configure(struct airoha_xpon_phy *priv)
 	airoha_xpon_phy_write(priv, XPON_PHYSET3, val);
 	airoha_xpon_phy_rmw(priv, XPON_PHYSET3, BIT(2), 0);
 
-	ret = regmap_clear_bits(priv->scu, ECONET_SCU_PHY_CTRL1, ECONET_SCU_PHY_CTRL1_DIS);
-	ret = ret ?: regmap_clear_bits(priv->scu, ECONET_SCU_PHY_CTRL0, ECONET_SCU_PHY_CTRL0_DIS);
+	ret = en7523_scu_read(priv, ECONET_SCU_PHY_CTRL1, &val);
+	ret = ret ?: regmap_write(priv->scu, ECONET_SCU_PHY_CTRL1, val & ~ECONET_SCU_PHY_CTRL1_DIS);
+	ret = ret ?: en7523_scu_read(priv, EN7523_SCU_GPIO_SSR, &val);
+	ret = ret ?: regmap_write(priv->scu, EN7523_SCU_GPIO_SSR, val & ~ECONET_SCU_PHY_CTRL0_DIS);
 	if (ret)
 		return ret;
 
@@ -203,6 +227,7 @@ static const struct airoha_xpon_phy_soc_data en7523_xpon_phy_data = {
 	.num_regs = ARRAY_SIZE(en7523_phy_regs),
 	.ro_regs = en7523_phy_ro_regs,
 	.num_ro_regs = ARRAY_SIZE(en7523_phy_ro_regs),
+	.retry_any_state = true,
 	.probe = en7523_probe,
 	.configure = en7523_configure,
 };
