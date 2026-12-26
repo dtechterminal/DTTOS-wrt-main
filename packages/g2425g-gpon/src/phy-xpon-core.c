@@ -793,11 +793,12 @@ static void airoha_xpon_phy_ready_work(struct work_struct *work)
 		}
 
 		/*
-		 * Match vendor phy_ready_recover_expires(): while the receiver is
-		 * in state 2 and LOS is deasserted, pulse the RX PLL/counter reset.
+		 * Pulse the RX PLL/counter reset while LOS is deasserted. The MT41P's
+		 * stock phy_ready_recover_expires() (EN7523) does so in every state
+		 * that is not ready; the EN7528 here only in state 2.
 		 * With LOS asserted, leave the PHY powered and simply wait.
 		 */
-		if (state == XPON_PHYSTA1_SYNCING &&
+		if ((priv->soc->retry_any_state || state == XPON_PHYSTA1_SYNCING) &&
 		    !airoha_xpon_phy_los(priv)) {
 			if (priv->soc->reset_rx) {
 				priv->soc->reset_rx(priv);

@@ -39,6 +39,10 @@ static int nev;
 static struct { u32 a, v; } reg[1000];
 static int nreg, state;
 static bool en7523, fe_tx, verbose;
+static u32 dying;			/* this register gives nonsense after so many reads */
+static int reads_left;
+static u32 fifo[12];			/* the MAC's downstream messages */
+static int fifo_at, fifo_n;
 static u32 stock_off[200];
 static int nstock;
 static char last_log[400];
@@ -59,6 +63,8 @@ static u32 start_value(u32 a)
 
 	if (a == CHIP_SCU + 0x254)
 		v |= BIT(19);
+	if (en7523 && v == ~0U && (a == SCU + 0x860 || a == SCU + 0x92c))
+		v >>= 1;	/* all ones there is a failed read */
 	return v;
 }
 
@@ -100,12 +106,21 @@ u32 readl(const void *p)
 	u32 a = (uintptr_t)p;
 
 	bus(a);
+	if (a == dying && reads_left-- <= 0)
+		return 0xdeadbeef;
+	if (fifo_at < fifo_n && a == GMAC + 0x058)
+		return fifo_n - fifo_at;
+	if (fifo_at < fifo_n && a == GMAC + 0x05c)
+		return fifo[fifo_at++];
 	return *cell(a);
 }
 
 static void put(u32 a, u32 v)
 {
 	add('W', a, v);
+	/* 0x860 is GPIO_SSR, a register of the pins: stock's bit and no other */
+	if (en7523 && (a == SCU + 0x860 || a == SCU + 0x92c))
+		CHECK(!((*cell(a) ^ v) & ~(a == SCU + 0x860 ? BIT(10) : BIT(2))));
 	if (a == GMAC + 0x008)			/* interrupt status: write 1 to clear */
 		*cell(a) &= ~v;
 	else
@@ -306,12 +321,14 @@ static void boot(const char *name, bool airoha, int start)
 	unbind(0);
 	while (nmem)
 		free(mem[--nmem]);
-	nreg = nev = 0;
+	nreg = nev = fifo_at = fifo_n = 0;
+	dying = 0;
 	state = start;
 	en7523 = airoha;
 	fe_tx = false;
 	jiffies = 1000;
 	mac = true;
+	rx_sd_inv = -1;
 	last_log[0] = 0;
 	phy_np.props = airoha ? mt41p_phy_props : nokia_phy_props;
 	mon_np.props = mon_props;
@@ -387,7 +404,10 @@ static void no_transmit(void)
 			CHECK(a != GMAC + 0x0b4 || !v);
 			CHECK(a != GMAC + 0x048 && a != GMAC + 0x04c && a != GMAC + 0x050);
 		} else if (a < PHY || a >= PHY + 0x5000) {
-			/* so no pin, and no pin group */
+			/*
+			 * No pin's level or direction, no pin group, no PWM. The one
+			 * register of the pins is 0x860, see put().
+			 */
 			for (k = 0; k < ARRAY_SIZE(scu_ok) && scu_ok[k] != a; k++)
 				;
 			CHECK(k < ARRAY_SIZE(scu_ok));
@@ -606,10 +626,125 @@ static void monitor(void)
 	CHECK(rxmon_mac_start(platform_get_drvdata(&mon_dev)) == -EIO);
 	CHECK(writes(GMAC, GMAC + 0x1000) == n);
 	*cell(SCU + 0x70) = 0;
+
+	boot("activation state", true, 0);
+	CHECK(!start_monitor());
+	nev = 0;
+	CHECK(rxmon_set_activation(platform_get_drvdata(&mon_dev), ONU_O3) == -EPERM && !nev);
+	CHECK(!rxmon_set_activation(platform_get_drvdata(&mon_dev), ONU_O2) && nev == 1);
+}
+
+/* the PHY's state (0x130 bits 20:18) and its LOS (0x5e0 bit 0); the bits beside
+ * them are noise */
+static void phy_says(u32 phy_state, bool los, u32 noise)
+{
+	*cell(PHY + 0x130) = phy_state << 18 | (noise & ~GENMASK(20, 18));
+	*cell(PHY + 0x5e0) = los | (noise & ~BIT(0));
+}
+
+static void receiving(void)
+{
+	struct airoha_xpon_phy *priv;
+	int chip, noise, los, n;
+	bool again;
+	u32 s;
+
+	boot("state and signal", true, 0);
+	CHECK(!start_monitor());
+	for (noise = 0; noise >= -1; noise--)
+		for (los = 0; los < 2; los++)
+			for (s = 0; s < 8; s++) {
+				phy_says(s, los, noise);
+				poll(1);
+				CHECK(!strcmp(status("phy_ready"), s == 6 ? "1" : "0"));
+				CHECK(!strcmp(status("phy_los"), los ? "1" : "0"));
+				CHECK(!strcmp(status("sync"), s == 6 && !los ? "1" : "0"));
+			}
+
+	/* made-up messages: the ONU's number is the top byte, then the type */
+	boot("messages", true, 0);
+	CHECK(!start_monitor());
+	phy_says(6, false, 0);
+	poll(1);
+	memcpy(fifo, (const u32[]){ 0x2a0b1122, 0x33445566, 0x778899aa,
+				    0xff012003, 0x04aaab59, 0x83201234 }, sizeof(u32) * 6);
+	fifo_n = 6;
+	poll(1);
+	CHECK(fifo_at == 6);
+	CHECK(!strcmp(status("ploam_total"), "2") && !strcmp(status("ploam_broadcast"), "1"));
+	CHECK(!strcmp(status("ploam_other_onu"), "1") && !strcmp(status("ploam_no_message"), "1"));
+	CHECK(!strcmp(status("ploam_upstream_overhead"), "1") && !strcmp(status("uo_guard_bits"), "32"));
+	CHECK(!strcmp(status("uo_delimiter"), "0xab5983") && !strcmp(status("uo_pre_assigned_delay"), "4660"));
+	/* a real ONU would answer now */
+	poll(2);
+	CHECK(!strcmp(status("onu_state"), "O3") && !strcmp(status("mac_state"), "O2"));
+	no_transmit();
+
+	/* another try for a PHY that is not ready: the EN7528 only in state 2 */
+	for (chip = 0; chip < 2; chip++) {
+		boot(chip ? "retry" : "retry, EN7528", chip, 0);
+		CHECK(!start_monitor());
+		priv = phy_get_drvdata(&the_phy);
+		for (los = 0; los < 2; los++)
+			for (s = 0; s < 8; s++) {
+				phy_says(s, los, 0);
+				*cell(PHY + 0x108) = 0x1234;
+				nev = 0;
+				priv->ready_work.fn(&priv->ready_work.work);
+				again = !los && (chip ? s != 6 : s == 2);
+				n = writes(PHY + 0x108, PHY + 0x10c);
+				CHECK(n == (again ? 2 : 0) && writes(0, ~0U) == n);
+				CHECK(*cell(PHY + 0x108) == 0x1234);
+				CHECK(!again || ev[0].v == (0x1234 | BIT(31) | BIT(27)));
+			}
+	}
+}
+
+/* rx_sd_inv=0 turns the wire "there is light" round and nothing else */
+static void signal_wire(void)
+{
+	static struct { u32 a, v; } before[ARRAY_SIZE(reg)];
+	int i, n, seen = 0;
+
+	boot("signal wire, as the board says", true, 0);
+	CHECK(!start_monitor());
+	memcpy(before, reg, sizeof(before));
+	n = nreg;
+	boot("signal wire, turned round", true, 0);
+	rx_sd_inv = 0;
+	CHECK(!start_monitor());
+	CHECK(nreg == n);
+	for (i = 0; i < n; i++) {
+		u32 want = before[i].a == PHY + 0x138 ? BIT(6) : before[i].a == PHY + 0x4100 ? BIT(29) : 0;
+
+		CHECK(reg[i].a == before[i].a && (reg[i].v ^ before[i].v) == want);
+		seen += !!want;
+	}
+	CHECK(seen == 2);
+	no_transmit();
 }
 
 static void refusals(void)
 {
+	static const u32 scu[] = { SCU + 0x860, SCU + 0x92c }, dead[] = { 0xdeadbeef, ~0U };
+	int i;
+
+	/* what a dead register gives is never written back */
+	for (i = 0; i < 4; i++) {
+		boot("a dead SCU register", true, 0);
+		*cell(scu[i / 2]) = dead[i % 2];
+		CHECK(!airoha_xpon_phy_probe(&phy_dev) && !phy_init(&the_phy));
+		nev = 0;
+		CHECK(phy_power_on(&the_phy) == -EIO && !nev);
+		CHECK(start_monitor() == -EIO && !writes(GMAC, GMAC + 0x1000));
+	}
+	for (i = 0; i < 2; i++) {
+		boot("an SCU register that dies on the way", true, 0);
+		dying = scu[i];
+		reads_left = 1;
+		CHECK(start_monitor() == -EIO && !writes(scu[i], scu[i] + 4));
+	}
+
 	boot("40 MHz crystal", true, 0);
 	*cell(CHIP_SCU + 0x254) = 0;
 	CHECK(airoha_xpon_phy_probe(&phy_dev) == -EOPNOTSUPP && !nev);
@@ -704,6 +839,8 @@ int main(int argc, char **argv)
 	for (start = 0; start < 3; start++)
 		phy_only(start);
 	monitor();
+	receiving();
+	signal_wire();
 	refusals();
 	boot("", true, 0);
 	if (failures)
