@@ -1,8 +1,22 @@
+diff --git a/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/set/internet.js b/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/set/internet.js
+index c6102f5..531dbe8 100644
+--- a/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/set/internet.js
++++ b/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/set/internet.js
+@@ -504,7 +504,8 @@ return view.extend({
+ 			[ 'off', _('Off') ],
+ 			[ 'software', _('Software'), !swOk && cur != 'software' ],
+ 			[ 'hardware', _('Hardware'), !hwOk && cur != 'hardware' ]
+-		], { help: hwOk ? _('Hardware: the packet engine forwards Ethernet flows by itself. Flows it cannot carry, such as WiFi, stay on the software path.') : hwWhy });
++		], { help: !hwOk ? hwWhy : _('Hardware: the packet engine forwards Ethernet flows by itself. Flows it cannot carry, such as WiFi, stay on the software path.') +
++			(st.hardware_counts === false ? ' ' + _('On this router the usage figures per device and application do not include what the hardware forwards.') : '') });
+ 
+ 		if (st)
+ 			f.text(_('Offloaded Now'), st.flows.hardware ?
 diff --git a/packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-hw.uc b/packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-hw.uc
-index 17c0b10..ad152db 100644
+index 17c0b10..63f2b13 100644
 --- a/packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-hw.uc
 +++ b/packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-hw.uc
-@@ -25,9 +25,10 @@
+@@ -25,9 +25,12 @@
  //                    flows: { total, software, hardware } }
  //     software: the kernel has the nftables flowtable (kmod-nft-offload);
  //     hardware: the frame engine's PPE is up (econet_eth loaded with
@@ -12,11 +26,13 @@ index 17c0b10..ad152db 100644
 +//               en75_ppe=1, airoha_eth with ppe=1), so a flowtable with
 +//               "flags offload" can bind flows in hardware;
 +//               hardware_driver: the driver has a PPE at all (the
-+//               parameter exists);
++//               parameter exists); hardware_counts: it counts the bytes of
++//               each connection (the EN7523 does not, so usage figures per
++//               device and application miss what goes through hardware);
  //     flows:    conntrack entries now, and how many are [OFFLOAD] (software
  //               flowtable) or [HW_OFFLOAD] (PPE).
  //
-@@ -81,7 +82,8 @@ const FXS_BIND = {
+@@ -81,7 +84,8 @@ const FXS_BIND = {
  	slic: [ '/sys/bus/spi/drivers/duslicxs', 'spi' ],
  	dxs: [ '/sys/bus/platform/drivers/en75xx-dxs-fxs', 'dxs-fxs' ]
  };
@@ -26,7 +42,7 @@ index 17c0b10..ad152db 100644
  const CT_MAX_LINES = 65536;	/* nf_conntrack_max on a 256 MB box is 16384 */
  
  /* a shell NAME=value file -> { NAME: value } (double quotes dropped) */
-@@ -284,7 +286,7 @@ const methods = {
+@@ -284,11 +288,12 @@ const methods = {
  
  	offload: {
  		call: function() {
@@ -35,6 +51,11 @@ index 17c0b10..ad152db 100644
  			const out = {
  				software: !!(access('/sys/module/nf_flow_table') || access('/sys/module/nft_flow_offload')),
  				hardware: ppe == 'Y' || ppe == '1',
+ 				hardware_driver: ppe != '',
++				hardware_counts: !!access(PPE_PARAMS[0]),
+ 				flows: { total: +trim(readfile('/proc/sys/net/netfilter/nf_conntrack_count') ?? '0') || 0, software: 0, hardware: 0 }
+ 			};
+ 			const ct = open('/proc/net/nf_conntrack', 'r');
 diff --git a/packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-setup.uc b/packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-setup.uc
 index f854e96..9a61fd2 100644
 --- a/packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-setup.uc
