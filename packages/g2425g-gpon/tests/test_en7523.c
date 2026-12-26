@@ -7,9 +7,12 @@
  *  - that no transmitter register is written, nothing touches the pins, and no
  *    register is used that stock does not use or that hangs the bus;
  *  - that the monitor does not start, or stops, when the pin that holds the
- *    laser off is not held;
- *  - that the EN7528 writes are what they were (expected/en7528-rx.trace).
- * usage: test-en7523 DIR | test-en7523 --en7528 (prints that trace)
+ *    laser off is not held, each condition on its own, or a burst is counted;
+ *  - that it reads the state, the signal and the messages right, and when the
+ *    PHY gets another try;
+ *  - that the EN7528 writes are what they were (expected/en7528-*.trace).
+ * usage: test-en7523 DIR | test-en7523 --en7528 | --en7528-phy (print those
+ * traces, with and without the MAC)
  */
 #include <stdarg.h>
 #include "kstub.h"
@@ -347,7 +350,7 @@ static void boot(const char *name, bool airoha, int start)
 	};
 	pin(airoha ? 16 : 21, true, true);
 	if (airoha)
-		*cell(PINMUX) = 0;
+		*cell(PINMUX) = *cell(GPIO + 0x68) = 0;
 }
 
 static void poll(int n)
@@ -531,12 +534,16 @@ static int start_monitor(void)
 
 static void monitor(void)
 {
-	static const struct { const char *name; int n; bool out, high, group, fe_tx; } bad[] = {
-		{ "pin low", 16, true, false, false, false },
-		{ "pin is an input", 16, false, true, false, false },
-		{ "only the Nokia's pin", 21, true, true, false, false },
-		{ "pin group on", 16, true, true, true, false },
-		{ "optics transmit", 16, true, true, false, true },
+	/* one thing is wrong, all bits beside it are set */
+	static const struct { const char *name; u32 a, v; bool fe_tx; } bad[] = {
+		{ "the pin is an input", GPIO + 0x20, ~3U },
+		{ "the pin's direction is 2", GPIO + 0x20, ~1U },
+		{ "the pin's direction is 3", GPIO + 0x20, ~0U },
+		{ "the pin's output is off", GPIO + 0x14, ~BIT(16) },
+		{ "the pin is low", GPIO + 0x04, ~BIT(16) },
+		{ "the pin group is on", PINMUX, BIT(0) },
+		{ "the PWM has the pin", GPIO + 0x68, BIT(0) },
+		{ "the optics transmit", 0, 0, true },
 	};
 	static const struct { u32 a, v; const char *why; } sign[] = {
 		{ PHY + 0x434, 1, "an upstream burst/frame counter moved" },
@@ -549,6 +556,7 @@ static void monitor(void)
 		{ GMAC + 0x0bc, 3, "MAC activation state left O1/O2" },
 		{ GMAC + 0x160, 0x00000101, "an MBI or MPI TX stop bit was cleared" },
 		{ GMAC + 0x160, 0x01000001, "an MBI or MPI TX stop bit was cleared" },
+		{ GMAC + 0x160, 0x01000100, "an MBI or MPI TX stop bit was cleared" },
 	};
 	unsigned int i;
 	int n;
@@ -556,12 +564,38 @@ static void monitor(void)
 	boot("monitor, PHY only", true, 0);
 	mac = false;
 	*cell(MAC_RST) = BIT(31);
+	*cell(PHY + 0x434) = 7;			/* not from now: that is no burst */
+	*cell(PHY + 0x438) = 9;
 	CHECK(!start_monitor());
+	CHECK(*cell(PHY + 0x424) & BIT(3));	/* the PHY counts what is sent */
 	poll(4);
 	CHECK(!writes(GMAC, GMAC + 0x1000) && !writes(MAC_RST, MAC_RST + 4));
 	CHECK(!strcmp(status("tx_disable_gpio"), "asserted") && !strcmp(status("mac_state"), "off"));
-	CHECK(!strcmp(status("halted"), "0"));
+	CHECK(!strcmp(status("halted"), "0") && !strcmp(status("us_phy_bursts"), "0"));
 	no_transmit();
+
+	/* a burst is noticed without the MAC, too */
+	for (i = 0; i < 2; i++) {
+		boot("monitor, PHY only, a burst", true, 0);
+		mac = false;
+		*cell(MAC_RST) = BIT(31);
+		CHECK(!start_monitor());
+		poll(2);
+		++*cell(PHY + 0x434 + 4 * i);
+		poll(1);
+		CHECK(!strcmp(status("halt_reason"), sign[i].why));
+		CHECK(!strcmp(status(i ? "us_phy_bursts" : "us_phy_frames"), "1"));
+		CHECK(!(*cell(PHY + 0x104) & 1) && !writes(GMAC, GMAC + 0x1000));
+	}
+
+	/* what other pins do is not our business */
+	boot("other pins", true, 0);
+	*cell(GPIO + 0x20) = ~2U;
+	*cell(GPIO + 0x14) = *cell(GPIO + 0x04) = ~0U;
+	*cell(GPIO + 0x68) = *cell(PINMUX) = ~1U;
+	CHECK(!start_monitor());
+	poll(2);
+	CHECK(!strcmp(status("halted"), "0"));
 
 	boot("monitor with MAC", true, 0);
 	*cell(MAC_RST) = BIT(31);		/* as after power-on */
@@ -580,8 +614,8 @@ static void monitor(void)
 	for (i = 0; i < ARRAY_SIZE(bad); i++) {
 		/* before the start: nothing at all is written */
 		boot(bad[i].name, true, 0);
-		pin(bad[i].n, bad[i].out, bad[i].high);
-		*cell(PINMUX) = bad[i].group;
+		if (bad[i].a)
+			*cell(bad[i].a) = bad[i].v;
 		fe_tx = bad[i].fe_tx;
 		CHECK(start_monitor() == -EPERM && !nev);
 
@@ -589,18 +623,18 @@ static void monitor(void)
 		boot(bad[i].name, true, 0);
 		CHECK(!start_monitor());
 		poll(2);
-		pin(bad[i].n, bad[i].out, bad[i].high);
-		*cell(PINMUX) = bad[i].group;
+		if (bad[i].a)
+			*cell(bad[i].a) = bad[i].v;
 		fe_tx = bad[i].fe_tx;
 		poll(2);
 		CHECK(!strcmp(status("halted"), "1") && !strcmp(status("mac_state"), "off"));
 		CHECK(strstr(status("halt_reason"), bad[i].fe_tx ? "optics report TX" :
-			     bad[i].group ? "GPIO16 TX_DISABLE is not an output driven high (pin group" :
+			     bad[i].a == PINMUX ? "GPIO16 TX_DISABLE is not an output driven high (pin group" :
 					    "GPIO16 TX_DISABLE is not an output driven high"));
 		CHECK(*cell(GMAC + 0x0bc) == 1 && !(*cell(PHY + 0x104) & 1));
 		n = nev;
 		pin(16, true, true);
-		*cell(PINMUX) = 0;
+		*cell(PINMUX) = *cell(GPIO + 0x68) = 0;
 		fe_tx = false;
 		poll(4);
 		CHECK(nev == n);
@@ -801,13 +835,14 @@ static void lists(void)
 
 /* --- the EN7528, as before ------------------------------------------------------ */
 /* the Nokia's module, with a stop because GPIO 21 went low */
-static void print_en7528(void)
+static void print_en7528(bool with_mac)
 {
 	int start, i;
 
 	for (start = 0; start < 3; start++) {
 		printf("== start %d\n", start);
 		boot("EN7528", false, start);
+		mac = with_mac;
 		i = start_monitor();
 		if (!i) {
 			poll(4);
@@ -829,9 +864,9 @@ int main(int argc, char **argv)
 {
 	int start;
 
-	if (argc > 1 && !strcmp(argv[1], "--en7528")) {
+	if (argc > 1 && !strncmp(argv[1], "--en7528", 8)) {
 		verbose = argc > 2;
-		print_en7528();
+		print_en7528(strcmp(argv[1], "--en7528-phy"));
 		return failures != 0;
 	}
 	read_stock(argc > 1 ? argv[1] : ".");

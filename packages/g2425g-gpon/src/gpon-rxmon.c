@@ -22,15 +22,16 @@
  * state back to O1, MBI/MPI stopped, PHY powered off, no restart until the
  * module is reloaded):
  *  - the board's TX_DISABLE pin (1 = laser off; GPIO21 on the Nokia) must be
- *    an output driven high, and where the pin group "pon" holds that pin (the
- *    MT41P), the group must be off, so that the pin is still a GPIO;
+ *    an output driven high, and on the EN7523 (the MT41P) neither the pin group
+ *    "pon" nor the PWM may have it, so that it is still a GPIO;
  *  - the optics controller must report TX disabled (UX3320 A2 0x6e);
  *  - the MAC activation register must stay at O1 or O2;
  *  - the MBI RX/TX and MPI TX stop bits must stay set (only MPI RX, the
  *    downstream path into the MAC, is released);
  *  - the MAC and PHY upstream burst/GEM/frame counters must not move, and
  *    the MAC must not raise its "PLOAMu sent" / "Serial_Number_ONU sent"
- *    interrupt status bits.
+ *    interrupt status bits. With mac=0 the PHY's two counters are watched on
+ *    the EN7523 only.
  * The MAC block is only touched after the PHY driver has selected GPON in
  * SCU WAN_CONF: with any other WAN mode a MAC register access hangs the
  * bus (seen on the G-2425G, 2026-12-01).
@@ -103,13 +104,20 @@
 #define GPIO_DATA			0x004
 #define GPIO_OE				0x014
 #define GPIO_CTRL1			0x020	/* 2 bits per pin, pins 16..31 */
+#define  GPIO_CTRL_MASK			3u
+#define  GPIO_CTRL_OUTPUT		1u
+#define GPIO_PWM			0x068	/* 1 bit per pin, pins 16..31 */
 /* EN7523 pin groups (0x1fa20218) */
 #define PINMUX_PON			BIT(0)
 
 struct rxmon_board {
 	unsigned int txdis_pin;		/* 16..31, 1 = laser off */
 	u32 wan_mode_mask;		/* of SCU_WAN_CONF */
-	bool txdis_in_pon_group;	/* needs the "pinmux" reg entry */
+	/*
+	 * The pin group "pon" holds the pin: needs the "pinmux" reg entry. All
+	 * that can take the pin is looked at, and bursts are counted with mac=0.
+	 */
+	bool en7523;
 };
 
 #define RXMON_POLL_MS			20
@@ -128,7 +136,7 @@ struct rxmon {
 	void __iomem *mac;
 	void __iomem *scu;
 	void __iomem *gpio;
-	void __iomem *pinmux;		/* txdis_in_pon_group only */
+	void __iomem *pinmux;		/* EN7523 only */
 	struct reset_control *mac_reset;
 	struct phy *phy;
 	struct optical_frontend *fe;
@@ -214,13 +222,15 @@ static bool rxmon_pon_group_on(struct rxmon *rx)
 static bool rxmon_txdis_asserted(struct rxmon *rx)
 {
 	unsigned int pin = rx->board->txdis_pin;
-	u32 ctrl1 = readl(rx->gpio + GPIO_CTRL1);
+	u32 ctrl = (readl(rx->gpio + GPIO_CTRL1) >> (2 * (pin - 16))) & GPIO_CTRL_MASK;
 	u32 oe = readl(rx->gpio + GPIO_OE);
 	u32 data = readl(rx->gpio + GPIO_DATA);
 
-	if (rxmon_pon_group_on(rx))
+	if (rx->board->en7523 &&
+	    (rxmon_pon_group_on(rx) || ctrl != GPIO_CTRL_OUTPUT ||
+	     (readl(rx->gpio + GPIO_PWM) & BIT(pin - 16))))
 		return false;
-	return (ctrl1 & BIT(2 * (pin - 16))) && (oe & BIT(pin)) && (data & BIT(pin));
+	return (ctrl & GPIO_CTRL_OUTPUT) && (oe & BIT(pin)) && (data & BIT(pin));
 }
 
 static int rxmon_fe_check(struct rxmon *rx, bool *los)
@@ -240,13 +250,23 @@ static int rxmon_fe_check(struct rxmon *rx, bool *los)
 
 static void rxmon_read_tx_counters(struct rxmon *rx)
 {
-	rx->mac_tx_bst = mac_rd(rx, GPON_DBG_TX_BST_CNT);
-	rx->mac_tx_gem = mac_rd(rx, GPON_DBG_TX_GEM_CNT);
+	if (rx->mac_on) {
+		rx->mac_tx_bst = mac_rd(rx, GPON_DBG_TX_BST_CNT);
+		rx->mac_tx_gem = mac_rd(rx, GPON_DBG_TX_GEM_CNT);
+	}
 	if (airoha_xpon_phy_get_gpon_tx_counters(rx->phy, &rx->phy_tx_frames,
 						 &rx->phy_tx_bursts)) {
 		rx->phy_tx_frames = rx->base_phy_tx_frames;
 		rx->phy_tx_bursts = rx->base_phy_tx_bursts;
 	}
+}
+
+/* From here on the PHY's counters must not move. This also switches them on. */
+static void rxmon_base_phy_tx(struct rxmon *rx)
+{
+	if (airoha_xpon_phy_get_gpon_tx_counters(rx->phy, &rx->base_phy_tx_frames,
+						 &rx->base_phy_tx_bursts))
+		rx->base_phy_tx_frames = rx->base_phy_tx_bursts = 0;
 }
 
 /* Caller holds rx->lock. Stops everything; never restarts. */
@@ -295,23 +315,25 @@ static bool rxmon_interlocks(struct rxmon *rx, bool slow)
 			return false;
 		}
 	}
-	if (!rx->mac_on)
+	if (!rx->mac_on && !rx->board->en7523)
 		return true;
 
-	if ((mac_rd(rx, GPON_MBI_MPI_STOP) & MBI_MPI_STOP_HELD) != MBI_MPI_STOP_HELD) {
-		rxmon_halt(rx, "an MBI or MPI TX stop bit was cleared");
-		return false;
-	}
-	act = mac_rd(rx, GPON_ACTIVATION_ST) & ACTIVATION_MASK;
-	if (act != ONU_O1 && act != ONU_O2) {
-		rxmon_halt(rx, "MAC activation state left O1/O2");
-		return false;
-	}
-	st = mac_rd(rx, GPON_INT_STATUS);
-	rx->int_seen |= st;
-	if (st & INT_UPSTREAM_MASK) {
-		rxmon_halt(rx, "MAC raised an upstream-sent status bit");
-		return false;
+	if (rx->mac_on) {
+		if ((mac_rd(rx, GPON_MBI_MPI_STOP) & MBI_MPI_STOP_HELD) != MBI_MPI_STOP_HELD) {
+			rxmon_halt(rx, "an MBI or MPI TX stop bit was cleared");
+			return false;
+		}
+		act = mac_rd(rx, GPON_ACTIVATION_ST) & ACTIVATION_MASK;
+		if (act != ONU_O1 && act != ONU_O2) {
+			rxmon_halt(rx, "MAC activation state left O1/O2");
+			return false;
+		}
+		st = mac_rd(rx, GPON_INT_STATUS);
+		rx->int_seen |= st;
+		if (st & INT_UPSTREAM_MASK) {
+			rxmon_halt(rx, "MAC raised an upstream-sent status bit");
+			return false;
+		}
 	}
 	rxmon_read_tx_counters(rx);
 	if (rx->mac_tx_bst != rx->base_mac_tx_bst ||
@@ -487,9 +509,7 @@ static int rxmon_mac_start(struct rxmon *rx)
 
 	rx->base_mac_tx_bst = mac_rd(rx, GPON_DBG_TX_BST_CNT);
 	rx->base_mac_tx_gem = mac_rd(rx, GPON_DBG_TX_GEM_CNT);
-	if (airoha_xpon_phy_get_gpon_tx_counters(rx->phy, &rx->base_phy_tx_frames,
-						 &rx->base_phy_tx_bursts))
-		rx->base_phy_tx_frames = rx->base_phy_tx_bursts = 0;
+	rxmon_base_phy_tx(rx);
 
 	/* Drop whatever the FIFO collected before we looked. */
 	for (i = 0; i < 256 && (mac_rd(rx, GPON_PLOAMd_FIFO_STS) & PLOAMd_FIFO_USED_MASK); i++)
@@ -743,7 +763,7 @@ static int rxmon_probe(struct platform_device *pdev)
 	rx->gpio = rxmon_map(pdev, "gpio");
 	if (IS_ERR(rx->gpio))
 		return dev_err_probe(dev, PTR_ERR(rx->gpio), "gpio\n");
-	if (rx->board->txdis_in_pon_group) {
+	if (rx->board->en7523) {
 		rx->pinmux = rxmon_map(pdev, "pinmux");
 		if (IS_ERR(rx->pinmux))
 			return dev_err_probe(dev, PTR_ERR(rx->pinmux), "pinmux\n");
@@ -793,6 +813,8 @@ static int rxmon_probe(struct platform_device *pdev)
 		rx->phy_on = true;
 		if (mac)
 			ret = rxmon_mac_start(rx);
+		else if (rx->board->en7523)
+			rxmon_base_phy_tx(rx);
 	}
 	mutex_unlock(&rx->lock);
 	if (ret)
@@ -819,7 +841,7 @@ static const struct rxmon_board rxmon_g2425g = {
 static const struct rxmon_board rxmon_mt41p = {
 	.txdis_pin = 16,
 	.wan_mode_mask = GENMASK(7, 0),
-	.txdis_in_pon_group = true,
+	.en7523 = true,
 };
 
 static const struct of_device_id rxmon_of_match[] = {
