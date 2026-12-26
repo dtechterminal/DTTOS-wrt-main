@@ -1,0 +1,714 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Host test for the PON PHY and the receive monitor on the EN7523 (GX Group
+ * MT41P). It compiles the drivers' own sources against a fake chip and checks
+ *  - that the EN7523 set-up writes what the stock phy.ko writes, in its order
+ *    (expected/en7523-phy.trace), but for the omissions listed below;
+ *  - that no transmitter register is written, nothing touches the pins, and no
+ *    register is used that stock does not use or that hangs the bus;
+ *  - that the monitor does not start, or stops, when the pin that holds the
+ *    laser off is not held;
+ *  - that the EN7528 writes are what they were (expected/en7528-rx.trace).
+ * usage: test-en7523 DIR | test-en7523 --en7528 (prints that trace)
+ */
+#include <stdarg.h>
+#include "kstub.h"
+#include "../src/phy-xpon-core.c"
+#include "../src/phy-xpon-en7528.c"
+#include "../src/phy-xpon-en7523.c"
+#include "../src/gpon-rxmon.c"
+
+#define SCU		0x1fb00000u
+#define CHIP_SCU	0x1fa20000u
+#define PHY		0x1faf0000u
+#define GMAC		0x1fb64000u
+#define GPIO		0x1fbf0200u
+#define PINMUX		(CHIP_SCU + 0x218)
+#define PHY_RST		(SCU + 0x830)		/* bit 0 */
+#define MAC_RST		(SCU + 0x834)		/* bit 31 */
+
+static int checks, failures;
+static const char *cur = "";
+#define CHECK(c) do { checks++; if (!(c)) { failures++; \
+	printf("  FAIL %s:%d [%s] %s\n", __FILE__, __LINE__, cur, #c); } } while (0)
+
+/* --- the fake chip -------------------------------------------------------- */
+struct ev { char kind; u32 a, v; };	/* W address value, D microseconds */
+static struct ev ev[4000];
+static int nev;
+static struct { u32 a, v; } reg[1000];
+static int nreg, state;
+static bool en7523, fe_tx, verbose;
+static u32 stock_off[200];
+static int nstock;
+static char last_log[400];
+unsigned long jiffies;
+
+static struct ev *add(char kind, u32 a, u32 v)
+{
+	if (nev == ARRAY_SIZE(ev))
+		abort();
+	ev[nev] = (struct ev){ kind, a, v };
+	return &ev[nev++];
+}
+
+/* the same as start_value() in the MT41P repository's tests/fibre-stock.py */
+static u32 start_value(u32 a)
+{
+	u32 v = state == 0 ? 0 : state == 1 ? ~0U : (a * 0x9e3779b1u) ^ (a >> 3);
+
+	if (a == CHIP_SCU + 0x254)
+		v |= BIT(19);
+	return v;
+}
+
+static u32 *cell(u32 a)
+{
+	int i;
+
+	for (i = 0; i < nreg; i++)
+		if (reg[i].a == a)
+			return &reg[i].v;
+	if (nreg == ARRAY_SIZE(reg))
+		abort();
+	reg[nreg].a = a;
+	reg[nreg].v = start_value(a);
+	return &reg[nreg++].v;
+}
+
+/* what hangs the bus on the router must not happen here */
+static void bus(u32 a)
+{
+	int i;
+
+	if (!en7523)
+		return;
+	if (a >= PHY && a < PHY + 0x5000) {
+		for (i = 0; i < nstock && stock_off[i] != a - PHY; i++)
+			;
+		CHECK(i < nstock);			/* an offset stock uses */
+		CHECK(!(*cell(PHY_RST) & BIT(0)));	/* out of reset */
+	}
+	if (a >= GMAC && a < GMAC + 0x1000) {
+		CHECK(!(*cell(SCU + 0x70) & 0xff));	/* GPON is selected */
+		CHECK(!(*cell(MAC_RST) & BIT(31)));
+	}
+}
+
+u32 readl(const void *p)
+{
+	u32 a = (uintptr_t)p;
+
+	bus(a);
+	return *cell(a);
+}
+
+static void put(u32 a, u32 v)
+{
+	add('W', a, v);
+	if (a == GMAC + 0x008)			/* interrupt status: write 1 to clear */
+		*cell(a) &= ~v;
+	else
+		*cell(a) = v;
+}
+
+void writel(u32 v, void *p)
+{
+	bus((uintptr_t)p);
+	put((uintptr_t)p, v);
+}
+
+void delay_us(unsigned int us) { add('D', 0, us); }
+
+void klog(const char *fmt, ...)
+{
+	va_list ap;
+
+	va_start(ap, fmt);
+	vsnprintf(last_log, sizeof(last_log), fmt, ap);
+	va_end(ap);
+	if (verbose)
+		printf("L %s", last_log);
+}
+
+/* --- the reset controller, the optics, the PHY framework -------------------- */
+struct reset_control { u32 a, bit; };
+static struct reset_control phy_rst = { PHY_RST, BIT(0) }, mac_rst = { MAC_RST, BIT(31) };
+
+int reset_control_assert(struct reset_control *r)
+{
+	if (r)
+		put(r->a, *cell(r->a) | r->bit);
+	return 0;
+}
+
+int reset_control_deassert(struct reset_control *r)
+{
+	if (r)
+		put(r->a, *cell(r->a) & ~r->bit);
+	return 0;
+}
+
+struct reset_control *devm_reset_control_get_optional_exclusive(struct device *dev, const char *id)
+{
+	(void)dev;
+	return !en7523 ? NULL : !strcmp(id, "phy") ? &phy_rst : !strcmp(id, "mac") ? &mac_rst : NULL;
+}
+
+struct optical_frontend { int x; };
+static struct optical_frontend fe;
+
+struct optical_frontend *devm_optical_frontend_get_optional(struct device *dev, const char *name)
+{
+	(void)dev, (void)name;
+	return &fe;
+}
+
+int optical_frontend_get_state(struct optical_frontend *f, struct optical_frontend_state *st)
+{
+	(void)f;
+	st->valid = OPTICAL_FRONTEND_STATE_F_TX_ENABLED | OPTICAL_FRONTEND_STATE_F_RX_LOS;
+	st->tx_enabled = fe_tx;
+	st->rx_los = true;
+	return 0;
+}
+
+static struct phy the_phy;
+
+struct phy *devm_phy_create(struct device *dev, void *np, const struct phy_ops *ops)
+{
+	(void)dev, (void)np;
+	the_phy = (struct phy){ .ops = ops };
+	return &the_phy;
+}
+
+struct phy *devm_phy_get(struct device *dev, const char *name)
+{
+	(void)dev, (void)name;
+	return &the_phy;
+}
+
+/* no pin may be asked for: the laser's belongs to the board's gpio-hog */
+struct gpio_desc *devm_gpiod_get_optional(struct device *dev, const char *id, int flags)
+{
+	(void)dev, (void)id, (void)flags;
+	return NULL;
+}
+
+void gpiod_set_value_cansleep(struct gpio_desc *g, int v) { (void)g, (void)v; CHECK(!"a pin was set"); }
+
+struct pinctrl *devm_pinctrl_get(struct device *dev)
+{
+	(void)dev;
+	CHECK(!"pinctrl was asked for");
+	return ERR_PTR(-ENODEV);
+}
+
+struct pinctrl_state *pinctrl_lookup_state(struct pinctrl *p, const char *name)
+{
+	(void)p, (void)name;
+	return ERR_PTR(-ENODEV);
+}
+
+int pinctrl_select_state(struct pinctrl *p, struct pinctrl_state *s)
+{
+	(void)p, (void)s;
+	return -ENODEV;
+}
+
+/* --- devices ---------------------------------------------------------------- */
+static struct { void (*fn)(void *); void *data; } acts[2][8];
+static int nacts[2];
+static void *mem[8];
+static int nmem;
+
+void *devm_alloc(size_t n) { return mem[nmem++] = calloc(1, n); }
+
+static struct platform_device phy_dev, mon_dev;
+
+int devm_add_action_or_reset(struct device *dev, void (*fn)(void *), void *data)
+{
+	int d = dev == &mon_dev.dev;
+
+	acts[d][nacts[d]].fn = fn;
+	acts[d][nacts[d]++].data = data;
+	return 0;
+}
+
+static void unbind(int d)
+{
+	while (nacts[d]) {
+		nacts[d]--;
+		acts[d][nacts[d]].fn(acts[d][nacts[d]].data);
+	}
+}
+
+struct resource *platform_get_resource(struct platform_device *p, int type, int n)
+{
+	(void)type;
+	return n < p->nres ? &p->res[n] : NULL;
+}
+
+struct resource *platform_get_resource_byname(struct platform_device *p, int type, const char *name)
+{
+	int i;
+
+	(void)type;
+	for (i = 0; i < p->nres; i++)
+		if (!strcmp(p->res[i].name, name))
+			return &p->res[i];
+	return NULL;
+}
+
+bool of_property_present(const struct device_node *np, const char *name)
+{
+	const char *const *p;
+
+	for (p = np->props; *p; p++)
+		if (!strcmp(*p, name))
+			return true;
+	return false;
+}
+
+static const void *match(const struct of_device_id *id, const char *compatible)
+{
+	while (id->compatible && strcmp(id->compatible, compatible))
+		id++;
+	return id->data;
+}
+
+/* the nodes of the two routers (mt41p: that repository's fibre patch) */
+static struct resource mt41p_phy_res[] = {
+	{ "pcs", PHY, 0x5000 }, { "scu", SCU, 0x1000 }, { "chip-scu", CHIP_SCU, 0x400 },
+};
+static struct resource mon_res[] = {
+	{ "mac", GMAC, 0x1000 }, { "scu", SCU, 0x1000 }, { "gpio", GPIO, 0x80 }, { "pinmux", PINMUX, 4 },
+};
+static struct resource nokia_phy_res[] = { { "pcs", PHY, 0x600 }, { "scu", SCU, 0x1000 } };
+static const char *const mt41p_phy_props[] = { "airoha,rx-sd-inverted", NULL };
+static const char *const nokia_phy_props[] = { NULL };
+static const char *const mon_props[] = { "optical-frontends", NULL };
+
+static void pin(int n, bool out, bool high)
+{
+	*cell(GPIO + 0x20) = out ? BIT(2 * (n - 16)) : 0;
+	*cell(GPIO + 0x14) = BIT(n);
+	*cell(GPIO + 0x04) = high ? BIT(n) : 0;
+}
+
+static void boot(const char *name, bool airoha, int start)
+{
+	static struct device_node phy_np, mon_np;
+	static struct device_driver drv;
+
+	cur = name;
+	unbind(1);
+	unbind(0);
+	while (nmem)
+		free(mem[--nmem]);
+	nreg = nev = 0;
+	state = start;
+	en7523 = airoha;
+	fe_tx = false;
+	jiffies = 1000;
+	mac = true;
+	last_log[0] = 0;
+	phy_np.props = airoha ? mt41p_phy_props : nokia_phy_props;
+	mon_np.props = mon_props;
+	phy_dev = (struct platform_device){
+		.dev = { .of_node = &phy_np, .driver = &drv,
+			 .match_data = airoha ? match(en7523_xpon_phy_of_match, "airoha,en7523-xpon-phy") :
+						match(en7528_xpon_phy_of_match, "airoha,en7528-xpon-phy") },
+		.res = airoha ? mt41p_phy_res : nokia_phy_res,
+		.nres = airoha ? ARRAY_SIZE(mt41p_phy_res) : ARRAY_SIZE(nokia_phy_res),
+	};
+	mon_dev = (struct platform_device){
+		.dev = { .of_node = &mon_np, .driver = &drv,
+			 .match_data = match(rxmon_of_match, airoha ? "gxgroup,mt41p-gpon-rxmon" :
+								      "nokia,g2425g-gpon-rxmon") },
+		.res = mon_res, .nres = airoha ? 4 : 3,
+	};
+	pin(airoha ? 16 : 21, true, true);
+	if (airoha)
+		*cell(PINMUX) = 0;
+}
+
+static void poll(int n)
+{
+	struct rxmon *rx = platform_get_drvdata(&mon_dev);
+
+	while (n--) {
+		jiffies += 60;		/* over half a second: every other one is a slow one */
+		if (rx->poll.work.pending) {
+			rx->poll.work.pending = 0;
+			rx->poll.fn(&rx->poll.work);
+		}
+	}
+}
+
+static const char *status(const char *key)
+{
+	static char buf[8192], val[100];
+	char *p;
+
+	status_show(&mon_dev.dev, NULL, buf);
+	for (p = buf; p; p = strchr(p, '\n')) {
+		p += *p == '\n';
+		if (!strncmp(p, key, strlen(key)) && p[strlen(key)] == '=')
+			return sscanf(p + strlen(key) + 1, "%99[^\n]", val) == 1 ? val : "";
+	}
+	return "(none)";
+}
+
+/* --- what must never happen, whatever ran ------------------------------------ */
+/* the transmitter's PHY registers; 0x408 and 0x424 are checked by value */
+static const u16 tx_regs[] = { 0x400, 0x404, 0x42c, 0x430, 0x4a0, 0x4a4, 0x510, 0x520, 0x4110, 0x4150, 0x4244, 0x433c };
+
+static void no_transmit(void)
+{
+	static const u32 scu_ok[] = { SCU + 0x70, SCU + 0x830, SCU + 0x834, SCU + 0x860, SCU + 0x92c };
+	unsigned int i, k;
+
+	for (i = 0; i < (unsigned int)nev; i++) {
+		u32 a = ev[i].a, v = ev[i].v;
+
+		if (ev[i].kind != 'W')
+			continue;
+		for (k = 0; k < ARRAY_SIZE(tx_regs); k++)
+			CHECK(a != PHY + tx_regs[k]);
+		if (a == PHY + 0x408)
+			CHECK(!(v & GENMASK(18, 0)));
+		if (a == PHY + 0x138)
+			CHECK(!(v & XPON_SETTING_BURST_EN_INV));
+		if (a >= GMAC && a < GMAC + 0x1000) {
+			CHECK(a != GMAC + 0x0bc || v == 1 || v == 2);	/* never beyond O2 */
+			CHECK(a != GMAC + 0x160 || (v & 0x01000101) == 0x01000101);
+			CHECK(a != GMAC + 0x0b0 || !v);			/* no identity */
+			CHECK(a != GMAC + 0x0b4 || !v);
+			CHECK(a != GMAC + 0x048 && a != GMAC + 0x04c && a != GMAC + 0x050);
+		} else if (a < PHY || a >= PHY + 0x5000) {
+			/* so no pin, and no pin group */
+			for (k = 0; k < ARRAY_SIZE(scu_ok) && scu_ok[k] != a; k++)
+				;
+			CHECK(k < ARRAY_SIZE(scu_ok));
+		}
+	}
+}
+
+static int writes(u32 from, u32 to)
+{
+	int i, n = 0;
+
+	for (i = 0; i < nev; i++)
+		n += ev[i].kind == 'W' && ev[i].a >= from && ev[i].a < to;
+	return n;
+}
+
+/* --- the comparison with stock ------------------------------------------------ */
+static struct { char kind; u32 a, v[3]; } want[300];
+static int nwant;
+
+static void read_stock(const char *dir)
+{
+	char path[300], line[200];
+	FILE *f;
+
+	snprintf(path, sizeof(path), "%s/expected/en7523-phy.trace", dir);
+	f = fopen(path, "r");
+	if (!f) {
+		perror(path);
+		exit(1);
+	}
+	while (fgets(line, sizeof(line), f)) {
+		if (*line == 'O') {
+			char *p = line + 1, *e;
+			u32 v;
+
+			while (v = strtoul(p, &e, 16), e != p) {
+				stock_off[nstock++] = v;
+				p = e;
+			}
+		} else if (*line == 'W') {
+			want[nwant].kind = 'W';
+			if (sscanf(line + 1, "%x %x %x %x", &want[nwant].a, &want[nwant].v[0],
+				   &want[nwant].v[1], &want[nwant].v[2]) != 4)
+				exit(1);
+			nwant++;
+		} else if (*line == 'D') {
+			want[nwant].kind = 'D';
+			want[nwant++].a = strtoul(line + 1, NULL, 10);
+		}
+	}
+	fclose(f);
+}
+
+static bool skipped(u32 a, u32 v)
+{
+	return a == PINMUX ||		/* the pin group with the laser's pin */
+	       a == PHY + 0x404 ||	/* the burst delimiter */
+	       /* "ready" is taken back before or after the reset */
+	       (a == PHY + 0x104 && !(v & 1));
+}
+
+/* stock's interrupts stay off */
+static u32 as_ours(u32 a, u32 v)
+{
+	return a == PHY + 0x5f0 ? v & ~0x63u : v;
+}
+
+static void compare(void)
+{
+	unsigned int have, need;
+	int i = 0, k = 0;
+
+	for (;;) {
+		for (have = 0; i < nev && (ev[i].kind == 'D' || skipped(ev[i].a, ev[i].v)); i++)
+			have += ev[i].kind == 'D' ? ev[i].v : 0;
+		for (need = 0; k < nwant && (want[k].kind == 'D' || skipped(want[k].a, want[k].v[state])); k++)
+			need += want[k].kind == 'D' ? want[k].a : 0;
+		CHECK(have >= need);		/* never shorter than stock */
+		if (i == nev || k == nwant)
+			break;
+		if (ev[i].a != want[k].a || ev[i].v != as_ours(want[k].a, want[k].v[state])) {
+			printf("  start %d, write %d: %08x = %08x, stock %08x = %08x\n", state, k,
+			       ev[i].a, ev[i].v, want[k].a, want[k].v[state]);
+			CHECK(!"same as stock");
+			return;
+		}
+		i++;
+		k++;
+	}
+	CHECK(i == nev && k == nwant);
+}
+
+static void phy_only(int start)
+{
+	int from;
+
+	boot("phy = stock", true, start);
+	/* a router starts with the block in reset or not; the driver reaches both */
+	CHECK(!airoha_xpon_phy_probe(&phy_dev));
+	CHECK(!nev);						/* the probe writes nothing */
+	CHECK(!phy_init(&the_phy));
+	CHECK(!phy_set_mode_ext(&the_phy, PHY_MODE_ETHERNET, AIROHA_XPON_PHY_SUBMODE_GPON));
+	CHECK(!phy_power_on(&the_phy));
+	compare();
+	no_transmit();
+	from = nev;
+	CHECK(!phy_power_off(&the_phy));
+	CHECK(*cell(SCU + 0x70) == start_value(SCU + 0x70));	/* WAN mode as it was */
+	CHECK(!(*cell(PHY + 0x104) & 1) && nev > from);
+	CHECK(!phy_exit(&the_phy));
+	CHECK(*cell(PHY_RST) & 1);				/* and held in reset */
+}
+
+/* --- the monitor -------------------------------------------------------------- */
+static int start_monitor(void)
+{
+	CHECK(!airoha_xpon_phy_probe(&phy_dev));
+	return rxmon_probe(&mon_dev);
+}
+
+static void monitor(void)
+{
+	static const struct { const char *name; int n; bool out, high, group, fe_tx; } bad[] = {
+		{ "pin low", 16, true, false, false, false },
+		{ "pin is an input", 16, false, true, false, false },
+		{ "only the Nokia's pin", 21, true, true, false, false },
+		{ "pin group on", 16, true, true, true, false },
+		{ "optics transmit", 16, true, true, false, true },
+	};
+	static const struct { u32 a, v; const char *why; } sign[] = {
+		{ PHY + 0x434, 1, "an upstream burst/frame counter moved" },
+		{ PHY + 0x438, 1, "an upstream burst/frame counter moved" },
+		{ GMAC + 0x30c, 1, "an upstream burst/frame counter moved" },
+		{ GMAC + 0x310, 1, "an upstream burst/frame counter moved" },
+		{ GMAC + 0x008, BIT(1), "MAC raised an upstream-sent status bit" },
+		{ GMAC + 0x008, BIT(3), "MAC raised an upstream-sent status bit" },
+		{ GMAC + 0x008, BIT(5), "MAC raised an upstream-sent status bit" },
+		{ GMAC + 0x0bc, 3, "MAC activation state left O1/O2" },
+		{ GMAC + 0x160, 0x00000101, "an MBI or MPI TX stop bit was cleared" },
+		{ GMAC + 0x160, 0x01000001, "an MBI or MPI TX stop bit was cleared" },
+	};
+	unsigned int i;
+	int n;
+
+	boot("monitor, PHY only", true, 0);
+	mac = false;
+	*cell(MAC_RST) = BIT(31);
+	CHECK(!start_monitor());
+	poll(4);
+	CHECK(!writes(GMAC, GMAC + 0x1000) && !writes(MAC_RST, MAC_RST + 4));
+	CHECK(!strcmp(status("tx_disable_gpio"), "asserted") && !strcmp(status("mac_state"), "off"));
+	CHECK(!strcmp(status("halted"), "0"));
+	no_transmit();
+
+	boot("monitor with MAC", true, 0);
+	*cell(MAC_RST) = BIT(31);		/* as after power-on */
+	*cell(GMAC + 0x160) = 0;
+	CHECK(!start_monitor());
+	poll(4);
+	CHECK(!strcmp(status("mac_state"), "O2") && !strcmp(status("halted"), "0"));
+	CHECK(!strcmp(status("us_mac_bursts"), "0") && !strcmp(status("us_phy_bursts"), "0"));
+	CHECK(*cell(GMAC + 0x160) == 0x01000101);
+	no_transmit();
+	unbind(1);
+	CHECK(*cell(GMAC + 0x0bc) == 1 && *cell(GMAC + 0x160) == 0x01010101);
+	CHECK(*cell(PHY_RST) & 1);
+	no_transmit();
+
+	for (i = 0; i < ARRAY_SIZE(bad); i++) {
+		/* before the start: nothing at all is written */
+		boot(bad[i].name, true, 0);
+		pin(bad[i].n, bad[i].out, bad[i].high);
+		*cell(PINMUX) = bad[i].group;
+		fe_tx = bad[i].fe_tx;
+		CHECK(start_monitor() == -EPERM && !nev);
+
+		/* while it runs: MAC back to O1, PHY off, and it stays so */
+		boot(bad[i].name, true, 0);
+		CHECK(!start_monitor());
+		poll(2);
+		pin(bad[i].n, bad[i].out, bad[i].high);
+		*cell(PINMUX) = bad[i].group;
+		fe_tx = bad[i].fe_tx;
+		poll(2);
+		CHECK(!strcmp(status("halted"), "1") && !strcmp(status("mac_state"), "off"));
+		CHECK(strstr(status("halt_reason"), bad[i].fe_tx ? "optics report TX" :
+			     bad[i].group ? "GPIO16 TX_DISABLE is not an output driven high (pin group" :
+					    "GPIO16 TX_DISABLE is not an output driven high"));
+		CHECK(*cell(GMAC + 0x0bc) == 1 && !(*cell(PHY + 0x104) & 1));
+		n = nev;
+		pin(16, true, true);
+		*cell(PINMUX) = 0;
+		fe_tx = false;
+		poll(4);
+		CHECK(nev == n);
+		no_transmit();
+	}
+
+	/* a sign of sending, or of something else at the MAC */
+	for (i = 0; i < ARRAY_SIZE(sign); i++) {
+		boot(sign[i].why, true, 0);
+		CHECK(!start_monitor());
+		poll(1);
+		*cell(sign[i].a) = sign[i].v;
+		poll(2);
+		CHECK(!strcmp(status("halt_reason"), sign[i].why));
+		CHECK(*cell(GMAC + 0x0bc) == 1 && *cell(GMAC + 0x160) == 0x01010101);
+	}
+
+	/* WAN mode: 8 bits here, 3 on the EN7528; something else changes it back */
+	boot("WAN mode", true, 0);
+	CHECK(!start_monitor());
+	n = writes(GMAC, GMAC + 0x1000);
+	*cell(SCU + 0x70) = 0x08;
+	CHECK(rxmon_mac_start(platform_get_drvdata(&mon_dev)) == -EIO);
+	CHECK(writes(GMAC, GMAC + 0x1000) == n);
+	*cell(SCU + 0x70) = 0;
+}
+
+static void refusals(void)
+{
+	boot("40 MHz crystal", true, 0);
+	*cell(CHIP_SCU + 0x254) = 0;
+	CHECK(airoha_xpon_phy_probe(&phy_dev) == -EOPNOTSUPP && !nev);
+
+	boot("no chip-scu entry", true, 0);
+	phy_dev.nres = 2;
+	CHECK(airoha_xpon_phy_probe(&phy_dev) == -EINVAL && !nev);
+
+	boot("EPON", true, 0);
+	CHECK(!airoha_xpon_phy_probe(&phy_dev) && !phy_init(&the_phy));
+	CHECK(!phy_set_mode_ext(&the_phy, PHY_MODE_ETHERNET, AIROHA_XPON_PHY_SUBMODE_EPON));
+	nev = 0;
+	CHECK(phy_power_on(&the_phy) == -EOPNOTSUPP && !nev);
+
+	/* the transmitter's entry points of the core */
+	boot("transmit calls", true, 0);
+	CHECK(!airoha_xpon_phy_probe(&phy_dev) && !phy_init(&the_phy));
+	CHECK(!phy_power_on(&the_phy));
+	nev = 0;
+	CHECK(airoha_xpon_phy_set_tx_enable(&the_phy, true) == -EPERM);
+	CHECK(airoha_xpon_phy_set_tx_calibration_mode(&the_phy, true) == -EPERM);
+	CHECK(airoha_xpon_phy_set_gpon_overhead(&the_phy, 1, 2, 3, 4, (const u8 *)"abc") == -EPERM);
+	CHECK(airoha_xpon_phy_set_gpon_extended_preamble(&the_phy, 1, 2) == -EPERM);
+	CHECK(airoha_xpon_phy_set_gpon_bit_delay(&the_phy, 1) == -EPERM);
+	CHECK(airoha_xpon_phy_set_gpon_oper_state(&the_phy, AIROHA_XPON_PHY_GPON_OPER_RANGING) == -EPERM);
+	CHECK(airoha_xpon_phy_set_gpon_oper_state(&the_phy, AIROHA_XPON_PHY_GPON_OPER_OPERATION) == -EPERM);
+	CHECK(!nev);
+	/* the lists: read-only and unknown offsets are not written */
+	airoha_xpon_phy_write(phy_get_drvdata(&the_phy), 0x4244, 0x30000000);
+	airoha_xpon_phy_write(phy_get_drvdata(&the_phy), 0x404, 0);
+	airoha_xpon_phy_write(phy_get_drvdata(&the_phy), 0x433c, 0);
+	airoha_xpon_phy_write(phy_get_drvdata(&the_phy), 0x000, 0);
+	CHECK(!airoha_xpon_phy_read(phy_get_drvdata(&the_phy), 0x000));
+	CHECK(!nev);
+}
+
+static void lists(void)
+{
+	unsigned int i, k;
+
+	cur = "register lists";
+	CHECK(nstock == 107);
+	for (i = 0; i < ARRAY_SIZE(en7523_phy_regs) + ARRAY_SIZE(en7523_phy_ro_regs); i++) {
+		bool rw = i < ARRAY_SIZE(en7523_phy_regs);
+		u16 r = rw ? en7523_phy_regs[i] : en7523_phy_ro_regs[i - ARRAY_SIZE(en7523_phy_regs)];
+
+		for (k = 0; k < (unsigned int)nstock && stock_off[k] != r; k++)
+			;
+		CHECK(k < (unsigned int)nstock);
+		for (k = 0; rw && k < ARRAY_SIZE(tx_regs); k++)
+			CHECK(r != tx_regs[k]);
+	}
+}
+
+/* --- the EN7528, as before ------------------------------------------------------ */
+/* the Nokia's module, with a stop because GPIO 21 went low */
+static void print_en7528(void)
+{
+	int start, i;
+
+	for (start = 0; start < 3; start++) {
+		printf("== start %d\n", start);
+		boot("EN7528", false, start);
+		i = start_monitor();
+		if (!i) {
+			poll(4);
+			pin(21, true, false);
+			poll(2);
+		}
+		unbind(1);
+		unbind(0);
+		printf("returned %d\n", i);
+		for (i = 0; i < nev; i++)
+			if (ev[i].kind == 'W')
+				printf("W %08x %08x\n", ev[i].a, ev[i].v);
+			else
+				printf("D %u\n", ev[i].v);
+	}
+}
+
+int main(int argc, char **argv)
+{
+	int start;
+
+	if (argc > 1 && !strcmp(argv[1], "--en7528")) {
+		verbose = argc > 2;
+		print_en7528();
+		return failures != 0;
+	}
+	read_stock(argc > 1 ? argv[1] : ".");
+	lists();
+	for (start = 0; start < 3; start++)
+		phy_only(start);
+	monitor();
+	refusals();
+	boot("", true, 0);
+	if (failures)
+		printf("FAIL en7523: %d of %d checks\n", failures, checks);
+	else
+		printf("en7523: the PHY set-up is stock's, nothing transmits (%d checks)\n", checks);
+	return failures != 0;
+}

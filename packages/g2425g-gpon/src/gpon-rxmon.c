@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * EN7528 GPON MAC, RECEIVE-ONLY monitor for the Nokia G-2425G bring-up.
+ * EN7528/EN7523 GPON MAC, RECEIVE-ONLY monitor for the Nokia G-2425G and GX
+ * Group MT41P bring-up.
  *
  * This is not a GPON MAC driver. It takes the downstream half of the GPON
  * MAC out of its boot state, holds the activation state machine at O2 and
@@ -20,8 +21,9 @@
  * Interlocks, checked before start and on every poll (halt = activation
  * state back to O1, MBI/MPI stopped, PHY powered off, no restart until the
  * module is reloaded):
- *  - SoC GPIO21 (board TX_DISABLE, 1 = laser off) must be an output driven
- *    high;
+ *  - the board's TX_DISABLE pin (1 = laser off; GPIO21 on the Nokia) must be
+ *    an output driven high, and where the pin group "pon" holds that pin (the
+ *    MT41P), the group must be off, so that the pin is still a GPIO;
  *  - the optics controller must report TX disabled (UX3320 A2 0x6e);
  *  - the MAC activation register must stay at O1 or O2;
  *  - the MBI RX/TX and MPI TX stop bits must stay set (only MPI RX, the
@@ -33,7 +35,6 @@
  * SCU WAN_CONF: with any other WAN mode a MAC register access hangs the
  * bus (seen on the G-2425G, 2026-12-01).
  */
-#include <linux/bitfield.h>
 #include <linux/debugfs.h>
 #include <linux/delay.h>
 #include <linux/io.h>
@@ -44,6 +45,8 @@
 #include <linux/phy/phy-airoha-xpon.h>
 #include <linux/phy/phy.h>
 #include <linux/platform_device.h>
+#include <linux/property.h>
+#include <linux/reset.h>
 #include <linux/seq_file.h>
 #include <linux/unaligned.h>
 #include <linux/workqueue.h>
@@ -96,12 +99,18 @@
 
 /* SCU (0x1fb00000) and GPIO controller (0x1fbf0200), read only here. */
 #define SCU_WAN_CONF			0x070
-#define  SCU_WAN_MODE_MASK		GENMASK(2, 0)
 #define  SCU_WAN_MODE_GPON		0
 #define GPIO_DATA			0x004
 #define GPIO_OE				0x014
 #define GPIO_CTRL1			0x020	/* 2 bits per pin, pins 16..31 */
-#define TXDIS_PIN			21
+/* EN7523 pin groups (0x1fa20218) */
+#define PINMUX_PON			BIT(0)
+
+struct rxmon_board {
+	unsigned int txdis_pin;		/* 16..31, 1 = laser off */
+	u32 wan_mode_mask;		/* of SCU_WAN_CONF */
+	bool txdis_in_pon_group;	/* needs the "pinmux" reg entry */
+};
 
 #define RXMON_POLL_MS			20
 
@@ -115,9 +124,12 @@ enum rxmon_onu_state { ONU_O1 = 1, ONU_O2 = 2, ONU_O3 = 3 };
 
 struct rxmon {
 	struct device *dev;
+	const struct rxmon_board *board;
 	void __iomem *mac;
 	void __iomem *scu;
 	void __iomem *gpio;
+	void __iomem *pinmux;		/* txdis_in_pon_group only */
+	struct reset_control *mac_reset;
 	struct phy *phy;
 	struct optical_frontend *fe;
 	struct delayed_work poll;
@@ -192,15 +204,23 @@ static int rxmon_set_activation(struct rxmon *rx, u32 state)
 	return 0;
 }
 
+/* Is the TX_DISABLE pin in the hands of the PON block instead of the GPIOs? */
+static bool rxmon_pon_group_on(struct rxmon *rx)
+{
+	return rx->pinmux && (readl(rx->pinmux) & PINMUX_PON);
+}
+
 /* Laser-off interlock on the board TX_DISABLE line: output, driven high. */
 static bool rxmon_txdis_asserted(struct rxmon *rx)
 {
+	unsigned int pin = rx->board->txdis_pin;
 	u32 ctrl1 = readl(rx->gpio + GPIO_CTRL1);
 	u32 oe = readl(rx->gpio + GPIO_OE);
 	u32 data = readl(rx->gpio + GPIO_DATA);
 
-	return (ctrl1 & BIT(2 * (TXDIS_PIN - 16))) && (oe & BIT(TXDIS_PIN)) &&
-	       (data & BIT(TXDIS_PIN));
+	if (rxmon_pon_group_on(rx))
+		return false;
+	return (ctrl1 & BIT(2 * (pin - 16))) && (oe & BIT(pin)) && (data & BIT(pin));
 }
 
 static int rxmon_fe_check(struct rxmon *rx, bool *los)
@@ -258,7 +278,12 @@ static bool rxmon_interlocks(struct rxmon *rx, bool slow)
 	u32 act, st;
 
 	if (!rxmon_txdis_asserted(rx)) {
-		rxmon_halt(rx, "GPIO21 TX_DISABLE is not an output driven high");
+		char why[sizeof(rx->halt_reason)];
+
+		snprintf(why, sizeof(why), "GPIO%u TX_DISABLE is not an output driven high%s",
+			 rx->board->txdis_pin,
+			 rxmon_pon_group_on(rx) ? " (pin group \"pon\" is on)" : "");
+		rxmon_halt(rx, why);
 		return false;
 	}
 	if (slow && rx->fe) {
@@ -425,11 +450,21 @@ static int rxmon_mac_start(struct rxmon *rx)
 {
 	u32 wan = readl(rx->scu + SCU_WAN_CONF);
 	u32 i;
+	int ret;
 
-	if (FIELD_GET(SCU_WAN_MODE_MASK, wan) != SCU_WAN_MODE_GPON) {
+	if ((wan & rx->board->wan_mode_mask) != SCU_WAN_MODE_GPON) {
 		dev_err(rx->dev, "WAN_CONF %#x is not GPON: MAC left alone (access would hang)\n",
 			wan);
 		return -EIO;
+	}
+
+	/* EN7523: nothing else has reset the block since power-on. 1 us, as stock. */
+	if (rx->mac_reset) {
+		ret = reset_control_assert(rx->mac_reset);
+		udelay(1);
+		ret = reset_control_deassert(rx->mac_reset) ?: ret;
+		if (ret)
+			return ret;
 	}
 
 	/* No GEM traffic towards the frame engine in either direction. */
@@ -691,6 +726,9 @@ static int rxmon_probe(struct platform_device *pdev)
 	if (!rx)
 		return -ENOMEM;
 	rx->dev = dev;
+	rx->board = device_get_match_data(dev);
+	if (!rx->board)
+		return -ENODEV;
 	rx->state = ONU_O1;
 	mutex_init(&rx->lock);
 	INIT_DELAYED_WORK(&rx->poll, rxmon_poll);
@@ -705,6 +743,14 @@ static int rxmon_probe(struct platform_device *pdev)
 	rx->gpio = rxmon_map(pdev, "gpio");
 	if (IS_ERR(rx->gpio))
 		return dev_err_probe(dev, PTR_ERR(rx->gpio), "gpio\n");
+	if (rx->board->txdis_in_pon_group) {
+		rx->pinmux = rxmon_map(pdev, "pinmux");
+		if (IS_ERR(rx->pinmux))
+			return dev_err_probe(dev, PTR_ERR(rx->pinmux), "pinmux\n");
+	}
+	rx->mac_reset = devm_reset_control_get_optional_exclusive(dev, "mac");
+	if (IS_ERR(rx->mac_reset))
+		return dev_err_probe(dev, PTR_ERR(rx->mac_reset), "mac reset\n");
 
 	rx->phy = devm_phy_get(dev, "xpon");
 	if (IS_ERR(rx->phy))
@@ -720,7 +766,9 @@ static int rxmon_probe(struct platform_device *pdev)
 	/* Interlocks before anything is switched on. */
 	if (!rxmon_txdis_asserted(rx))
 		return dev_err_probe(dev, -EPERM,
-				     "GPIO21 TX_DISABLE is not driven high: refusing to start\n");
+				     "GPIO%u TX_DISABLE is not driven high%s: refusing to start\n",
+				     rx->board->txdis_pin,
+				     rxmon_pon_group_on(rx) ? " (pin group \"pon\" is on)" : "");
 	if (rx->fe) {
 		ret = rxmon_fe_check(rx, &rx->fe_los);
 		if (ret)
@@ -757,14 +805,26 @@ static int rxmon_probe(struct platform_device *pdev)
 
 	rx->next_slow = jiffies;
 	schedule_delayed_work(&rx->poll, 0);
-	dev_info(dev, G2425G_GPON_BUILD " GPON monitor running (%s); laser held off by GPIO21%s\n",
-		 mac ? "PHY + MAC" : "PHY only",
+	dev_info(dev, G2425G_GPON_BUILD " GPON monitor running (%s); laser held off by GPIO%u%s\n",
+		 mac ? "PHY + MAC" : "PHY only", rx->board->txdis_pin,
 		 rx->fe ? ", optics confirm TX disabled" : "");
 	return 0;
 }
 
+static const struct rxmon_board rxmon_g2425g = {
+	.txdis_pin = 21,
+	.wan_mode_mask = GENMASK(2, 0),
+};
+
+static const struct rxmon_board rxmon_mt41p = {
+	.txdis_pin = 16,
+	.wan_mode_mask = GENMASK(7, 0),
+	.txdis_in_pon_group = true,
+};
+
 static const struct of_device_id rxmon_of_match[] = {
-	{ .compatible = "nokia,g2425g-gpon-rxmon" },
+	{ .compatible = "nokia,g2425g-gpon-rxmon", .data = &rxmon_g2425g },
+	{ .compatible = "gxgroup,mt41p-gpon-rxmon", .data = &rxmon_mt41p },
 	{ }
 };
 MODULE_DEVICE_TABLE(of, rxmon_of_match);
