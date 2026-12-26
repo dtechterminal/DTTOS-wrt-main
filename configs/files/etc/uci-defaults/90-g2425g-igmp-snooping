@@ -1,8 +1,9 @@
 #!/bin/sh
 # IGMP/MLD snooping on the LAN bridge, with the router as the querier.
 #
-# The EN7528 kernel carries patch 730 to keep the CPU in offloaded MDB
-# entries. See notes/research/perf-round4.md for the wired gate results.
+# The kernel carries patch 730 (OpenWrt patches 0026 and 0060) to keep the CPU
+# in offloaded MDB entries. See notes/research/perf-round4.md for the wired
+# gate results on the EN7528.
 #
 # When it runs: uci-defaults run on the first boot of an image, and again on
 # the first boot after every sysupgrade, including one that keeps settings.
