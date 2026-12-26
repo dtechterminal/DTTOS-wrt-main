@@ -235,6 +235,7 @@ if [ -z "$record" ]; then
 	wop other-vlan 1 "network.wan.device='eth0.100'" "network.x.device='pon00'"
 	# bridge mode (g2425g.voice wan_bridge): a bridge port on the fibre
 	wop bridge-vlan 0 "network.wan.device='br-wan'" "network.cfg0a.ports='lan4' 'pon0.100'"
+	wop bridge-shared-port 0 "network.wan.device='br-wan'" "network.cfg09.name='lan1.100'" "network.cfg0a.ports='lan1.100' 'pon0.100'"
 	wop bridge-pon 0 "network.wan.device='br-wan'" "network.cfg0a.ports='pon0' 'lan4'"
 	wop bridge-lan 1 "network.cfg01.ports='lan1' 'lan2'" "network.wan.device='br-wan'" "network.cfg0a.ports='lan4' 'pon00'"
 fi
