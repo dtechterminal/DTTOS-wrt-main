@@ -1,4 +1,4 @@
-From f18b28e0c5d06bf3fb2ce76af7e0212c926a9266 Mon Sep 17 00:00:00 2001
+From 787166579d4061c5e7e981113ada8e21ff5cb9a6 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Tue, 1 Dec 2026 20:09:07 +0530
 Subject: [PATCH 19/59] econet-eth: take the RX hash from the PPE only when it

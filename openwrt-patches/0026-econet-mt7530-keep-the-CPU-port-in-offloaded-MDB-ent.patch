@@ -1,4 +1,4 @@
-From 25c15db1824c08bb3c82b6f9e28ba5738be52ab6 Mon Sep 17 00:00:00 2001
+From 87e52d114f7fd1ab15e77318cf7a96516189bed3 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Tue, 1 Dec 2026 20:19:09 +0530
 Subject: [PATCH 26/59] econet: mt7530: keep the CPU port in offloaded MDB

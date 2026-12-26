@@ -1,4 +1,4 @@
-From 84fda063d991bb0e70ca3acf788ffa0b33361586 Mon Sep 17 00:00:00 2001
+From d7ef103b829d3c0a87008b0ebe01b0c76dd2d2aa Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Wed, 2 Dec 2026 12:32:22 +0530
 Subject: [PATCH 36/59] uhttpd: let browsers cache versioned LuCI assets
