@@ -23,13 +23,18 @@ ${CC:-cc} -std=gnu11 -O1 -g -Wall -Wextra -Werror -Wno-unused-parameter -Wno-unu
 	-fsanitize=address,undefined -fno-sanitize-recover=undefined \
 	-I"$tmp/inc" -I"$here" -I"$src/include" -o "$tmp/test-en7523" "$here/test_en7523.c"
 "$tmp/test-en7523" "$here"
-"$tmp/test-en7523" --en7528 > "$tmp/en7528-rx.trace"
-if cmp -s "$tmp/en7528-rx.trace" "$here/expected/en7528-rx.trace"; then
-	echo "en7528: the same register writes as before"
-else
-	echo "FAIL en7528: other register writes than expected/en7528-rx.trace"
-	diff -u "$here/expected/en7528-rx.trace" "$tmp/en7528-rx.trace" || exit 1
-fi
+# recorded with the sources from before the EN7523 came, with the MAC and without
+for t in rx phy; do
+	a=--en7528
+	[ $t = rx ] || a=--en7528-phy
+	"$tmp/test-en7523" $a > "$tmp/en7528-$t.trace"
+	if cmp -s "$tmp/en7528-$t.trace" "$here/expected/en7528-$t.trace"; then
+		echo "en7528-$t: the same register writes as before"
+	else
+		echo "FAIL en7528: other register writes than expected/en7528-$t.trace"
+		diff -u "$here/expected/en7528-$t.trace" "$tmp/en7528-$t.trace" || exit 1
+	fi
+done
 
 if [ -x "$U/bin/ucode" ]; then
 	mkdir "$tmp/real" "$tmp/root"
