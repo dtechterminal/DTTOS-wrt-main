@@ -1,0 +1,104 @@
+diff --git a/packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-hw.uc b/packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-hw.uc
+index 17c0b10..ad152db 100644
+--- a/packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-hw.uc
++++ b/packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-hw.uc
+@@ -25,9 +25,10 @@
+ //                    flows: { total, software, hardware } }
+ //     software: the kernel has the nftables flowtable (kmod-nft-offload);
+ //     hardware: the frame engine's PPE is up (econet_eth loaded with
+-//               en75_ppe=1), so a flowtable with "flags offload" can bind
+-//               flows in hardware; hardware_driver: the driver has a PPE at
+-//               all (the en75_ppe parameter exists);
++//               en75_ppe=1, airoha_eth with ppe=1), so a flowtable with
++//               "flags offload" can bind flows in hardware;
++//               hardware_driver: the driver has a PPE at all (the
++//               parameter exists);
+ //     flows:    conntrack entries now, and how many are [OFFLOAD] (software
+ //               flowtable) or [HW_OFFLOAD] (PPE).
+ //
+@@ -81,7 +82,8 @@ const FXS_BIND = {
+ 	slic: [ '/sys/bus/spi/drivers/duslicxs', 'spi' ],
+ 	dxs: [ '/sys/bus/platform/drivers/en75xx-dxs-fxs', 'dxs-fxs' ]
+ };
+-const PPE_PARAM = '/sys/module/econet_eth/parameters/en75_ppe';
++/* the EN7528's driver, the EN7523's driver */
++const PPE_PARAMS = [ '/sys/module/econet_eth/parameters/en75_ppe', '/sys/module/airoha_eth/parameters/ppe' ];
+ const CT_MAX_LINES = 65536;	/* nf_conntrack_max on a 256 MB box is 16384 */
+ 
+ /* a shell NAME=value file -> { NAME: value } (double quotes dropped) */
+@@ -284,7 +286,7 @@ const methods = {
+ 
+ 	offload: {
+ 		call: function() {
+-			const ppe = trim(readfile(PPE_PARAM) ?? '');
++			const ppe = trim(readfile(PPE_PARAMS[0]) ?? readfile(PPE_PARAMS[1]) ?? '');
+ 			const out = {
+ 				software: !!(access('/sys/module/nf_flow_table') || access('/sys/module/nft_flow_offload')),
+ 				hardware: ppe == 'Y' || ppe == '1',
+diff --git a/packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-setup.uc b/packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-setup.uc
+index f854e96..9a61fd2 100644
+--- a/packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-setup.uc
++++ b/packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-setup.uc
+@@ -13,8 +13,9 @@
+ //     password_set: root has a password (the same test as the theme's
+ //                   "No password set" banner: an empty shadow field)
+ //     features:     optional packages the wizard may offer
+-//     ppe:          the EN7528 packet engine (hardware NAT): driver: the
+-//                   econet_eth driver has the en75_ppe parameter; active:
++//     ppe:          the packet engine (hardware NAT): driver: the EN7528's
++//                   econet_eth driver has the en75_ppe parameter, or the
++//                   EN7523's airoha_eth has ppe; active:
+ //                   it is on for this boot; next: /etc/econet-ppe (on | off,
+ //                   null when absent) for the next boot; recovered: the
+ //                   automatic recovery log is not empty
+@@ -41,7 +42,8 @@ import { cursor } from 'uci';
+ const ROOT = getenv('CORTEX_SETUP_ROOT') ?? '';
+ const P = (p) => ROOT + p;
+ 
+-const PPE_PARAM = '/sys/module/econet_eth/parameters/en75_ppe';
++/* the EN7528's driver, the EN7523's driver */
++const PPE_PARAMS = [ '/sys/module/econet_eth/parameters/en75_ppe', '/sys/module/airoha_eth/parameters/ppe' ];
+ const PPE_STATE = '/etc/econet-ppe';
+ const PPE_LOG = '/etc/econet-ppe-recovery.log';
+ const STATES = { completed: true, skipped: true };
+@@ -95,7 +97,7 @@ function password_set() {
+ }
+ 
+ function ppe() {
+-	const param = readfile(P(PPE_PARAM));
++	const param = readfile(P(PPE_PARAMS[0])) ?? readfile(P(PPE_PARAMS[1]));
+ 	const next = trim(readfile(P(PPE_STATE)) ?? '');
+ 
+ 	return {
+diff --git a/packages/luci-app-cortex/tests/setup/plugin.uc b/packages/luci-app-cortex/tests/setup/plugin.uc
+index 5eeb96f..27ae7f2 100644
+--- a/packages/luci-app-cortex/tests/setup/plugin.uc
++++ b/packages/luci-app-cortex/tests/setup/plugin.uc
+@@ -82,6 +82,14 @@ unlink(`${R}/sys/module/econet_eth/parameters/en75_ppe`);
+ check(call('set_ppe', { enabled: true }).ok === false, 'set_ppe refused without the driver');
+ check(call('status').ppe.driver === false, 'no driver reported');
+ 
++/* the EN7523's driver, off and on */
++put('/sys/module/airoha_eth/parameters/ppe', 'N\n');
++s = call('status');
++check(s.ppe.driver === true && s.ppe.active === false, 'EN7523 driver, PPE off');
++check(call('set_ppe', { enabled: true }).next == 'on', 'EN7523 driver: set_ppe on');
++put('/sys/module/airoha_eth/parameters/ppe', 'Y\n');
++check(call('status').ppe.active === true, 'EN7523 driver, PPE on');
++
+ /* another board: no flavour */
+ unlink(`${R}/lib/g2425g/flavour.sh`);
+ check(call('status').flavour === null, 'no flavour off the G-2425G');
+diff --git a/packages/luci-app-cortex/tests/ssot/rules.d/hw-fibre.tsv b/packages/luci-app-cortex/tests/ssot/rules.d/hw-fibre.tsv
+index 3284a86..58a765c 100644
+--- a/packages/luci-app-cortex/tests/ssot/rules.d/hw-fibre.tsv
++++ b/packages/luci-app-cortex/tests/ssot/rules.d/hw-fibre.tsv
+@@ -10,7 +10,7 @@ github\.com/dtechterminal	the project's repository: cortex/data.js repoUrl(), RE
+ state *== *'O5'|phase *== *'no-	the fibre service's state: cortex/data.js fibreState()	cortex/data.js	packages/luci-app-cortex/htdocs/luci-static/resources/cortex/hw.js	registered: onu?.state == 'O5',
+ [`'"]u-chip	the status chip: cortex/data.js chip() (cortex/ui.js chip())	cortex/data.js	packages/luci-app-cortex/htdocs/luci-static/resources/cortex/hw.js	E('span', { 'class': 'u-chip off' }, [ t ])
+ \[ *'(DXS_|en75xx-)|/\^en75xx-fxs|\(mode\|result\||(readfile|const [A-Z_]+ =) *\(?'/var/run/g2425g-fxs	the FXS facts: the router's g2425g-fxs fxs.env and firmware.list (cortex-hw.uc FXS_OLD: the one fallback for older firmware)	-	packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-hw.uc	const FXS_MODULES = [ 'en75xx-lec', 'en75xx-pcm', 'en75xx-voice' ];
+-/sys/class/net/pon0|/sys/module/(airoha|phy_airoha|gpon|ux3320)	the fibre netdev and GPON modules: the router's g2425g-gpon gpon.sh (GPON_NETDEV), cortex.gpon status (netdev, modules)	-	packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-hw.uc	const pon = { supported: access('/sys/class/net/pon0') };
++/sys/class/net/pon0|/sys/module/(airoha([^_]|_[^e])|phy_airoha|gpon|ux3320)	the fibre netdev and GPON modules: the router's g2425g-gpon gpon.sh (GPON_NETDEV), cortex.gpon status (netdev, modules)	-	packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-hw.uc	const pon = { supported: access('/sys/class/net/pon0') };
+ asterisk\.(pid|ctl)	whether Asterisk runs: g2425g-voice's voice.uc asterisk_running() (cortex.voice status)	-	packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-hw.uc	const pid = trim(readfile('/var/run/asterisk/asterisk.pid') ?? '');
+ Math\.log10\(([^s]|s[^t]|st[^.])|Math\.log10\(.*toFixed	the laser power in dBm: cortex.gpon status tx_power_dbm (hw.js gponText(): one fallback for firmware without it)	-	packages/luci-app-cortex/htdocs/luci-static/resources/cortex/hw.js	txpower: onu?.tx_power_uw ? `${(10 * Math.log10(onu.tx_power_uw / 1000)).toFixed(1)} dBm` : dash,
+ ^(const|let) [A-Z_]+ *= *'/(lib/firmware/airoha-voice|usr/share/g2425g-fxs/firmware)|(lsdir|readfile|stat|access)\(['`"]/(lib/firmware/airoha-voice|usr/share/g2425g-fxs/firmware)	the DXS firmware directory and list: the router's g2425g-fxs fxs.env FW_DIR, FW_LIST (cortex-hw.uc FXS_OLD: the one fallback for older firmware)	-	packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-hw.uc	const FXS_FW_DIR = '/lib/firmware/airoha-voice';
