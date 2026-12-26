@@ -40,10 +40,17 @@
 #                image's flavour at runtime is "has a key" (flavour.sh).
 #   DEVICE_DIR   the device directory of another router (a child repository's
 #                device/): device.sh (its facts), diffconfig (added to the
-#                G-2425G's), files.drop (shared overlay parts it must not
-#                have) and files/ (its own). With openwrt-patches/*.patch
-#                (optional: a board OpenWrt does not have) those go on top
-#                of ours. Not set: the G-2425G.
+#                G-2425G's, and wins where both have a line), files.drop
+#                (shared overlay parts it must not have) and files/ (its
+#                own). With openwrt-patches/*.patch (optional: a board
+#                OpenWrt does not have) those go on top of ours. Not set:
+#                the G-2425G.
+#                A router with another chip also says in device.sh:
+#                TARGET (OpenWrt target/subtarget, default econet/en7528),
+#                IMAGES (the endings of its image files; one has to be
+#                sysupgrade.bin) and device_check_images PREFIX PROFILE,
+#                a function that checks PREFIX-<ending> in place of the
+#                checks for a .trx.
 #                The G-2425G's own child names it in device.sh and has
 #                nothing else there: its config and files are the shared ones.
 #                Release notes written by hand (notes/releases/<tag>.md) and
@@ -77,6 +84,8 @@ OPENWRT_BASE=1a0bec5ae6a5494cb678d5aa90a9f7e89bcb1670
 DEVICE_DIR=${DEVICE_DIR:+$(realpath -m "$DEVICE_DIR")}
 NOKIA=nokia_g-2425g
 DEVICE=$NOKIA
+# OpenWrt target/subtarget; another device may name its own in device.sh
+TARGET=econet/en7528
 # where the router's own pages are: its child repository
 CHILD=$TOP
 if [ -n "$DEVICE_DIR" ]; then
@@ -88,9 +97,11 @@ if [ -n "$DEVICE_DIR" ]; then
 	# the shared config, files and image checks are the G-2425G's
 	if [ "$DEVICE" = "$NOKIA" ]; then DEVICE_DIR=; fi
 fi
-TARGET=econet/en7528
-IMG_PREFIX=openwrt-econet-en7528-$DEVICE
+# the image files of PROFILE start with $IMG_BASE-PROFILE
+IMG_BASE=openwrt-${TARGET/\//-}
+IMG_PREFIX=$IMG_BASE-$DEVICE
 PROFILES=${PROFILES:-$DEVICE}
+IMAGES=${IMAGES:-tclinux.trx sysupgrade.bin}
 
 OPENWRT_DIR=$(realpath -m "${OPENWRT_DIR:-$TOP/openwrt}")
 FLAVOUR=${FLAVOUR:-release}
@@ -326,11 +337,15 @@ prepare_files() {
 }
 
 # the diffconfig this build starts from: the G-2425G's, and for another
-# device without its DROP_PACKAGES and the lines its own diffconfig sets
+# device without its DROP_PACKAGES and what its own diffconfig sets or unsets
 seed_config() {
 	local base=$TOP/configs/g2425g-test.diffconfig
 	[ -n "$DEVICE_DIR" ] || { cat "$base"; return; }
-	grep -vE "^CONFIG_(TARGET_econet_en7528_DEVICE_.*|TARGET_PREINIT_IP|PACKAGE_($DROP_PACKAGES))=" "$base"
+	grep -vE "^CONFIG_(TARGET_econet(_.*)?|TARGET_PREINIT_IP|PACKAGE_($DROP_PACKAGES))=" "$base" |
+		awk 'function name() { return /^# CONFIG_[^ ]+ is not set$/ ? $2 : /^CONFIG_[^=]+=/ ? substr($0, 1, index($0, "=") - 1) : "" }
+			NR == FNR { if (name() != "") own[name()]; next }
+			!(name() in own)' "$DEVICE_DIR/diffconfig" -
+	printf "CONFIG_TARGET_%s=y\n" "${TARGET%/*}" "${TARGET/\//_}"
 	cat "$DEVICE_DIR/diffconfig"
 }
 
@@ -380,7 +395,7 @@ prepare_config() {
 		y1=$(grep '^CONFIG_PACKAGE_.*=y$' "$c" | sort)
 		[ "$y0" = "$y1" ] || { diff <(echo "$y0") <(echo "$y1") || true; die "the voice add-on changed the image package set"; }
 	fi
-	grep -q "^CONFIG_TARGET_econet_en7528_DEVICE_${PROFILES%% *}=y" "$c" || die "device not selected after defconfig"
+	grep -q "^CONFIG_TARGET_${TARGET/\//_}_DEVICE_${PROFILES%% *}=y" "$c" || die "device not selected after defconfig"
 	check_ssh_kex "$c" "the .config after defconfig"
 	# the web phone (WebRTC) needs DTLS-SRTP from the image's libopenssl
 	if grep -q '^CONFIG_PACKAGE_libopenssl=[ym]$' "$c"; then
@@ -542,7 +557,7 @@ check_device_rootfs() {
 		[ "$p" != etc/rc.local ] || continue
 		! grep -qxF -- "$p" <<<"$list" || die "the image has /$p ($DEVICE files.drop)"
 	done <"$DEVICE_DIR/files.drop"
-	p=${DROP_FILES:-'/(gpon-onu|gpon-rxmon|ux3320[a-z-]*|en7571[a-z-]*|phy-airoha-xpon[a-z0-9-]*|drv_tapi_dxs|slic-dxs[a-z0-9-]*)\.ko$|^usr/s?bin/(asterisk|omcid)$'}
+	p=${DROP_FILES:-'/(gpon-onu|gpon-rxmon|ux3320[a-z-]*|en7571[a-z-]*|phy-airoha-xpon[a-z0-9-]*|optical[-_]frontend|i2c-en7528-sif|en75xx[a-z0-9_-]*|drv_tapi_dxs|slic-dxs[a-z0-9-]*)\.ko$|^usr/s?bin/(asterisk|omcid)$'}
 	! grep -E "^usr/sbin/g2425g-(bootflag|kernelwrite)$|$p" <<<"$list" ||
 		die "the image has a part that $DEVICE must not have (above)"
 	# base-files is not rebuilt for a new CONFIG_TARGET_PREINIT_IP alone
@@ -565,9 +580,6 @@ check_trx() {
 	[ "$(dd if="$trx" bs=1 skip="$TRX_UBI_AT" count=4 2>/dev/null)" = "UBI#" ] || die "$profile: no UBI at $TRX_UBI_AT in the .trx"
 	[ "$(tar -xOf "$sup" "sysupgrade-$profile/kernel" | sha256sum)" = "$(head -c "$TRX_UBI_AT" "$trx" | sha256sum)" ] ||
 		die "$profile: the .trx and the sysupgrade image have different kernels"
-	"$OPENWRT_DIR/staging_dir/host/bin/fwtool" -q -i - "$sup" | grep -qF "\"${profile/_/,}\"" ||
-		die "$profile: the sysupgrade image does not name this board"
-	check_rootfs "$sup" "$profile"
 	echo "$profile: .trx $size bytes (slot $TRX_MAX)"
 }
 
@@ -588,18 +600,25 @@ EOF
 
 # another device: check its images and put them in dist/ with their hashes
 stage_bundle_device() {
-	local bin=$OPENWRT_DIR/bin/targets/$TARGET p pre
+	local bin=$OPENWRT_DIR/bin/targets/$TARGET p pre f
 	for p in $PROFILES; do
-		pre=$bin/openwrt-econet-en7528-$p-squashfs
-		[ -f "$pre-tclinux.trx" ] && [ -f "$pre-sysupgrade.bin" ] || die "no images for $p in $bin (build stage)"
-		check_trx "$pre-tclinux.trx" "$pre-sysupgrade.bin" "$p"
+		pre=$bin/$IMG_BASE-$p-squashfs
+		for f in $IMAGES; do [ -f "$pre-$f" ] || die "no $f for $p in $bin (build stage)"; done
+		if declare -F device_check_images >/dev/null; then
+			device_check_images "$pre" "$p" || die "$p: the image checks of $DEVICE_DIR failed"
+		else
+			check_trx "$pre-tclinux.trx" "$pre-sysupgrade.bin" "$p"
+		fi
+		"$OPENWRT_DIR/staging_dir/host/bin/fwtool" -q -i - "$pre-sysupgrade.bin" | grep -qF "\"${p/_/,}\"" ||
+			die "$p: the sysupgrade image does not name this board"
+		check_rootfs "$pre-sysupgrade.bin" "$p"
 	done
 	check_openssl_pq
 	log "bundle $RELEASE -> $DIST"
 	rm -rf "$DIST"
 	mkdir -p "$DIST"
 	for p in $PROFILES; do
-		cp "$bin/openwrt-econet-en7528-$p-squashfs-tclinux.trx" "$bin/openwrt-econet-en7528-$p-squashfs-sysupgrade.bin" "$DIST/"
+		for f in $IMAGES; do cp "$bin/$IMG_BASE-$p-squashfs-$f" "$DIST/"; done
 	done
 	name_release > "$DIST/install.sh"
 	(cd "$DIST" && sha256sum install.sh openwrt-* > "$SUMS_ASSET")
@@ -867,6 +886,8 @@ check_updater_assets() {
 	if [ -n "$DEVICE_DIR" ]; then
 		# the updater names another board's image after the board
 		grep -q '^export function asset(' "$u" || die "update.uc has no asset(): $DEVICE would be offered the G-2425G's firmware"
+		[ "$TARGET" = econet/en7528 ] || grep -q DISTRIB_TARGET "$u" ||
+			die "update.uc does not look at the OpenWrt target: $DEVICE would never find its firmware"
 		return 0
 	fi
 	[ "$asset" = "$IMG_PREFIX-squashfs-sysupgrade.bin" ] ||
