@@ -1,0 +1,57 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: dttos <dttos@localhost>
+Date: Sun, 27 Dec 2026 01:33:43 +0530
+Subject: [PATCH] fstools: leave UBI volumes out of anonymous mounts
+
+DTTOS switches anon_mount on for USB disks. block then also tried to mount
+the UBIFS volumes in the router's flash read-write: on the MT41P those of the
+stock firmware. Only a flash that is read-only stopped it.
+
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+ package/system/fstools/Makefile               |  2 +-
+ ...ck-no-anonymous-mount-of-UBI-volumes.patch | 19 +++++++++++++++++++
+ 2 files changed, 20 insertions(+), 1 deletion(-)
+ create mode 100644 package/system/fstools/patches/100-block-no-anonymous-mount-of-UBI-volumes.patch
+
+diff --git a/package/system/fstools/Makefile b/package/system/fstools/Makefile
+index e06d115..3276808 100644
+--- a/package/system/fstools/Makefile
++++ b/package/system/fstools/Makefile
+@@ -8,7 +8,7 @@
+ include $(TOPDIR)/rules.mk
+ 
+ PKG_NAME:=fstools
+-PKG_RELEASE:=1
++PKG_RELEASE:=2
+ 
+ PKG_SOURCE_PROTO:=git
+ PKG_SOURCE_URL=$(PROJECT_GIT)/project/fstools.git
+diff --git a/package/system/fstools/patches/100-block-no-anonymous-mount-of-UBI-volumes.patch b/package/system/fstools/patches/100-block-no-anonymous-mount-of-UBI-volumes.patch
+new file mode 100644
+index 0000000..9bbd29a
+--- /dev/null
++++ b/package/system/fstools/patches/100-block-no-anonymous-mount-of-UBI-volumes.patch
+@@ -0,0 +1,19 @@
++From: dttos <dttos@localhost>
++Subject: block: leave UBI volumes out of anonymous mounts
++
++With anon_mount set, for USB disks, block also mounts every UBIFS volume it
++finds in the router's own flash, for writing. On a router with two firmware
++banks those are the volumes of the other firmware: mounting one replays its
++journal and may start repairs. An entry in fstab still mounts one.
++
++--- a/block.c
+++++ b/block.c
++@@ -1499,7 +1499,7 @@
++ 
++ 			target = _target;
++ 		}
++-	} else if (anon_mount) {
+++	} else if (anon_mount && strncmp(device, "ubi", 3)) {
++ 		if (asprintf(&_target, "/mnt/%s", device) == -1)
++ 			exit(ENOMEM);
++ 
+-- 
+2.56.1
+
