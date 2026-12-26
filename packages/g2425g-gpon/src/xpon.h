@@ -183,6 +183,15 @@ struct airoha_xpon_phy_soc_data {
 	int (*configure)(struct airoha_xpon_phy *priv);
 	void (*complete_ready)(struct airoha_xpon_phy *priv);
 	void (*reset_rx)(struct airoha_xpon_phy *priv);
+	/*
+	 * PHY offsets this chip may be touched at (without: the EN7528's), and
+	 * those that may only be read. Keep these four last: the ONU package
+	 * shares this header.
+	 */
+	const u16 *regs;
+	const u16 *ro_regs;
+	unsigned int num_regs;
+	unsigned int num_ro_regs;
 };
 
 struct airoha_xpon_phy {

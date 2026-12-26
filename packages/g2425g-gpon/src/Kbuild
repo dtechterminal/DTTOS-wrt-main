@@ -1,16 +1,23 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Nokia G-2425G GPON, receive-only build. See g2425g_rx_only.h.
+# Airoha's ARM chips (EN7523) get their own PHY part and no UX3320.
 ccflags-y += -I$(src)/include \
 	-DCONFIG_OPTICAL_FRONTEND_MODULE=1 \
 	-DCONFIG_OPTICAL_FRONTEND_HWMON_MODULE=1
 
 obj-m += i2c-en7528-sif.o
 obj-m += optical_frontend.o
+ifndef CONFIG_ARCH_AIROHA
 obj-m += ux3320.o
+endif
 obj-m += phy-airoha-xpon.o
+ifndef CONFIG_ARCH_AIROHA
 obj-m += phy-airoha-xpon-en7528.o
+endif
+obj-$(if $(CONFIG_ARCH_AIROHA),m) += phy-airoha-xpon-en7523.o
 obj-m += gpon-rxmon.o
 
 optical_frontend-y := optical-core.o optical-hwmon.o
 phy-airoha-xpon-y := phy-xpon-core.o
 phy-airoha-xpon-en7528-y := phy-xpon-en7528.o
+phy-airoha-xpon-en7523-y := phy-xpon-en7523.o

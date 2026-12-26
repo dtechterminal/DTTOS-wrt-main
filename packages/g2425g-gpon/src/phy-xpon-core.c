@@ -56,7 +56,8 @@ MODULE_PARM_DESC(rx_sd_inv, "RX_SD polarity override for XPON_SETTING bit 6: -1 
  * to a hole hangs the bus (a devmem read of offset 0x000 locked up the
  * G-2425G until the watchdog reset it). Only the 70 offsets that the stock
  * phy.ko touches are allowed (gpon/tools/mmio_consts.py over its
- * disassembly); anything else reads as 0 and is not written.
+ * disassembly); anything else reads as 0 and is not written. Another chip
+ * brings its own list (struct airoha_xpon_phy_soc_data).
  */
 static const u16 en7528_stock_phy_regs[] = {
 	0x100, 0x104, 0x108, 0x10c, 0x110, 0x114, 0x118, 0x11c,
@@ -70,14 +71,19 @@ static const u16 en7528_stock_phy_regs[] = {
 	0x534, 0x580, 0x5e0, 0x5f0, 0x5f4, 0x5f8
 };
 
-static bool airoha_xpon_phy_reg_ok(struct airoha_xpon_phy *priv, u32 reg)
+static bool airoha_xpon_phy_reg_ok(struct airoha_xpon_phy *priv, u32 reg, bool write)
 {
-	int i;
+	const u16 *regs = priv->soc->regs ?: en7528_stock_phy_regs;
+	unsigned int i, n = priv->soc->regs ? priv->soc->num_regs :
+			    ARRAY_SIZE(en7528_stock_phy_regs);
 
 	if (priv->soc->pma_offset || priv->soc->ana_offset)
 		return true;
-	for (i = 0; i < ARRAY_SIZE(en7528_stock_phy_regs); i++)
-		if (en7528_stock_phy_regs[i] == reg)
+	for (i = 0; i < n; i++)
+		if (regs[i] == reg)
+			return true;
+	for (i = 0; !write && i < priv->soc->num_ro_regs; i++)
+		if (priv->soc->ro_regs[i] == reg)
 			return true;
 	dev_warn_ratelimited(priv->dev,
 			     "PHY register %#x is not used by stock firmware: access blocked\n",
@@ -99,7 +105,7 @@ static void __iomem *airoha_xpon_phy_reg(struct airoha_xpon_phy *priv, u32 reg)
 
 u32 airoha_xpon_phy_read(struct airoha_xpon_phy *priv, u32 reg)
 {
-	if (!airoha_xpon_phy_reg_ok(priv, reg))
+	if (!airoha_xpon_phy_reg_ok(priv, reg, false))
 		return 0;
 	return readl(airoha_xpon_phy_reg(priv, reg));
 }
@@ -108,7 +114,7 @@ EXPORT_SYMBOL_GPL(airoha_xpon_phy_read);
 void airoha_xpon_phy_write(struct airoha_xpon_phy *priv, u32 reg,
 			   u32 val)
 {
-	if (!airoha_xpon_phy_reg_ok(priv, reg))
+	if (!airoha_xpon_phy_reg_ok(priv, reg, true))
 		return;
 	writel(val, airoha_xpon_phy_reg(priv, reg));
 }
