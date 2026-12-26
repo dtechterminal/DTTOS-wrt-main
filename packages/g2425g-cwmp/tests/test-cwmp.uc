@@ -576,6 +576,8 @@ for (let all in [ false, true ]) {
 
 	ok(ip.port == 'pon0' && ip.bridge?.device == 'br-wan', 'isp_port: a bridge with a port on the fibre is on the fibre');
 	ok(cwmp.isp_port(bw, bdev([ 'lan4', 'pon0' ])).port == 'pon0', 'isp_port: the untagged fibre port too');
+	ip = cwmp.isp_port(bw, bdev([ 'lan1.100', 'pon0.100' ]));
+	ok(ip.port == 'pon0' && ip.bridge?.device == 'br-wan', 'isp_port: only a VLAN of the LAN port bridged');
 	ip = cwmp.isp_port(bw, bdev([ 'lan4', 'eth1' ]));
 	ok(ip.port == null && ip.bridge != null, 'isp_port: a bridge without the fibre: no port');
 	ip = cwmp.isp_port({ proto: 'pppoe', device: 'pon0.100' }, []);
@@ -594,6 +596,9 @@ for (let all in [ false, true ]) {
 	ok(p.network.wan == null, 'plan: bridge mode: a static Internet connection is not applied either');
 	p = B({ cdevs: cd, conns: { igd_1_1_ppp_1: ppp, igd_1_3_ip_1: { kind: 'ip', services: 'VOIP', vlan: '500' } } });
 	ok(p.network.wan == null && p.network.voip?.device == 'pon0.500' && 'voip' in p.zone_join, 'plan: bridge mode: the voice VLAN is still set up');
+	p = B({ cdevs: cd, conns: { igd_1_1_ppp_1: ppp, igd_1_3_ip_1: { kind: 'ip', services: 'VOIP', vlan: '500' } } }, [ 'lan1.100', 'pon0.100' ]);
+	ok(p.network.wan == null && !p.wan && p.network.isp_vlan_100 == null && p.network.voip?.device == 'pon0.500',
+	   'plan: bridge mode on a VLAN of the LAN port: the WAN stays, the voice VLAN is set up');
 	p = B({ conns: { igd_1_1_ppp_1: ppp, igd_1_3_ip_1: { kind: 'ip', services: 'VOIP', vlan: '100' } } });
 	ok(p.network.voip == null && length(filter(p.notes, (n) => index(n, 'shares the WAN') >= 0)) == 1,
 	   'plan: bridge mode: the bridged VLAN counts as the Internet VLAN');
