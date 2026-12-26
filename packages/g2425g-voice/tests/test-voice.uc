@@ -504,7 +504,7 @@ ok(length(voice.call_list(voice.parse_call_log(''))) == 0 && length(voice.parse_
 	const APPS = [ 'Answer', 'Dial', 'Echo', 'Goto', 'GotoIf', 'Hangup', 'NoOp', 'PlayTones', 'StopPlayTones', 'Playback',
 		'Set', 'MSet', 'Wait', 'Ringing', 'Progress', 'Busy', 'Congestion', 'PJSIPHangup' ];
 	const FUNCS = [ 'CALLERID', 'CDR', 'FILTER', 'IF', 'LEN', 'PJSIP_DIAL_CONTACTS', 'PJSIP_HEADER', 'PJSIP_ENDPOINT', 'PJSIP_AOR',
-		'PJSIP_CONTACT', 'REGEX', 'REPLACE', 'TOLOWER', 'TOUPPER', 'TRIM', 'ISNULL', 'EXISTS', 'SET', 'QUOTE' ];
+		'PJSIP_CONTACT', 'REGEX', 'REPLACE', 'STRREPLACE', 'TOLOWER', 'TOUPPER', 'TRIM', 'ISNULL', 'EXISTS', 'SET', 'QUOTE' ];
 	let plans = {};
 
 	for (let n in fs.lsdir(`${dir}/expected`) ?? [])
@@ -596,6 +596,15 @@ ok(length(voice.call_list(voice.parse_call_log(''))) == 0 && length(voice.parse_
 	ok(match(on, /contact=sip:sip\.example\.net[^\n]*\nqualify_frequency=30\n/) != null, 'qualify: on by default (30 s)');
 	ok(match(off, /contact=sip:sip\.example\.net[^\n]*\nqualify_frequency=0\n/) != null, 'qualify: 0 turns the OPTIONS off');
 	ok(length(voice.validate_account({ ...acc, qualify: 'maybe' }).errors) == 1, 'qualify: must be 0 or 1');
+
+	/* never answered: calls go to the server's address (the proxy when the
+	 * account has one), not to the account's contact, which Asterisk refuses */
+	let ex = voice.render({ main: {}, lines: { line0: { enabled: '1' } },
+		accounts: { sip0: { ...acc, proxy: '192.0.2.67', outbound_proxy: '192.0.2.53', line: 'line0' } } }, {}).files['extensions.conf'];
+
+	ok(index(ex, ' same => n,Set(C=${PJSIP_DIAL_CONTACTS(sip0)})\n same => n,GotoIf($["${C}" = ""]?direct)\n same => n,Dial(PJSIP/${NUM}@sip0,120)\n') >= 0 &&
+	   index(ex, ' same => n(direct),Dial(PJSIP/sip0/sip:${STRREPLACE(NUM,#,%23)}@192.0.2.67:5060,120)\n') >= 0,
+		'outgoing call: the server\'s address when it answers no OPTIONS');
 }
 
 /* catalog(): the one codec list, as cortex.voice status sends it to the UI */

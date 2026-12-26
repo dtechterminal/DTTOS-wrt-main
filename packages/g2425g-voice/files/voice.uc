@@ -787,8 +787,9 @@ const ACCOUNT_SPEC = {
 	codec: [ 'codec', [ 'auto' ] ],
 	dtmf_mode: [ 'dtmf_mode', 'rfc4733' ],
 	/* OPTIONS to the server every 30 s (the "unreachable" state). 0 for a
-	 * server that never answers them: Asterisk would mark it unavailable
-	 * and refuse every outgoing call (Tata Play's landline server) */
+	 * server that never answers them (Tata Play's landline server):
+	 * Asterisk marks it unavailable, and calls then go to its address
+	 * unchecked (render(), the line's outgoing calls) */
 	qualify: [ 'enabled', '1' ],
 	line: [ 'line', '' ],
 	source: [ 'source', 'manual' ],
@@ -1392,7 +1393,8 @@ export function render(cfg, opts) {
 
 		/* OPTIONS every 30 s keep the conntrack entry of the registration
 		 * flow alive, so calls from the registrar get in with no open port */
-		p += `[${n}]\ntype=aor\ncontact=${esc(sip_uri(contact_host, contact_port, t))}\nqualify_frequency=${a.qualify == '0' ? 0 : 30}\n\n`;
+		a.contact = sip_uri(contact_host, contact_port, t);
+		p += `[${n}]\ntype=aor\ncontact=${esc(a.contact)}\nqualify_frequency=${a.qualify == '0' ? 0 : 30}\n\n`;
 
 		p += `[${n}]\ntype=registration\ntransport=${tr}\n`;
 		p += `server_uri=${esc(sip_uri(a.registrar, rport, t))}\n`;
@@ -1598,7 +1600,15 @@ export function render(cfg, opts) {
 				callout += ` same => n,Set(CALLERID(name)=${acc.display_name})\n`;
 
 			x += `exten => _[0-9*#+].,1,NoOp(out via ${acc.name})\n${callout}`;
-			x += ` same => n,Dial(PJSIP/\${FILTER(0-9*#+,\${EXTEN})}@${acc.name},120)\n same => n,Hangup()\n`;
+			/* a server that takes REGISTER and calls but never answers
+			 * OPTIONS leaves the account without a reachable contact, and
+			 * Asterisk refuses <number>@<account> (the caller gets 404):
+			 * dial the server's address then, which is not checked. A
+			 * '#' has to be escaped in an address */
+			x += ' same => n,Set(NUM=${FILTER(0-9*#+,${EXTEN})})\n';
+			x += ` same => n,Set(C=\${PJSIP_DIAL_CONTACTS(${acc.name})})\n same => n,GotoIf($["\${C}" = ""]?direct)\n`;
+			x += ` same => n,Dial(PJSIP/\${NUM}@${acc.name},120)\n same => n,Hangup()\n`;
+			x += ` same => n(direct),Dial(PJSIP/${acc.name}/sip:\${STRREPLACE(NUM,#,%23)}@${esc(substr(acc.contact, 4))},120)\n same => n,Hangup()\n`;
 		}
 
 		/* hot line: off-hook dials this number at once, through the same
