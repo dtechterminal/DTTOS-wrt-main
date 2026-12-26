@@ -1,0 +1,28 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: dttos <dttos@localhost>
+Date: Sun, 27 Dec 2026 00:42:13 +0530
+Subject: [PATCH 60/61] kernel: give the mt7530 IGMP fix to every target
+
+The switch of the Airoha EN7523 (GX Group MT41P) runs on the same driver
+functions as the one of the EcoNet EN7528, and has the same fault: with
+IGMP snooping the entry of a group that a LAN port joined misses the CPU
+port, so a WiFi device in the same group stops receiving it from the LAN.
+
+Move the patch from the econet patches to the generic ones, unchanged. The
+driver comes out the same for the EN7528.
+
+Not tried on an EN7523 yet.
+
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+ .../730-net-dsa-mt7530-keep-the-CPU-port-in-MDB-entries.patch     | 0
+ 1 file changed, 0 insertions(+), 0 deletions(-)
+ rename target/linux/{econet/patches-6.18 => generic/pending-6.18}/730-net-dsa-mt7530-keep-the-CPU-port-in-MDB-entries.patch (100%)
+
+diff --git a/target/linux/econet/patches-6.18/730-net-dsa-mt7530-keep-the-CPU-port-in-MDB-entries.patch b/target/linux/generic/pending-6.18/730-net-dsa-mt7530-keep-the-CPU-port-in-MDB-entries.patch
+similarity index 100%
+rename from target/linux/econet/patches-6.18/730-net-dsa-mt7530-keep-the-CPU-port-in-MDB-entries.patch
+rename to target/linux/generic/pending-6.18/730-net-dsa-mt7530-keep-the-CPU-port-in-MDB-entries.patch
+-- 
+2.56.1
+
