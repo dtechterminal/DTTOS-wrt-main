@@ -1,4 +1,4 @@
-From 428d5428225ae0b213ecb69153d8f1b4371d412f Mon Sep 17 00:00:00 2001
+From f45b89d442f3cdf95d619e872abbdd511b70f070 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Tue, 1 Dec 2026 20:09:07 +0530
 Subject: [PATCH 23/59] netifd: find the interrupts of devices behind a MIPS

@@ -1,4 +1,4 @@
-From e4a233a38a0f4ff32ea580eafb031a0fc2027e69 Mon Sep 17 00:00:00 2001
+From 7840c3f4a7c31fdf061a0bc543e3e591cf8ce1fe Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Tue, 1 Dec 2026 13:28:49 +0530
 Subject: [PATCH 10/59] econet: en7528: nokia g-2425g: build-time switch for

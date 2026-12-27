@@ -1,4 +1,4 @@
-From 60db4e6c17531a38813e405e9766eaaecc048020 Mon Sep 17 00:00:00 2001
+From d30b1b0e5d3669ee52b16fc7628a86dd8968d5b8 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Thu, 3 Dec 2026 06:59:10 +0530
 Subject: [PATCH 43/59] econet: default WireGuard peer RX crypto on

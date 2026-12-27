@@ -1,4 +1,4 @@
-From c875f5dc3eba7ded6f26d676b7a154286c2a5dbb Mon Sep 17 00:00:00 2001
+From c0f531078cc3869950309065a2a77b0373a9a362 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Tue, 1 Dec 2026 20:04:18 +0530
 Subject: [PATCH 18/59] build: add CONFIG_PKG_NO_MIPS16, a per-image list of
