@@ -3,13 +3,13 @@
 The port's OpenWrt changes, exported from the local `nokia-g2425g` branch with
 `git format-patch`. They apply on top of upstream openwrt/openwrt `main` at:
 
-    1e7005674ee9c266bdf60dc05e3ecbd083845e27  (2026-12-26 realtek: l3: keep gateways in use by routed traffic probed)
+    30e256f721a7e7ffed75de6f1e62d9d33ccde2f2  (2026-12-21 realtek: dsa: l3: add a parameter to disable route offload)
 
 To rebuild the tree:
 
     git clone https://github.com/openwrt/openwrt.git openwrt
     cd openwrt
-    git checkout -b nokia-g2425g 1e7005674ee9c266bdf60dc05e3ecbd083845e27
+    git checkout -b nokia-g2425g 30e256f721a7e7ffed75de6f1e62d9d33ccde2f2
     git am ../openwrt-patches/*.patch
     ln -s ../configs/files files          # test overlay: early SSH, bootcount
     cp ../configs/feeds.conf feeds.conf   # feeds pinned to the tested revisions

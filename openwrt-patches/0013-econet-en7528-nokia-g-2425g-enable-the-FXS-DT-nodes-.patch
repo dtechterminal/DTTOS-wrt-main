@@ -1,4 +1,4 @@
-From 583118bebde072d26c00a0c5ebeb0b937ca7912a Mon Sep 17 00:00:00 2001
+From bc20570147d6ba3b2ce0a2ca00f0485af98b75a8 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Tue, 1 Dec 2026 17:06:17 +0530
 Subject: [PATCH 13/59] econet: en7528: nokia g-2425g: enable the FXS DT nodes

@@ -1,4 +1,4 @@
-From b53cfb018256a6cc62d90c1812e3c78c837536e0 Mon Sep 17 00:00:00 2001
+From ece79b28d1b6a09e1a7510e2e6b0bcb7a9b03f54 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Tue, 1 Dec 2026 18:03:45 +0530
 Subject: [PATCH 15/59] econet: en7528: describe the EIP-93 crypto engine,

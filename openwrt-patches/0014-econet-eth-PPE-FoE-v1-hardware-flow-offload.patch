@@ -1,4 +1,4 @@
-From b8285399b9a7b7f00360a090b2ab1bb7d38fe087 Mon Sep 17 00:00:00 2001
+From 0f6ad5d19ecfe6d20060e9965693d78a9688f813 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Tue, 1 Dec 2026 17:28:27 +0530
 Subject: [PATCH 14/59] econet-eth: PPE (FoE v1) hardware flow offload

@@ -1,4 +1,4 @@
-From 27a4cb49ba8a8e3c53bef07fa3fafc394a6ff1fe Mon Sep 17 00:00:00 2001
+From 1e914aec7f523b72d4fd2ca8ce686cb473ffec06 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Tue, 1 Dec 2026 21:21:42 +0530
 Subject: [PATCH 29/59] econet: mips-gic: program all-VPE local interrupts on a
