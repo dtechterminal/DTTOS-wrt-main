@@ -35,6 +35,9 @@
  * The MAC block is only touched after the PHY driver has selected GPON in
  * SCU WAN_CONF: with any other WAN mode a MAC register access hangs the
  * bus (seen on the G-2425G, 2026-12-01).
+ *
+ * On the EN7523 a PHY that does not lock is reset again from here, and only while
+ * the optics chip sees light, see rxmon_retry().
  */
 #include <linux/debugfs.h>
 #include <linux/delay.h>
@@ -116,6 +119,7 @@ struct rxmon_board {
 	/*
 	 * The pin group "pon" holds the pin: needs the "pinmux" reg entry. All
 	 * that can take the pin is looked at, and bursts are counted with mac=0.
+	 * The PHY's LOS says nothing with that group off: ask the optics chip.
 	 */
 	bool en7523;
 };
@@ -127,6 +131,7 @@ static bool mac = true;
 module_param(mac, bool, 0444);
 MODULE_PARM_DESC(mac, "also start the downstream half of the GPON MAC (held at O2)");
 #define RXMON_SLOW_MS			1000
+#define RXMON_RETRY_MS			5000	/* as stock */
 
 enum rxmon_onu_state { ONU_O1 = 1, ONU_O2 = 2, ONU_O3 = 3 };
 
@@ -147,9 +152,11 @@ struct rxmon {
 	bool phy_on, mac_on, halted;
 	char halt_reason[96];
 	unsigned long next_slow;
+	unsigned long next_retry;
 
 	/* downstream */
 	bool phy_ready, phy_los, synced, fe_los;
+	bool light;			/* the optics chip is sure that there is some */
 	enum rxmon_onu_state state;
 	bool uo_seen;			/* Upstream_Overhead since last sync */
 	unsigned long sync_since;
@@ -233,7 +240,7 @@ static bool rxmon_txdis_asserted(struct rxmon *rx)
 	return (ctrl & GPIO_CTRL_OUTPUT) && (oe & BIT(pin)) && (data & BIT(pin));
 }
 
-static int rxmon_fe_check(struct rxmon *rx, bool *los)
+static int rxmon_fe_check(struct rxmon *rx)
 {
 	struct optical_frontend_state st = {};
 	int ret;
@@ -243,8 +250,9 @@ static int rxmon_fe_check(struct rxmon *rx, bool *los)
 		return ret;
 	if (!(st.valid & OPTICAL_FRONTEND_STATE_F_TX_ENABLED) || st.tx_enabled)
 		return -EIO;
-	if (los)
-		*los = st.rx_los;
+	rx->fe_los = st.rx_los;
+	/* the EN7571 cannot tell before its receiver is on */
+	rx->light = (st.valid & OPTICAL_FRONTEND_STATE_F_RX_LOS) && !st.rx_los;
 	return 0;
 }
 
@@ -307,7 +315,7 @@ static bool rxmon_interlocks(struct rxmon *rx, bool slow)
 		return false;
 	}
 	if (slow && rx->fe) {
-		int ret = rxmon_fe_check(rx, &rx->fe_los);
+		int ret = rxmon_fe_check(rx);
 
 		if (ret) {
 			rxmon_halt(rx, ret == -EIO ? "optics report TX enabled" :
@@ -442,10 +450,32 @@ static void rxmon_update_link(struct rxmon *rx, bool slow)
 		rx->spf_last = spf;
 		rx->gtc_last = mac_rd(rx, GPON_DBG_RX_GTC_CNT);
 	}
-	if (slow && !airoha_xpon_phy_get_gpon_rx_counters(rx->phy, &c)) {
+	if (slow && (rx->light || !rx->board->en7523) &&
+	    !airoha_xpon_phy_get_gpon_rx_counters(rx->phy, &c)) {
 		rx->frames = c.frames;
 		rx->lof = c.lof;
 	}
+}
+
+/*
+ * EN7523: light, and the PHY does not get ready: reset its receiver again every 5 s,
+ * as stock does. Without light nothing is done to the PHY. When a fibre comes, the
+ * next slow poll sees its light, and the PHY has 5 s to lock by itself first.
+ *
+ * It is done here, and not in the PHY's own work, because rx->lock also keeps the
+ * MAC's registers from being read during the reset. Whether the MAC needs the PHY's
+ * clock for that is not known.
+ */
+static void rxmon_retry(struct rxmon *rx)
+{
+	if (!rx->board->en7523)
+		return;
+	if (rx->light && !rx->phy_ready) {
+		if (!time_after_eq(jiffies, rx->next_retry))
+			return;
+		airoha_xpon_phy_retry_rx(rx->phy);
+	}
+	rx->next_retry = jiffies + msecs_to_jiffies(RXMON_RETRY_MS);
 }
 
 static void rxmon_poll(struct work_struct *work)
@@ -460,6 +490,7 @@ static void rxmon_poll(struct work_struct *work)
 	if (!rx->halted && rxmon_interlocks(rx, slow)) {
 		rxmon_update_link(rx, slow);
 		rxmon_drain_ploam(rx);
+		rxmon_retry(rx);
 	}
 	mutex_unlock(&rx->lock);
 
@@ -790,7 +821,7 @@ static int rxmon_probe(struct platform_device *pdev)
 				     rx->board->txdis_pin,
 				     rxmon_pon_group_on(rx) ? " (pin group \"pon\" is on)" : "");
 	if (rx->fe) {
-		ret = rxmon_fe_check(rx, &rx->fe_los);
+		ret = rxmon_fe_check(rx);
 		if (ret)
 			return dev_err_probe(dev, -EPERM,
 					     "optics do not report TX disabled (%d): refusing to start\n",
@@ -826,6 +857,7 @@ static int rxmon_probe(struct platform_device *pdev)
 	debugfs_create_file("ploam_probe", 0400, rx->debugfs, rx, &rxmon_ploam_probe_fops);
 
 	rx->next_slow = jiffies;
+	rx->next_retry = jiffies + msecs_to_jiffies(RXMON_RETRY_MS);
 	schedule_delayed_work(&rx->poll, 0);
 	dev_info(dev, G2425G_GPON_BUILD " GPON monitor running (%s); laser held off by GPIO%u%s\n",
 		 mac ? "PHY + MAC" : "PHY only", rx->board->txdis_pin,

@@ -42,6 +42,11 @@ enum airoha_xpon_phy_gpon_oper_state {
 
 /* EN7580 and AN7581 link-state reads serialize with calibration and may sleep. */
 int airoha_xpon_phy_get_link_state(struct phy *phy, bool *ready, bool *los);
+/*
+ * EN7523: another try for a receiver that is not ready, for a caller who knows that
+ * there is light. Up to it: once in 5 s, and to keep the MAC's registers alone meanwhile.
+ */
+int airoha_xpon_phy_retry_rx(struct phy *phy);
 /* EN751221: latch, read and clear the BIP error counter; atomic-safe. */
 int airoha_xpon_phy_take_gpon_bip(struct phy *phy, u32 *count);
 int airoha_xpon_phy_get_gpon_tx_counters(struct phy *phy,

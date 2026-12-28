@@ -17,7 +17,8 @@
  *  - the SCU is mapped from a second "scu" reg entry (the board SCU node is
  *    the en7523 clock/reset driver, not a syscon), and the WAN mode
  *    register is restored when the PHY is powered off;
- *  - optional "pon" pinctrl state, selected only with pon_pinmux=1.
+ *  - optional "pon" pinctrl state, selected only with pon_pinmux=1;
+ *  - no register is touched while the PHY is in reset (reg_lock).
  */
 
 #include <linux/bitfield.h>
@@ -103,33 +104,91 @@ static void __iomem *airoha_xpon_phy_reg(struct airoha_xpon_phy *priv, u32 reg)
 	return priv->base + reg;
 }
 
+/*
+ * No register may be touched while the PHY is in reset, for good or for the
+ * millisecond of airoha_xpon_phy_pulse_rx(). An access that is never answered
+ * stops the router without a word: on the GX Group MT41P the monitor reading into
+ * a pulse on the other core is the likely cause of a freeze (2026-12-28, not
+ * proven). The stock phy.ko there holds a lock over its pulse, too.
+ *
+ * So these three functions and the pulse are the only ones that touch a register.
+ */
 u32 airoha_xpon_phy_read(struct airoha_xpon_phy *priv, u32 reg)
 {
+	unsigned long flags;
+	u32 val = 0;
+
 	if (!airoha_xpon_phy_reg_ok(priv, reg, false))
 		return 0;
-	return readl(airoha_xpon_phy_reg(priv, reg));
+	spin_lock_irqsave(&priv->reg_lock, flags);
+	if (priv->out_of_reset)
+		val = readl(airoha_xpon_phy_reg(priv, reg));
+	spin_unlock_irqrestore(&priv->reg_lock, flags);
+	return val;
 }
 EXPORT_SYMBOL_GPL(airoha_xpon_phy_read);
 
 void airoha_xpon_phy_write(struct airoha_xpon_phy *priv, u32 reg,
 			   u32 val)
 {
+	unsigned long flags;
+
 	if (!airoha_xpon_phy_reg_ok(priv, reg, true))
 		return;
-	writel(val, airoha_xpon_phy_reg(priv, reg));
+	spin_lock_irqsave(&priv->reg_lock, flags);
+	if (priv->out_of_reset)
+		writel(val, airoha_xpon_phy_reg(priv, reg));
+	spin_unlock_irqrestore(&priv->reg_lock, flags);
 }
 EXPORT_SYMBOL_GPL(airoha_xpon_phy_write);
 
 void airoha_xpon_phy_rmw(struct airoha_xpon_phy *priv, u32 reg,
 			 u32 mask, u32 val)
 {
-	u32 regval = airoha_xpon_phy_read(priv, reg);
+	void __iomem *p = airoha_xpon_phy_reg(priv, reg);
+	unsigned long flags;
 
-	regval &= ~mask;
-	regval |= val & mask;
-	airoha_xpon_phy_write(priv, reg, regval);
+	if (!airoha_xpon_phy_reg_ok(priv, reg, true))
+		return;
+	spin_lock_irqsave(&priv->reg_lock, flags);
+	if (priv->out_of_reset)
+		writel((readl(p) & ~mask) | (val & mask), p);
+	spin_unlock_irqrestore(&priv->reg_lock, flags);
 }
 EXPORT_SYMBOL_GPL(airoha_xpon_phy_rmw);
+
+/*
+ * Pulse the RX PLL/counter reset. Everybody else waits for its end, with
+ * interrupts off, as in stock's phy_ready_recover_expires().
+ */
+void airoha_xpon_phy_pulse_rx(struct airoha_xpon_phy *priv)
+{
+	void __iomem *set3 = airoha_xpon_phy_reg(priv, XPON_PHYSET3);
+	unsigned long flags;
+	u32 val;
+
+	spin_lock_irqsave(&priv->reg_lock, flags);
+	if (priv->out_of_reset) {
+		val = readl(set3);
+		writel(val | XPON_PHYSET3_PLL_RST | XPON_PHYSET3_COUNTER_RST, set3);
+		mdelay(1);
+		writel(val, set3);
+		/* stock reads on at once here, and waits 1 us in its xPON_Logic_Reset() */
+		udelay(10);
+	}
+	spin_unlock_irqrestore(&priv->reg_lock, flags);
+}
+EXPORT_SYMBOL_GPL(airoha_xpon_phy_pulse_rx);
+
+/* false: before the reset is asserted. An access that is on its way comes to its end. */
+static void airoha_xpon_phy_set_out_of_reset(struct airoha_xpon_phy *priv, bool out)
+{
+	unsigned long flags;
+
+	spin_lock_irqsave(&priv->reg_lock, flags);
+	priv->out_of_reset = out;
+	spin_unlock_irqrestore(&priv->reg_lock, flags);
+}
 
 int airoha_xpon_phy_set_xgspon_profile(struct phy *phy,
 				       const struct airoha_xpon_phy_burst_profile *profile)
@@ -232,6 +291,20 @@ static int airoha_xpon_phy_get_active_gpon(struct phy *phy,
 	*privp = priv;
 	return 0;
 }
+
+int airoha_xpon_phy_retry_rx(struct phy *phy)
+{
+	struct airoha_xpon_phy *priv;
+	int ret;
+
+	ret = airoha_xpon_phy_get_active_gpon(phy, &priv);
+	if (ret)
+		return ret;
+	if (!airoha_xpon_phy_ready(priv) && !airoha_xpon_phy_los(priv))
+		airoha_xpon_phy_pulse_rx(priv);
+	return 0;
+}
+EXPORT_SYMBOL_GPL(airoha_xpon_phy_retry_rx);
 
 /*
  * Latch, read and clear the GPON BIP error counter, as the vendor
@@ -643,6 +716,7 @@ static int airoha_xpon_phy_reset(struct phy *phy)
 	int ret;
 
 	dev_info(priv->dev, "asserting xPON PHY reset\n");
+	airoha_xpon_phy_set_out_of_reset(priv, false);
 	ret = reset_control_assert(priv->reset);
 	if (ret)
 		return dev_err_probe(priv->dev, ret,
@@ -656,6 +730,7 @@ static int airoha_xpon_phy_reset(struct phy *phy)
 				     "failed to deassert xPON PHY reset\n");
 
 	mdelay(1);
+	airoha_xpon_phy_set_out_of_reset(priv, true);
 	dev_info(priv->dev, "xPON PHY reset released\n");
 	return 0;
 }
@@ -688,6 +763,7 @@ static int airoha_xpon_phy_exit(struct phy *phy)
 	priv->ready_reported = false;
 	priv->initialized = false;
 
+	airoha_xpon_phy_set_out_of_reset(priv, false);
 	ret = reset_control_assert(priv->reset);
 	if (ret)
 		dev_warn(priv->dev, "failed to assert xPON PHY reset: %d\n",
@@ -775,7 +851,7 @@ static void airoha_xpon_phy_ready_work(struct work_struct *work)
 	struct airoha_xpon_phy *priv =
 		container_of(to_delayed_work(work),
 			     struct airoha_xpon_phy, ready_work);
-	u32 state, val;
+	u32 state;
 
 	if (!READ_ONCE(priv->powered))
 		return;
@@ -793,23 +869,15 @@ static void airoha_xpon_phy_ready_work(struct work_struct *work)
 		}
 
 		/*
-		 * Pulse the RX PLL/counter reset while LOS is deasserted. The MT41P's
-		 * stock phy_ready_recover_expires() (EN7523) does so in every state
-		 * that is not ready; the EN7528 here only in state 2.
+		 * Pulse the RX PLL/counter reset while LOS is deasserted.
 		 * With LOS asserted, leave the PHY powered and simply wait.
 		 */
-		if ((priv->soc->retry_any_state || state == XPON_PHYSTA1_SYNCING) &&
+		if (!priv->soc->consumer_retries && state == XPON_PHYSTA1_SYNCING &&
 		    !airoha_xpon_phy_los(priv)) {
-			if (priv->soc->reset_rx) {
+			if (priv->soc->reset_rx)
 				priv->soc->reset_rx(priv);
-			} else {
-				val = airoha_xpon_phy_read(priv, XPON_PHYSET3);
-				airoha_xpon_phy_write(priv, XPON_PHYSET3,
-						      val | XPON_PHYSET3_PLL_RST |
-					 XPON_PHYSET3_COUNTER_RST);
-				mdelay(1);
-				airoha_xpon_phy_write(priv, XPON_PHYSET3, val);
-			}
+			else
+				airoha_xpon_phy_pulse_rx(priv);
 			dev_dbg(priv->dev,
 				"reset RX PLL while LOS=0 and PHY_READY=0\n");
 		}
@@ -956,6 +1024,7 @@ static void airoha_xpon_phy_cleanup(void *data)
 	cancel_delayed_work_sync(&priv->ready_work);
 	airoha_xpon_phy_set_tx_gpio(priv, false);
 	airoha_xpon_phy_set_vcc_enabled(priv, false);
+	airoha_xpon_phy_set_out_of_reset(priv, false);
 	ret = reset_control_assert(priv->reset);
 	if (ret)
 		dev_warn(priv->dev, "failed to hold xPON PHY reset: %d\n", ret);
@@ -991,6 +1060,7 @@ int airoha_xpon_phy_probe(struct platform_device *pdev)
 			 rx_sd_inv ? "inverted" : "not inverted");
 	}
 	spin_lock_init(&priv->counter_lock);
+	spin_lock_init(&priv->reg_lock);
 	INIT_DELAYED_WORK(&priv->ready_work, airoha_xpon_phy_ready_work);
 
 	/*
