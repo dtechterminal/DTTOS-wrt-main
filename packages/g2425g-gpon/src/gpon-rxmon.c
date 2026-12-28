@@ -133,6 +133,16 @@ MODULE_PARM_DESC(mac, "also start the downstream half of the GPON MAC (held at O
 #define RXMON_SLOW_MS			1000
 #define RXMON_RETRY_MS			5000	/* as stock */
 
+/*
+ * For one test and nothing else: does the router stand the reset of the PHY's receiver?
+ * Normally that comes with light only, so with a fibre in the socket, and a freeze then
+ * would end in the stock firmware, which can switch the laser on. With this it comes in
+ * the dark, and with light never. Not faster than the look for light.
+ */
+static unsigned int test_dark_pulse_ms;
+module_param(test_dark_pulse_ms, uint, 0444);
+MODULE_PARM_DESC(test_dark_pulse_ms, "TEST ONLY, EN7523, never with a fibre: reset the PHY's receiver every so many ms (1000 or more) while there is no light; 0 = off (default)");
+
 enum rxmon_onu_state { ONU_O1 = 1, ONU_O2 = 2, ONU_O3 = 3 };
 
 struct rxmon {
@@ -156,7 +166,7 @@ struct rxmon {
 
 	/* downstream */
 	bool phy_ready, phy_los, synced, fe_los;
-	bool light;			/* the optics chip is sure that there is some */
+	bool light, dark;		/* the optics chip is sure that there is some; or none */
 	enum rxmon_onu_state state;
 	bool uo_seen;			/* Upstream_Overhead since last sync */
 	unsigned long sync_since;
@@ -179,6 +189,8 @@ struct rxmon {
 	u32 base_mac_tx_bst, base_mac_tx_gem, base_phy_tx_frames, base_phy_tx_bursts;
 	u32 mac_tx_bst, mac_tx_gem, phy_tx_frames, phy_tx_bursts;
 	u32 int_seen;
+
+	u32 test_pulses;		/* see test_dark_pulse_ms */
 };
 
 static const char *const ploam_names[] = {
@@ -264,6 +276,7 @@ static int rxmon_fe_check(struct rxmon *rx)
 	rx->fe_los = st.rx_los;
 	/* the EN7571 cannot tell before its receiver is on */
 	rx->light = (st.valid & OPTICAL_FRONTEND_STATE_F_RX_LOS) && !st.rx_los;
+	rx->dark = (st.valid & OPTICAL_FRONTEND_STATE_F_RX_LOS) && st.rx_los;
 	return 0;
 }
 
@@ -475,17 +488,20 @@ static void rxmon_update_link(struct rxmon *rx, bool slow)
  * It is done here, and not in the PHY's own work, because rx->lock also keeps the
  * MAC's registers from being read during the reset. Whether the MAC needs the PHY's
  * clock for that is not known.
+ *
+ * With test_dark_pulse_ms the same, but in the dark only.
  */
 static void rxmon_retry(struct rxmon *rx)
 {
 	if (!rx->board->en7523)
 		return;
-	if (rx->light && !rx->phy_ready) {
+	if ((test_dark_pulse_ms ? rx->dark : rx->light) && !rx->phy_ready) {
 		if (!time_after_eq(jiffies, rx->next_retry))
 			return;
-		airoha_xpon_phy_retry_rx(rx->phy);
+		if (airoha_xpon_phy_retry_rx(rx->phy) > 0)
+			rx->test_pulses++;
 	}
-	rx->next_retry = jiffies + msecs_to_jiffies(RXMON_RETRY_MS);
+	rx->next_retry = jiffies + msecs_to_jiffies(test_dark_pulse_ms ?: RXMON_RETRY_MS);
 }
 
 static void rxmon_poll(struct work_struct *work)
@@ -631,6 +647,8 @@ static ssize_t status_show(struct device *dev, struct device_attribute *attr,
 		rx->phy_tx_frames - rx->base_phy_tx_frames,
 		rx->phy_tx_bursts - rx->base_phy_tx_bursts,
 		rx->int_seen);
+	if (test_dark_pulse_ms)
+		len += sysfs_emit_at(buf, len, "test_dark_pulses=%u\n", rx->test_pulses);
 	/* OLT burst parameters, G.984.3 9.2.3.1 / 9.2.3.20 (not identity) */
 	if (rx->uo_valid)
 		len += sysfs_emit_at(buf, len,
@@ -789,6 +807,9 @@ static int rxmon_probe(struct platform_device *pdev)
 	rx->board = device_get_match_data(dev);
 	if (!rx->board)
 		return -ENODEV;
+	if (test_dark_pulse_ms && (!rx->board->en7523 || test_dark_pulse_ms < RXMON_SLOW_MS))
+		return dev_err_probe(dev, -EINVAL, "test_dark_pulse_ms: refusing, EN7523 only and %u or more\n",
+				     RXMON_SLOW_MS);
 	rx->state = ONU_O1;
 	mutex_init(&rx->lock);
 	INIT_DELAYED_WORK(&rx->poll, rxmon_poll);
@@ -866,7 +887,10 @@ static int rxmon_probe(struct platform_device *pdev)
 	debugfs_create_file("ploam_probe", 0400, rx->debugfs, rx, &rxmon_ploam_probe_fops);
 
 	rx->next_slow = jiffies;
-	rx->next_retry = jiffies + msecs_to_jiffies(RXMON_RETRY_MS);
+	rx->next_retry = jiffies + msecs_to_jiffies(test_dark_pulse_ms ?: RXMON_RETRY_MS);
+	if (test_dark_pulse_ms)
+		dev_warn(dev, "TEST, never with a fibre: the PHY's receiver is reset every %u ms in the dark\n",
+			 test_dark_pulse_ms);
 	schedule_delayed_work(&rx->poll, 0);
 	dev_info(dev, G2425G_GPON_BUILD " GPON monitor running (%s); laser held off by GPIO%u%s\n",
 		 mac ? "PHY + MAC" : "PHY only", rx->board->txdis_pin,
