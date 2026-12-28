@@ -1,0 +1,85 @@
+diff --git a/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/wanform.js b/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/wanform.js
+index bcc2934..a39a1f2 100644
+--- a/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/wanform.js
++++ b/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/wanform.js
+@@ -454,7 +454,9 @@ return baseclass.extend({
+ 			};
+ 			f.check('sqm', _('Smart Queues'), x.sqm, _('Keep latency low when the line is busy'), { show: man,
+ 				help: [
+-					_('Set the rates to about 90% of your measured speeds. Only worth it when latency rises a lot while the line is busy (a speed test shows it); otherwise it just caps your speed. Flows the hardware packet engine offloads skip the queue, so with hardware offloading on, only the remaining traffic is shaped.'),
++					_('Set the rates to about 90% of your measured speeds. Only worth it when latency rises a lot while the line is busy (a speed test shows it); otherwise it just caps your speed.') + ' ' + (ctx.sqmStopsHw ?
++						_('While it is on, the hardware offloading of this router is off and the processor does all the work.') :
++						_('Flows the hardware packet engine offloads skip the queue, so with hardware offloading on, only the remaining traffic is shaped.')),
+ 					sp ? E('div', {}, [ _('Last speed test: %.1f / %.1f Mbit/s, so about %s / %s.').format(sp.down, sp.up, nine(sp.down), nine(sp.up)) ]) : ''
+ 				] });
+ 			f.input('sqmdown', _('Download (Mbit/s)'), x.sqmdown || (sp ? nine(sp.down) : ''), { show: (v) => man(v) && v.sqm, placeholder: sp ? nine(sp.down) : '100', validate: vQ('down') });
+diff --git a/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/set/internet.js b/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/set/internet.js
+index 531dbe8..0838a4e 100644
+--- a/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/set/internet.js
++++ b/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/set/internet.js
+@@ -496,8 +496,11 @@ return view.extend({
+ 		const msg = E('span', { 'class': 'u-ebar-msg' });
+ 		const btn = E('button', { 'type': 'button', 'class': 'btn' }, [ _('Save') ]);
+ 		const warn = (t) => E('div', { 'class': 'u-sinfo warn' }, [ data.icon('triangle-alert'), E('span', {}, [ t ]) ]);
++		/* Smart Queues on, on a router whose packet engine goes off for that */
++		const paused = !hwOk && st?.hardware_sqm === false && uci.sections('sqm', 'queue').some((q) => q.enabled == '1');
+ 		const hwWhy = !st ? _('Hardware offloading is unavailable: the router did not report its packet engine status.') :
+ 			!st.hardware_driver ? _('Hardware offloading is unavailable: the Ethernet driver in this firmware has no packet engine (PPE) support.') :
++			paused ? _('Hardware offloading is off while Smart Queues is on for a connection: what the hardware forwards would pass by the queues. It comes back when Smart Queues is switched off.') :
+ 			_('Hardware offloading needs the packet engine (PPE) of the Ethernet driver, which is switched off on this boot, possibly by an automatic recovery (see /etc/econet-ppe-recovery.log). To turn it back on, write "on" to /etc/econet-ppe and reboot. Until then, Software offloading works.');
+ 
+ 		f.radios('mode', _('Mode'), cur, [
+@@ -549,7 +552,7 @@ return view.extend({
+ 
+ 		return [
+ 			set.info(_('Once a connection has been checked by the firewall, its packets take a short path that skips the firewall rules and the routing lookup. This applies to routed traffic (to the Internet and between networks), not to devices talking within one network. It lowers the processor load per forwarded packet and raises how many packets the router can forward.')),
+-			cur == 'hardware' && st && !hwOk ? warn(_('Hardware offloading is selected, but the packet engine is off, so the firewall offloads in software.')) : '',
++			cur == 'hardware' && st && !hwOk && !paused ? warn(_('Hardware offloading is selected, but the packet engine is off, so the firewall offloads in software.')) : '',
+ 			cur != 'off' && !swOk ? warn(_('This firmware has no flowtable support (kmod-nft-offload), so nothing is offloaded.')) : '',
+ 			f.node,
+ 			E('div', { 'class': 'u-frow' }, [ E('div', { 'class': 'u-flabel' }), E('div', { 'class': 'u-sacts' }, [ btn, msg ]) ])
+@@ -723,7 +726,7 @@ return view.extend({
+ 		if (port) ports.add(port);
+ 
+ 		const { form: f, before } = wanform.build(s, {
+-			ports, br: br.length > 0, pon: true, ponTx: data.fibreInstalled(this.gst),
++			ports, br: br.length > 0, pon: true, ponTx: data.fibreInstalled(this.gst), sqmStopsHw: this.off?.hardware_sqm === false,
+ 			/* the newest speed test, for the Smart Queues rates */
+ 			speed: (this.hist || []).filter((r) => r.down > 0 && r.up > 0).sort((a, b) => b.time - a.time)[0],
+ 			up: (p) => this.snap?.ports?.find((x) => x.device === p)?.up,
+diff --git a/packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-hw.uc b/packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-hw.uc
+index 025c69e..ae20532 100644
+--- a/packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-hw.uc
++++ b/packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-hw.uc
+@@ -332,6 +332,10 @@ const methods = {
+ 				ct.close();
+ 			}
+ 
++			/* the packet engine may stay on while SQM shapes a connection;
++			   the EN7523's (its service mt41p-hwnat) goes off then */
++			out.hardware_sqm = out.hardware_counts;
++
+ 			return out;
+ 		}
+ 	}
+diff --git a/packages/luci-app-cortex/tests/hw/test.uc b/packages/luci-app-cortex/tests/hw/test.uc
+index 8b2f1ce..ed1e0b9 100644
+--- a/packages/luci-app-cortex/tests/hw/test.uc
++++ b/packages/luci-app-cortex/tests/hw/test.uc
+@@ -117,6 +117,16 @@ put('/sys/class/net/pon0/x', '');
+ eq(call('gpon').pon, { supported: true }, 'gpon: old firmware, pon0');
+ eq(call('gpon').ri, { partition: null, readable: false }, 'gpon: no ri partition');
+ 
++/* offload: which packet engine it is, and what it does with SQM on */
++clean();
++put('/sys/module/econet_eth/parameters/en75_ppe', 'Y\n');
++f = call('offload');
++eq([ f.hardware, f.hardware_counts, f.hardware_sqm ], [ true, true, true ], 'offload: EN7528');
++clean();
++put('/sys/module/airoha_eth/parameters/ppe', 'N\n');
++f = call('offload');
++eq([ f.hardware, f.hardware_driver, f.hardware_counts, f.hardware_sqm ], [ false, true, false, false ], 'offload: EN7523, off for now');
++
+ system(`rm -rf '${root}'`);
+ print(`cortex.hw: ${passed} passed, ${failed} failed\n`);
+ exit(failed ? 1 : 0);
