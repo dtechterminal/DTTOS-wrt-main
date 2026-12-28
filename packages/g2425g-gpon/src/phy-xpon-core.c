@@ -2,10 +2,10 @@
 /*
  * Shared digital xPON PHY services and backend provider setup.
  *
- * Out-of-tree copy of drivers/phy/airoha/xpon/core.c from
- * github.com/Sirherobrine23/airoha_kernel branch airoha_all, commit
- * 83fc64e197ba81758c38054245335d4d81ea7816 (GPL-2.0-only), RECEIVE-ONLY
- * build for the Nokia G-2425G (g2425g_rx_only.h). Changes:
+ * Out-of-tree copy of drivers/phy/airoha/xpon/core.c by Matheus Sampaio Queiroga
+ * <srherobrine20@gmail.com> from github.com/Sirherobrine23/airoha_kernel, branch
+ * airoha_all, commit 83fc64e197ba81758c38054245335d4d81ea7816 (GPL-2.0-only),
+ * RECEIVE-ONLY build for the Nokia G-2425G (g2425g_rx_only.h). Changes:
  *  - TX_DISABLE (when a tx-disable GPIO is given at all) is only ever
  *    driven to its asserted, laser-off level; set_tx_enable(true) fails;
  *  - upstream framing (GPON overhead/preamble/delimiter, extended preamble,

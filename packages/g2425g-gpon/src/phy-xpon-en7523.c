@@ -3,12 +3,12 @@
  * EN7523 xPON PHY backend, RECEIVE-ONLY.
  *
  * The frame (register names, provider set-up) is that of
- * drivers/phy/airoha/xpon/en7523.c in github.com/Sirherobrine23/airoha_kernel
- * branch airoha_all, commit 83fc64e197ba81758c38054245335d4d81ea7816
- * (GPL-2.0-only). The register sequence is not: it is the one the stock phy.ko
- * of a GX Group MT41P writes for GPON, taken with an emulator
- * (tests/expected/en7523-phy.trace), and tests/test_en7523.c compares the two
- * write by write. Left out on purpose:
+ * drivers/phy/airoha/xpon/en7523.c by Matheus Sampaio Queiroga
+ * <srherobrine20@gmail.com> in github.com/Sirherobrine23/airoha_kernel, branch
+ * airoha_all, commit 83fc64e197ba81758c38054245335d4d81ea7816 (GPL-2.0-only).
+ * The register sequence is not: it is the one the stock phy.ko of a GX Group
+ * MT41P writes for GPON, taken with an emulator (tests/expected/en7523-phy.trace),
+ * and tests/test_en7523.c compares them write by write. Left out on purpose:
  *  - the pin group "pon" (0x1fa20218 bit 0). It holds GPIO 16, the pin that
  *    keeps the laser off on the MT41P: gpon-rxmon refuses to run with it on;
  *  - the burst delimiter (0x404), which only shapes what is sent;
