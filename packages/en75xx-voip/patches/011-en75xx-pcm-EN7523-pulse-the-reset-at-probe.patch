@@ -1,0 +1,27 @@
+en75xx-pcm: EN7523: pulse the reset before the first access.
+
+The vendor's pcm1.ko does it first of all. The driver did it only when the
+audio starts, and not even then once the clock runs, so it relied on the
+boot loader having taken the block out of reset. EN7528 and EN751221 stay
+as they are: there it is proven.
+
+diff --git a/src/en75xx_pcm.c b/src/en75xx_pcm.c
+index 048cbdd..d01c28f 100644
+--- a/src/en75xx_pcm.c
++++ b/src/en75xx_pcm.c
+@@ -1311,6 +1311,15 @@ static int en75xx_pcm_probe(struct platform_device *pdev)
+ 		return dev_err_probe(dev, PTR_ERR(pcm->rst),
+ 				     "cannot get PCM reset\n");
+ 
++	/* As the vendor's pcm1.ko, before the first access to a register: the
++	 * boot loader need not have taken the block out of reset.
++	 */
++	if (pcm->soc->pcm_v2) {
++		ret = en75xx_pcm_soft_reset(pcm);
++		if (ret)
++			return dev_err_probe(dev, ret, "cannot pulse the PCM reset\n");
++	}
++
+ 	mutex_init(&pcm->lock);
+ 	INIT_LIST_HEAD(&pcm->node);
+ 	INIT_DELAYED_WORK(&pcm->poll_work, en75xx_pcm_poll_work);

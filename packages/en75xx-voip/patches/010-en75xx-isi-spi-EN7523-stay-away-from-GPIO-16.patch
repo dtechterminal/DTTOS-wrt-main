@@ -1,0 +1,25 @@
+en75xx-isi-spi: EN7523: never select the pin groups that take GPIO 16.
+
+The pin groups "pcm2" and "pcm_spi" take GPIO 16. On the MT41P that pin
+holds the fibre's laser off. A single device needs neither of them, and the
+driver selects neither; the build now breaks if that ever changes.
+
+diff --git a/src/en75xx_isi_spi.c b/src/en75xx_isi_spi.c
+index ce7c7bb..7df091d 100644
+--- a/src/en75xx_isi_spi.c
++++ b/src/en75xx_isi_spi.c
+@@ -136,6 +136,14 @@ MODULE_PARM_DESC(csi_trace, "Trace wrapper TX completion for the DXS channel-0 c
+ #define EN7523_CHIP_SCU_PINMUX_MASK	0x00000c00u
+ /* pcm1.ko init: 0x1d0 |= 1 (clock-out gate?) -- see pinmux_extra_set */
+ #define EN7523_CHIP_SCU_PINMUX_EXTRA	0x00000001u
++/*
++ * The pin groups "pcm2" (GPIO 16-19) and "pcm_spi" (GPIO 16-19 and 24-27). One
++ * device needs neither, and on a fibre router GPIO 16 can be the pin that holds
++ * the laser off. Whoever adds a second device has to look at the board first.
++ */
++#define EN7523_CHIP_SCU_GPIO16_GROUPS	(BIT(13) | BIT(16))
++static_assert(!((EN7523_CHIP_SCU_GPIO_DEV1 | EN7523_CHIP_SCU_CSI_RESET) &
++		EN7523_CHIP_SCU_GPIO16_GROUPS));
+ 
+ /* chipScuReg entry 3 (GET_HIR()==0xb), from this exact board's own spi_si32192.ko/pcm1.ko */
+ #define EN7528_CHIP_SCU_CLKSRC		0x15c
