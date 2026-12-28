@@ -84,11 +84,26 @@ images() {
 	echo "\"$(echo "$board" | tr _ ,)\"" > "$b-sysupgrade.bin"
 }
 bundle() { run "$1" stage_bundle_device | grep -o 'refused: .*' || (cd "$W/dist" && echo $(ls)); }
+# the files the sums name, when each is right
+sums() { (cd "$W/dist" && sha256sum --quiet -c SUMS && echo $(cut -d' ' -f3 SUMS)); }
 board=some_arm
 images airoha/en7523 some_arm boot.itb rootfs.squashfs
 is "arm: the bundle has its images" "$(bundle "$W/arm")" \
 	"SUMS install.sh openwrt-airoha-en7523-some_arm-squashfs-boot.itb openwrt-airoha-en7523-some_arm-squashfs-sysupgrade.bin release-notes.md"
 is "arm: its own check ran, not the .trx one" "$(cat "$W/checked")" "checked some_arm"
+is "arm: the sums are of the images and install.sh" "$(sums)" \
+	"install.sh openwrt-airoha-en7523-some_arm-squashfs-boot.itb openwrt-airoha-en7523-some_arm-squashfs-sysupgrade.bin"
+# a router that adds files to its release
+mkdir "$W/more"; cp "$W/arm/device.sh" "$W/arm/diffconfig" "$W/more/"
+echo 'device_bundle() { [ -f "$1/install.sh" ] && echo GPL > "$1/LICENSE.x" && echo CONFIG_X=y > "$1/kernel.config"; }' >> "$W/more/device.sh"
+is "more: its files are in the bundle" "$(bundle "$W/more")" \
+	"LICENSE.x SUMS install.sh kernel.config openwrt-airoha-en7523-some_arm-squashfs-boot.itb openwrt-airoha-en7523-some_arm-squashfs-sysupgrade.bin release-notes.md"
+is "more: and in the sums" "$(sums)" \
+	"LICENSE.x install.sh kernel.config openwrt-airoha-en7523-some_arm-squashfs-boot.itb openwrt-airoha-en7523-some_arm-squashfs-sysupgrade.bin"
+echo 'device_bundle() { mkdir "$1/x"; }' >> "$W/more/device.sh"
+is "more: a folder is refused" "$(bundle "$W/more" | grep -c 'only files')" 1
+echo 'device_bundle() { false; }' >> "$W/more/device.sh"
+is "more: a file it cannot get" "$(bundle "$W/more" | grep -c 'device_bundle')" 1
 echo bad > "$b-boot.itb"
 is "arm: an image its check refuses" "$(bundle "$W/arm" | grep -c 'image checks')" 1
 rm "$b-boot.itb"
@@ -98,6 +113,8 @@ is "arm: the image of another board" "$(bundle "$W/arm" | grep -c 'does not name
 board=some_mips; images econet/en7528 some_mips tclinux.trx
 is "mips: the bundle has the .trx" "$(bundle "$W/mips")" \
 	"SUMS install.sh openwrt-econet-en7528-some_mips-squashfs-sysupgrade.bin openwrt-econet-en7528-some_mips-squashfs-tclinux.trx release-notes.md"
+is "mips: the sums are of the images and install.sh" "$(sums)" \
+	"install.sh openwrt-econet-en7528-some_mips-squashfs-sysupgrade.bin openwrt-econet-en7528-some_mips-squashfs-tclinux.trx"
 is "mips: the .trx check ran" "$(cat "$W/checked")" "trx some_mips"
 [ "$fails" = 0 ] || { echo "$fails failed"; exit 1; }
 echo "other-target: all passed"

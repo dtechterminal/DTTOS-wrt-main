@@ -51,6 +51,9 @@
 #                sysupgrade.bin) and device_check_images PREFIX PROFILE,
 #                a function that checks PREFIX-<ending> in place of the
 #                checks for a .trx.
+#                And, if the release needs more files (a licence, the
+#                kernel's .config): device_bundle DIR, which puts them into
+#                DIR. SHA256SUMS names them, so they are published too.
 #                The G-2425G's own child names it in device.sh and has
 #                nothing else there: its config and files are the shared ones.
 #                Release notes written by hand (notes/releases/<tag>.md) and
@@ -621,7 +624,11 @@ stage_bundle_device() {
 		for f in $IMAGES; do cp "$bin/$IMG_BASE-$p-squashfs-$f" "$DIST/"; done
 	done
 	name_release > "$DIST/install.sh"
-	(cd "$DIST" && sha256sum install.sh openwrt-* > "$SUMS_ASSET")
+	if declare -F device_bundle >/dev/null; then
+		device_bundle "$DIST" || die "device_bundle of $DEVICE_DIR failed"
+	fi
+	f=$(cd "$DIST" && sha256sum -- *) || die "$DIST: only files go into a release"
+	printf '%s\n' "$f" > "$DIST/$SUMS_ASSET"
 	changelog > "$DIST/release-notes.md"
 	ls -l "$DIST"
 }
