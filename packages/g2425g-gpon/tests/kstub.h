@@ -61,15 +61,17 @@ void klog(const char *fmt, ...);
 #define dev_warn_ratelimited	dev_info
 #define dev_err_probe(d, e, ...) (dev_info(d, __VA_ARGS__), (e))
 
-/* locks and work */
+/* locks and work; the locks hold off the test's second core */
+void take(int *lock);
+void release(int *lock);
 struct mutex { int held; };
-static inline void mutex_lock(struct mutex *m) { if (m->held++) abort(); }
-static inline void mutex_unlock(struct mutex *m) { if (--m->held) abort(); }
+#define mutex_lock(m)		take(&(m)->held)
+#define mutex_unlock(m)		release(&(m)->held)
 #define mutex_init(m)		((m)->held = 0)
 typedef int spinlock_t;
 #define spin_lock_init(l)	(*(l) = 0)
-#define spin_lock_irqsave(l, f)	((void)(l), (f) = 0)
-#define spin_unlock_irqrestore(l, f) ((void)(l), (void)(f))
+#define spin_lock_irqsave(l, f)	((f) = 0, take(l))
+#define spin_unlock_irqrestore(l, f) ((void)(f), release(l))
 struct work_struct { int pending; };
 struct delayed_work { struct work_struct work; void (*fn)(struct work_struct *); };
 #define to_delayed_work(w)	container_of(w, struct delayed_work, work)
@@ -140,6 +142,7 @@ struct platform_driver {
 #define dev_get_drvdata(d)	((d)->drvdata)
 #define platform_get_drvdata(p)	((p)->dev.drvdata)
 #define platform_set_drvdata(p, v) ((p)->dev.drvdata = (v))
+#define to_platform_device(d)	container_of(d, struct platform_device, dev)
 struct resource *platform_get_resource(struct platform_device *p, int type, int n);
 struct resource *platform_get_resource_byname(struct platform_device *p, int type, const char *name);
 #define devm_ioremap(d, a, n)	((void)(d), (void)(n), (void *)(a))
@@ -204,7 +207,9 @@ struct file_operations { void *show; };
 #define seq_puts(s, t)		((void)(s), klog(t))
 #define DEFINE_SHOW_ATTRIBUTE(n) static const struct file_operations n##_fops = { (void *)n##_show }
 #define debugfs_create_dir(n, p) ((struct dentry *)NULL)
-#define debugfs_create_file(n, m, d, p, f) ((void)(d), (void)(p), (void)(f))
+struct dentry *debugfs_create_file(const char *name, int mode, struct dentry *dir, void *data,
+				   const struct file_operations *fops);
+void debugfs_remove(struct dentry *file);
 #define debugfs_remove_recursive(d) ((void)(d))
 static inline u16 get_unaligned_be16(const u8 *p) { return p[0] << 8 | p[1]; }
 static inline void put_unaligned_be32(u32 v, u8 *p)

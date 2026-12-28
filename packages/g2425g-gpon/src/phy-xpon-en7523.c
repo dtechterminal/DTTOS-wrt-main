@@ -16,14 +16,17 @@
  *  - switching interrupts on: the core polls;
  *  - EPON: stock switches the laser on in its EPON set-up;
  *  - the 40 MHz crystal, which needs stock's calibration en7523_k_band().
- * Never run on a router.
+ * Has run on an MT41P for 4 minutes, without a fibre (2026-12-28). Then the router
+ * froze, see airoha_xpon_phy_read(). It has never received anything.
  */
 
 #include <linux/bitfield.h>
+#include <linux/debugfs.h>
 #include <linux/delay.h>
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/regmap.h>
+#include <linux/seq_file.h>
 
 #include "xpon.h"
 #include "g2425g_rx_only.h"
@@ -169,11 +172,7 @@ static int en7523_configure(struct airoha_xpon_phy *priv)
 	if (ret)
 		return ret;
 
-	val = airoha_xpon_phy_read(priv, XPON_PHYSET3);
-	airoha_xpon_phy_write(priv, XPON_PHYSET3,
-			      val | XPON_PHYSET3_PLL_RST | XPON_PHYSET3_COUNTER_RST);
-	mdelay(1);
-	airoha_xpon_phy_write(priv, XPON_PHYSET3, val);
+	airoha_xpon_phy_pulse_rx(priv);
 	airoha_xpon_phy_rmw(priv, XPON_PHYSET3, BIT(2), 0);
 
 	ret = en7523_scu_read(priv, ECONET_SCU_PHY_CTRL1, &val);
@@ -211,6 +210,34 @@ static int en7523_configure(struct airoha_xpon_phy *priv)
 	return 0;
 }
 
+/*
+ * /sys/kernel/debug/en7523-xpon-phy: ready, state, setting, signal, the counters for
+ * what is sent (on, frames, bursts), burst enable. For whoever wants to look: a
+ * register that is read round this driver can meet a reset, and hang the bus.
+ */
+static int en7523_regs_show(struct seq_file *s, void *unused)
+{
+	static const u16 regs[] = { 0x104, 0x130, 0x138, 0x5e0, 0x424, 0x434, 0x438, 0x4244 };
+	struct airoha_xpon_phy *priv = s->private;
+	u32 base = platform_get_resource(to_platform_device(priv->dev), IORESOURCE_MEM, 0)->start;
+	int i;
+
+	if (!READ_ONCE(priv->powered)) {
+		seq_puts(s, "off\n");
+		return 0;
+	}
+	for (i = 0; i < ARRAY_SIZE(regs); i++)
+		seq_printf(s, "0x%08x=0x%08x\n", base + regs[i], airoha_xpon_phy_read(priv, regs[i]));
+	return 0;
+}
+DEFINE_SHOW_ATTRIBUTE(en7523_regs);
+
+/* waits for whoever is reading it, before priv goes */
+static void en7523_remove_file(void *file)
+{
+	debugfs_remove(file);
+}
+
 static int en7523_probe(struct airoha_xpon_phy *priv, struct platform_device *pdev)
 {
 	struct resource *res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "chip-scu");
@@ -225,7 +252,9 @@ static int en7523_probe(struct airoha_xpon_phy *priv, struct platform_device *pd
 	if (!(readl(chip_scu + EN7523_CHIP_SCU_STRAP) & EN7523_STRAP_XTAL_25M))
 		return dev_err_probe(priv->dev, -EOPNOTSUPP,
 				     "40 MHz crystal: its set-up is not written\n");
-	return 0;
+	return devm_add_action_or_reset(priv->dev, en7523_remove_file,
+					debugfs_create_file("en7523-xpon-phy", 0400, NULL, priv,
+							    &en7523_regs_fops));
 }
 
 static const struct airoha_xpon_phy_soc_data en7523_xpon_phy_data = {
@@ -237,7 +266,7 @@ static const struct airoha_xpon_phy_soc_data en7523_xpon_phy_data = {
 	.num_regs = ARRAY_SIZE(en7523_phy_regs),
 	.ro_regs = en7523_phy_ro_regs,
 	.num_ro_regs = ARRAY_SIZE(en7523_phy_ro_regs),
-	.retry_any_state = true,
+	.consumer_retries = true,
 	.probe = en7523_probe,
 	.configure = en7523_configure,
 };

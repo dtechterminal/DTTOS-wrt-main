@@ -9,11 +9,14 @@
  *  - that the monitor does not start, or stops, when the pin that holds the
  *    laser off is not held, each condition on its own, or a burst is counted;
  *  - that it reads the state, the signal and the messages right, and when the
- *    PHY gets another try;
+ *    PHY gets another try: on the EN7523 only with light;
+ *  - that no register is touched while a reset is on, whatever a second core does;
  *  - that the EN7528 writes are what they were (expected/en7528-*.trace).
  * usage: test-en7523 DIR | test-en7523 --en7528 | --en7528-phy (print those
  * traces, with and without the MAC)
  */
+#include <pthread.h>
+#include <sched.h>
 #include <stdarg.h>
 #include "kstub.h"
 #include "../src/phy-xpon-core.c"
@@ -42,6 +45,8 @@ static int nev;
 static struct { u32 a, v; } reg[1000];
 static int nreg, state;
 static bool en7523, fe_tx, verbose;
+static bool fe_light, fe_sure;		/* the optics chip sees light; and can tell */
+static bool pulse;			/* the PHY's reset pulse is on */
 static u32 dying;			/* this register gives nonsense after so many reads */
 static u32 waking;			/* and this one only at its first read */
 static int reads_left;
@@ -91,6 +96,8 @@ static void bus(u32 a)
 {
 	int i;
 
+	if (a >= PHY && a < PHY + 0x5000)
+		CHECK(!pulse);				/* and nothing but its end while it is on */
 	if (!en7523)
 		return;
 	if (a >= PHY && a < PHY + 0x5000) {
@@ -100,6 +107,7 @@ static void bus(u32 a)
 		CHECK(!(*cell(PHY_RST) & BIT(0)));	/* out of reset */
 	}
 	if (a >= GMAC && a < GMAC + 0x1000) {
+		CHECK(!pulse);				/* its clock may come from the PHY */
 		CHECK(!(*cell(SCU + 0x70) & 0xff));	/* GPON is selected */
 		CHECK(!(*cell(MAC_RST) & BIT(31)));
 	}
@@ -137,11 +145,98 @@ static void put(u32 a, u32 v)
 
 void writel(u32 v, void *p)
 {
-	bus((uintptr_t)p);
-	put((uintptr_t)p, v);
+	const u32 rst = BIT(31) | BIT(27), a = (uintptr_t)p;
+
+	/* a pulse sets both bits of 0x108 and takes them back */
+	if (a == PHY + 0x108 && pulse)
+		pulse = false;
+	else if (a == PHY + 0x108 && (v & rst) == rst && (*cell(a) & rst) != rst) {
+		bus(a);
+		pulse = true;
+		put(a, v);
+		return;
+	}
+	bus(a);
+	put(a, v);
 }
 
-void delay_us(unsigned int us) { add('D', 0, us); }
+/* --- the second core -------------------------------------------------------- */
+/*
+ * While a pulse is on, a second thread does what "second" says. The test goes on
+ * once that has ended, or waits for a lock. Whatever it waits for, it gets when the
+ * lock is released, before anything else happens: no two things at once in the chip.
+ */
+static void (*second)(void);
+static pthread_t second_thread;
+static bool second_runs, second_done;
+static int *second_waits, second_waited, second_ran;
+static __thread bool on_second;
+
+/* what is in a lock: 0 free, 1 this side has it, 2 the second core */
+void take(int *lock)
+{
+	int nobody = 0;
+
+	while (!__atomic_compare_exchange_n(lock, &nobody, on_second ? 2 : 1, false,
+					    __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+		nobody = 0;
+		if (!on_second)
+			abort();		/* nobody would ever release it */
+		second_waited = 1;
+		__atomic_store_n(&second_waits, lock, __ATOMIC_RELEASE);
+		sched_yield();
+	}
+	if (on_second)
+		__atomic_store_n(&second_waits, NULL, __ATOMIC_RELEASE);
+}
+
+/* until it has ended, or waits for a lock that this side has */
+static void let_second_run(void)
+{
+	for (;;) {
+		int *lock = __atomic_load_n(&second_waits, __ATOMIC_ACQUIRE);
+
+		if (__atomic_load_n(&second_done, __ATOMIC_ACQUIRE)) {
+			pthread_join(second_thread, NULL);
+			second_runs = false;
+			return;
+		}
+		if (lock && __atomic_load_n(lock, __ATOMIC_ACQUIRE) == 1)
+			return;
+		sched_yield();
+	}
+}
+
+void release(int *lock)
+{
+	if (__atomic_load_n(lock, __ATOMIC_ACQUIRE) != (on_second ? 2 : 1))
+		abort();
+	__atomic_store_n(lock, 0, __ATOMIC_RELEASE);
+	if (!on_second && second_runs)
+		let_second_run();
+}
+
+static void *run_second(void *unused)
+{
+	on_second = true;
+	second();
+	__atomic_store_n(&second_done, true, __ATOMIC_RELEASE);
+	return unused;
+}
+
+void delay_us(unsigned int us)
+{
+	add('D', 0, us);
+	if (!pulse || !second || second_runs || on_second)
+		return;
+	second_done = false;
+	second_waits = NULL;
+	second_runs = true;
+	second_ran++;
+	if (pthread_create(&second_thread, NULL, run_second, NULL))
+		abort();
+	let_second_run();
+}
 
 void klog(const char *fmt, ...)
 {
@@ -190,9 +285,9 @@ struct optical_frontend *devm_optical_frontend_get_optional(struct device *dev, 
 int optical_frontend_get_state(struct optical_frontend *f, struct optical_frontend_state *st)
 {
 	(void)f;
-	st->valid = OPTICAL_FRONTEND_STATE_F_TX_ENABLED | OPTICAL_FRONTEND_STATE_F_RX_LOS;
+	st->valid = OPTICAL_FRONTEND_STATE_F_TX_ENABLED | (fe_sure ? OPTICAL_FRONTEND_STATE_F_RX_LOS : 0);
 	st->tx_enabled = fe_tx;
-	st->rx_los = true;
+	st->rx_los = !fe_light;
 	return 0;
 }
 
@@ -256,6 +351,26 @@ int devm_add_action_or_reset(struct device *dev, void (*fn)(void *), void *data)
 	acts[d][nacts[d]].fn = fn;
 	acts[d][nacts[d]++].data = data;
 	return 0;
+}
+
+/* one file is looked at: the PHY's. It has to go before the data it reads. */
+static void *phy_file_data;
+
+struct dentry *debugfs_create_file(const char *name, int mode, struct dentry *dir, void *data,
+				   const struct file_operations *fops)
+{
+	(void)mode, (void)dir, (void)fops;
+	if (strcmp(name, "en7523-xpon-phy"))
+		return NULL;
+	CHECK(!phy_file_data);		/* the one before is gone */
+	phy_file_data = data;
+	return data;
+}
+
+void debugfs_remove(struct dentry *file)
+{
+	CHECK(file && (void *)file == phy_file_data);
+	phy_file_data = NULL;
 }
 
 static void unbind(int d)
@@ -333,7 +448,8 @@ static void boot(const char *name, bool airoha, int start)
 	dying = waking = 0;
 	state = start;
 	en7523 = airoha;
-	fe_tx = false;
+	fe_tx = fe_light = pulse = false;
+	fe_sure = true;
 	jiffies = 1000;
 	mac = true;
 	rx_sd_inv = -1;
@@ -509,6 +625,18 @@ static void compare(void)
 	CHECK(i == nev && k == nwant);
 }
 
+/* the PHY's file in debugfs, its last line */
+static const char *phy_file(void)
+{
+	struct seq_file s = { phy_file_data };
+
+	if (!phy_file_data)
+		return "(none)";
+	last_log[0] = 0;
+	CHECK(!en7523_regs_show(&s, NULL));
+	return last_log;
+}
+
 static void phy_only(int start)
 {
 	int from;
@@ -526,8 +654,16 @@ static void phy_only(int start)
 	CHECK(!phy_power_off(&the_phy));
 	CHECK(*cell(SCU + 0x70) == start_value(SCU + 0x70));	/* WAN mode as it was */
 	CHECK(!(*cell(PHY + 0x104) & 1) && nev > from);
+	CHECK(!strcmp(phy_file(), "off\n"));
 	CHECK(!phy_exit(&the_phy));
 	CHECK(*cell(PHY_RST) & 1);				/* and held in reset */
+	/* nobody gets at it any more; bus() watches */
+	from = nev;
+	CHECK(!airoha_xpon_phy_read(phy_get_drvdata(&the_phy), 0x130));
+	airoha_xpon_phy_write(phy_get_drvdata(&the_phy), 0x234, 1);
+	airoha_xpon_phy_rmw(phy_get_drvdata(&the_phy), 0x424, 8, 8);
+	airoha_xpon_phy_pulse_rx(phy_get_drvdata(&the_phy));
+	CHECK(nev == from && !strcmp(phy_file(), "off\n"));
 }
 
 /* --- the monitor -------------------------------------------------------------- */
@@ -684,7 +820,7 @@ static void phy_says(u32 phy_state, bool los, u32 noise)
 static void receiving(void)
 {
 	struct airoha_xpon_phy *priv;
-	int chip, noise, los, n;
+	int noise, los, light, n;
 	bool again;
 	u32 s;
 
@@ -719,24 +855,117 @@ static void receiving(void)
 	CHECK(!strcmp(status("onu_state"), "O3") && !strcmp(status("mac_state"), "O2"));
 	no_transmit();
 
-	/* another try for a PHY that is not ready: the EN7528 only in state 2 */
-	for (chip = 0; chip < 2; chip++) {
-		boot(chip ? "retry" : "retry, EN7528", chip, 0);
-		CHECK(!start_monitor());
-		priv = phy_get_drvdata(&the_phy);
+	/* another try for a PHY that is not ready: the EN7528 by itself, in state 2 */
+	boot("retry, EN7528", false, 0);
+	CHECK(!start_monitor());
+	priv = phy_get_drvdata(&the_phy);
+	for (los = 0; los < 2; los++)
+		for (s = 0; s < 8; s++) {
+			phy_says(s, los, 0);
+			*cell(PHY + 0x108) = 0x1234;
+			nev = 0;
+			priv->ready_work.fn(&priv->ready_work.work);
+			again = !los && s == 2;
+			n = writes(PHY + 0x108, PHY + 0x10c);
+			CHECK(n == (again ? 2 : 0) && writes(0, ~0U) == n);
+			CHECK(*cell(PHY + 0x108) == 0x1234);
+			CHECK(!again || ev[0].v == (0x1234 | BIT(31) | BIT(27)));
+		}
+
+	/*
+	 * The EN7523 only on the monitor's word, every 5 seconds and only with light:
+	 * 1 = dark, 2 = the optics chip cannot tell, 3 = light
+	 */
+	boot("retry", true, 0);
+	CHECK(!start_monitor());
+	priv = phy_get_drvdata(&the_phy);
+	for (light = 1; light < 4; light++)
 		for (los = 0; los < 2; los++)
 			for (s = 0; s < 8; s++) {
+				fe_light = false;
+				poll(2);
+				fe_light = light > 1;
+				fe_sure = light != 2;
 				phy_says(s, los, 0);
 				*cell(PHY + 0x108) = 0x1234;
 				nev = 0;
 				priv->ready_work.fn(&priv->ready_work.work);
-				again = !los && (chip ? s != 6 : s == 2);
-				n = writes(PHY + 0x108, PHY + 0x10c);
-				CHECK(n == (again ? 2 : 0) && writes(0, ~0U) == n);
+				CHECK(!nev);
+				poll(8);			/* it may lock by itself first */
+				CHECK(!writes(PHY + 0x108, PHY + 0x10c));
+				poll(12);			/* 12 seconds in all */
+				again = light == 3 && !los && s != 6;
+				CHECK(writes(PHY + 0x108, PHY + 0x10c) == (again ? 4 : 0));
 				CHECK(*cell(PHY + 0x108) == 0x1234);
-				CHECK(!again || ev[0].v == (0x1234 | BIT(31) | BIT(27)));
+				/* else the counters for what is sent are read, and that is all */
+				n = writes(PHY + 0x424, PHY + 0x428);
+				CHECK(n == 20 && (light == 3 || writes(0, ~0U) == n));
 			}
-	}
+	no_transmit();
+}
+
+/* All that may touch a register of the PHY or the MAC, each on the second core */
+static struct airoha_xpon_phy *priv2(void) { return phy_get_drvdata(&the_phy); }
+static void link_state(void) { bool a, b; airoha_xpon_phy_get_link_state(&the_phy, &a, &b); }
+static void tx_counters(void) { u32 a, b; airoha_xpon_phy_get_gpon_tx_counters(&the_phy, &a, &b); }
+static void rx_counters(void)
+{
+	struct airoha_xpon_phy_gpon_rx_counters c;
+
+	airoha_xpon_phy_get_gpon_rx_counters(&the_phy, &c);
+}
+static void fec_status(void) { bool a, b; airoha_xpon_phy_get_gpon_fec_status(&the_phy, &a, &b); }
+static void one_read(void) { airoha_xpon_phy_read(priv2(), 0x130); }
+static void one_write(void) { airoha_xpon_phy_write(priv2(), 0x234, 1); }
+static void one_rmw(void) { airoha_xpon_phy_rmw(priv2(), 0x424, 8, 8); }
+static void own_work(void) { priv2()->ready_work.fn(&priv2()->ready_work.work); }
+static void its_file(void) { phy_file(); }
+static void mon_status(void) { status("sync"); }
+static void mon_regs(void) { rxmon_regs_show(&(struct seq_file){ platform_get_drvdata(&mon_dev) }, NULL); }
+
+/*
+ * The likely cause of the MT41P's freeze on 2026-12-28: one core reads while the
+ * other one has the PHY in reset. bus() complains about it.
+ */
+static void two_cores(void)
+{
+	/* the last three are the EN7523's; it alone keeps the MAC out of the pulse, too */
+	static void (*const looks[])(void) = {
+		link_state, tx_counters, rx_counters, fec_status, one_read, one_write, one_rmw, own_work,
+		its_file, mon_status, mon_regs,
+	};
+	int chip, i;
+
+	for (chip = 0; chip < 2; chip++)
+		for (i = 0; i < (chip ? 11 : 8); i++) {
+			boot(chip ? "a pulse and the other core" : "a pulse and the other core, EN7528", chip, 0);
+			CHECK(!start_monitor());
+			phy_says(2, false, 0);
+			fe_light = true;
+			second_ran = second_waited = 0;
+			second = looks[i];
+			if (chip)
+				poll(12);
+			else
+				own_work();
+			second = NULL;
+			/* it wanted to look, had to wait, and got its turn */
+			CHECK(second_ran == 1 && second_waited && !second_runs);
+			CHECK(!strcmp(status("halted"), "0"));
+		}
+}
+
+/* what it says when it runs, and that it goes through the lock */
+static void file(void)
+{
+	boot("the PHY's file", true, 0);
+	CHECK(!airoha_xpon_phy_probe(&phy_dev) && !strcmp(phy_file(), "off\n"));
+	CHECK(!phy_init(&the_phy) && !strcmp(phy_file(), "off\n"));
+	CHECK(!phy_power_on(&the_phy));
+	*cell(PHY + 0x4244) = 0x12345678;
+	CHECK(!strcmp(phy_file(), "0x1faf4244=0x12345678\n"));
+	unbind(0);
+	CHECK(!strcmp(phy_file(), "(none)"));
 }
 
 /* rx_sd_inv=0 turns the wire "there is light" round and nothing else */
@@ -775,6 +1004,7 @@ static void refusals(void)
 		CHECK(!airoha_xpon_phy_probe(&phy_dev) && !phy_init(&the_phy));
 		nev = 0;
 		CHECK(phy_power_on(&the_phy) == -EIO && !nev);
+		unbind(0);
 		CHECK(start_monitor() == -EIO && !writes(GMAC, GMAC + 0x1000));
 	}
 	boot("an SCU register that dies on the way", true, 0);
@@ -891,6 +1121,8 @@ int main(int argc, char **argv)
 		phy_only(start);
 	monitor();
 	receiving();
+	two_cores();
+	file();
 	signal_wire();
 	refusals();
 	boot("", true, 0);
