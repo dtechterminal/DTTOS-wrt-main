@@ -21,12 +21,13 @@
 #    2-channel chip on some G-2425G-A units, issue #76) drives the
 #    described line and keeps the others powered down;
 #  - patches 009 to 011: other converters than IBB12, and the EN7523
-#    (notes/research/fxs-en7523.md).
+#    (notes/research/fxs-en7523.md);
+#  - patch 012: "the line is off" only when the chip has said so.
 #
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=en75xx-voip
-PKG_RELEASE:=10
+PKG_RELEASE:=11
 
 include $(CURDIR)/airoha-voip.mk
 

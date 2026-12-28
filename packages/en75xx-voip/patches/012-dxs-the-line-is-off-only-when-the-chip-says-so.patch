@@ -1,0 +1,194 @@
+en75xx-slic-dxs, drv_tapi_dxs: "the line is off" only when the chip says so.
+
+On the way down the bridge ignored whether the voltage really went off the
+line. Nor could it have known: an order that is written to a chip which does
+not listen any more looks like a success. Whoever trusted it could touch a
+phone socket with 50 or 100 volts on it.
+
+- en75xx_dxs_kernel_line_off() gives the order and waits, up to about two
+  seconds, for the chip's own report that the line's mode is "disabled".
+- After that the bridge asks the chip for its firmware version. It reads one
+  command after the other, so an answer means that it has read the order.
+- The last thing the bridge says is one of two: "DXS line: off, the chip has
+  confirmed it", or "DXS line: THERE MAY BE VOLTAGE ON IT", also when an order
+  of the way down returned an error. Before the first voltage it says "DXS
+  line: there can be a voltage on it from now on".
+
+This changes the way down on the EN7528, too. It was tried in an emulator with
+a made-up chip only.
+
+diff --git a/include/en75xx_dxs_kernel.h b/include/en75xx_dxs_kernel.h
+index 722e00f..9cf94cf 100644
+--- a/include/en75xx_dxs_kernel.h
++++ b/include/en75xx_dxs_kernel.h
+@@ -17,4 +17,6 @@ int en75xx_dxs_kernel_firmware(unsigned int index, const u8 *data, size_t size);
+ int en75xx_dxs_kernel_bbd(unsigned int index, const u8 *data, size_t size);
+ /* Diagnostic only; leaves calibration pending and must not activate a line. */
+ int en75xx_dxs_kernel_bbd_prepare(unsigned int index, const u8 *data, size_t size);
++/* Switches a line off. 0 only when the chip itself has reported that it is off. */
++int en75xx_dxs_kernel_line_off(unsigned int index, unsigned int channel);
+ #endif
+diff --git a/src/en75xx_slic_dxs.c b/src/en75xx_slic_dxs.c
+index 566db55..54bf1aa 100644
+--- a/src/en75xx_slic_dxs.c
++++ b/src/en75xx_slic_dxs.c
+@@ -67,6 +67,7 @@ struct en75xx_dxs {
+ 	unsigned int chip_count;	/* FXS channels the chip reports, >= count */
+ 	bool basic;
+ 	bool started;
++	bool powered;			/* the chip may have put a voltage on a line */
+ 	bool stopping;
+ 	u32 faults;
+ 	u32 loaded_fw;
+@@ -301,9 +302,28 @@ static void dxs_events(struct work_struct *work)
+ 		schedule_delayed_work(&dxs->events, msecs_to_jiffies(20));
+ }
+ 
++static int dxs_verify_firmware(struct en75xx_dxs *dxs, const char *stage);
++
++/* 0 only when the chip itself says that every line is off. */
++static int dxs_lines_off(struct en75xx_dxs *dxs)
++{
++	unsigned int i;
++	int ret, err = 0;
++
++	for (i = 0; i < dxs->chip_count; i++) {
++		ret = en75xx_dxs_kernel_line_off(dxs->index, i);
++		if (ret)
++			dev_err(dxs->dev, "DXS: the chip does not report that line %u is off: %d\n", i, ret);
++		err |= ret;
++	}
++	/* It reads one command after the other: if it answers now, it has read them. */
++	return err ? -EIO : dxs_verify_firmware(dxs, "after the lines went off");
++}
++
+ static void dxs_shutdown(struct en75xx_dxs *dxs)
+ {
+ 	unsigned int i;
++	int err = 0;
+ 
+ 	WRITE_ONCE(dxs->stopping, true);
+ 	cancel_delayed_work_sync(&dxs->events);
+@@ -314,10 +334,16 @@ static void dxs_shutdown(struct en75xx_dxs *dxs)
+ 			en75xx_voice_unregister_line(line->voice);
+ 			line->voice = NULL;
+ 		}
++		if (line->handle && dxs->started)
++			err |= dxs_ioctl(dxs, line->handle, IFX_TAPI_RING_STOP, NULL);
++	}
++	if (dxs->powered)
++		err |= dxs_lines_off(dxs);
++	for (i = 0; i < DXS_LINES; i++) {
++		struct en75xx_dxs_line *line = &dxs->line[i];
+ 		if (line->handle) {
+ 			if (dxs->started) {
+-				dxs_ioctl(dxs, line->handle, IFX_TAPI_RING_STOP, NULL);
+-				dxs_scalar(dxs, line->handle, IFX_TAPI_LINE_FEED_SET, IFX_TAPI_LINE_FEED_DISABLED);
++				err |= dxs_scalar(dxs, line->handle, IFX_TAPI_LINE_FEED_SET, IFX_TAPI_LINE_FEED_DISABLED);
+ 				if (line->pcm_active)
+ 					dxs_scalar(dxs, line->handle, IFX_TAPI_PCM_ACTIVATION_SET, IFX_DISABLE);
+ 			}
+@@ -327,9 +353,9 @@ static void dxs_shutdown(struct en75xx_dxs *dxs)
+ 	}
+ 	if (dxs->handle) {
+ 		if (dxs->started)
+-			dxs_ioctl(dxs, dxs->handle, IFX_TAPI_DEV_STOP, NULL);
++			err |= dxs_ioctl(dxs, dxs->handle, IFX_TAPI_DEV_STOP, NULL);
+ 		if (dxs->basic)
+-			dxs_ioctl(dxs, dxs->handle, FIO_DXS_DEV_RESET, NULL);
++			err |= dxs_ioctl(dxs, dxs->handle, FIO_DXS_DEV_RESET, NULL);
+ 		ifx_tapi_kclose(dxs->handle);
+ 		dxs->handle = NULL;
+ 	}
+@@ -337,6 +363,14 @@ static void dxs_shutdown(struct en75xx_dxs *dxs)
+ 		en75xx_pcm_put(dxs->pcm);
+ 		dxs->pcm = NULL;
+ 	}
++	if (!dxs->powered)
++		return;
++	dxs->powered = false;
++	/* People and scripts rely on these two: "off" is the chip's word, never ours. */
++	if (err)
++		dev_crit(dxs->dev, "DXS line: THERE MAY BE VOLTAGE ON IT, the chip has not confirmed that it is off\n");
++	else
++		dev_info(dxs->dev, "DXS line: off, the chip has confirmed it\n");
+ }
+ 
+ static int dxs_pcm_settings(struct en75xx_dxs *dxs)
+@@ -740,6 +774,8 @@ static int en75xx_dxs_probe(struct platform_device *pdev)
+ 	}
+ 	dev_info(dev, "DXS DEV_START completed; loading BBD %s (%zu bytes)\n",
+ 		 bbdname, bbd->size);
++	dxs->powered = true;
++	dev_info(dev, "DXS line: there can be a voltage on it from now on\n");
+ 	if (bbd_only)
+ 		ret = en75xx_dxs_kernel_bbd_prepare(dxs->index, bbd->data, bbd->size);
+ 	else
+diff --git a/vendor/maxlinear/drv_tapi_dxs-1.0.0.0/src/dxs/drv_dxs_alm.c b/vendor/maxlinear/drv_tapi_dxs-1.0.0.0/src/dxs/drv_dxs_alm.c
+index 2ef66d8..436ccc1 100644
+--- a/vendor/maxlinear/drv_tapi_dxs-1.0.0.0/src/dxs/drv_dxs_alm.c
++++ b/vendor/maxlinear/drv_tapi_dxs-1.0.0.0/src/dxs/drv_dxs_alm.c
+@@ -23,6 +23,7 @@
+ #include <drv_tapi_config.h>
+ #include "drv_dxs_api.h"
+ #ifdef __KERNEL__
++#include <linux/export.h>
+ #include <linux/printk.h>
+ #include "en75xx_dxs_kernel.h"
+ #endif
+@@ -2658,6 +2659,44 @@ IFX_int32_t DXS_ALM_OpmodeGet (DXS_CHANNEL_t *pCh,
+ }
+ 
+ 
++#ifdef __KERNEL__
++/* The order alone shows nothing: what is written to a chip that does not listen
++ * any more looks like a success. But the chip reports every change of the mode. */
++int en75xx_dxs_kernel_line_off(unsigned int index, unsigned int channel)
++{
++   DXS_DEVICE_t *pDev;
++   DXS_CHANNEL_t *pCh;
++   IFX_uint8_t mode;
++   IFX_int32_t ret;
++   bool unknown;
++   int n = 0;
++
++   if (channel >= DXS_MAX_CH_NR || DXS_GetDevice(index, &pDev) != DXS_statusOk ||
++       !(pDev->nDevState & DS_DEV_INIT) || !pDev->pChannel[channel].pALM)
++      return -ENODEV;
++   pCh = &pDev->pChannel[channel];
++
++   /* a change that is still under way */
++   do
++      ret = DXS_ALM_OpmodeGet(pCh, &mode);
++   while (ret == DXS_statusSddEvtWaitTmout && ++n < 10);
++   /* It never came. Then "off" is only what we remember from before it. */
++   unknown = ret != DXS_statusOk && mode == DXS_SDD_Opmode_Disabled;
++
++   if (DXS_ALM_OpmodeModeSet(pCh, DXS_SDD_Opmode_Disabled) != DXS_statusOk)
++      return -EIO;
++   for (n = 0; n < 10; n++)
++   {
++      if (DXS_ALM_OpmodeGet(pCh, &mode) == DXS_statusOk &&
++          mode == DXS_SDD_Opmode_Disabled)
++         return unknown ? -EIO : 0;
++      TAPI_OS_MSecSleep(100);
++   }
++   return -ETIMEDOUT;
++}
++EXPORT_SYMBOL_GPL(en75xx_dxs_kernel_line_off);
++#endif
++
+ /* ========================================================================== */
+ /*                     Analog Line Continuous Measurement                     */
+ /* ========================================================================== */
+diff --git a/vendor/maxlinear/drv_tapi_dxs-1.0.0.0/src/dxs/en75xx_dxs_kernel.h b/vendor/maxlinear/drv_tapi_dxs-1.0.0.0/src/dxs/en75xx_dxs_kernel.h
+index 722e00f..9cf94cf 100644
+--- a/vendor/maxlinear/drv_tapi_dxs-1.0.0.0/src/dxs/en75xx_dxs_kernel.h
++++ b/vendor/maxlinear/drv_tapi_dxs-1.0.0.0/src/dxs/en75xx_dxs_kernel.h
+@@ -17,4 +17,6 @@ int en75xx_dxs_kernel_firmware(unsigned int index, const u8 *data, size_t size);
+ int en75xx_dxs_kernel_bbd(unsigned int index, const u8 *data, size_t size);
+ /* Diagnostic only; leaves calibration pending and must not activate a line. */
+ int en75xx_dxs_kernel_bbd_prepare(unsigned int index, const u8 *data, size_t size);
++/* Switches a line off. 0 only when the chip itself has reported that it is off. */
++int en75xx_dxs_kernel_line_off(unsigned int index, unsigned int channel);
+ #endif
