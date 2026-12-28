@@ -59,6 +59,7 @@ void klog(const char *fmt, ...);
 #define dev_err			dev_info
 #define dev_crit		dev_info
 #define dev_warn_ratelimited	dev_info
+#define dev_err_ratelimited	dev_info
 #define dev_err_probe(d, e, ...) (dev_info(d, __VA_ARGS__), (e))
 
 /* locks and work; the locks hold off the test's second core */

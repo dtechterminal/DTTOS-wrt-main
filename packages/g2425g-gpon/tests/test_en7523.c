@@ -50,6 +50,7 @@ static bool pulse;			/* the PHY's reset pulse is on */
 static u32 dying;			/* this register gives nonsense after so many reads */
 static u32 waking;			/* and this one only at its first read */
 static int reads_left;
+static bool no_answer;			/* the last read gave 0xdeadbeef */
 static u32 fifo[12];			/* the MAC's downstream messages */
 static int fifo_at, fifo_n;
 static u32 stock_off[200];
@@ -118,7 +119,8 @@ u32 readl(const void *p)
 	u32 a = (uintptr_t)p;
 
 	bus(a);
-	if (a == dying && reads_left-- <= 0)
+	no_answer = a == dying && reads_left-- <= 0;
+	if (no_answer)
 		return 0xdeadbeef;
 	if (a == waking) {			/* 0xdeadbeef once */
 		waking = 0;
@@ -134,6 +136,9 @@ u32 readl(const void *p)
 static void put(u32 a, u32 v)
 {
 	add('W', a, v);
+	/* what no register gave is not written, however many bits are changed */
+	if (no_answer && a == dying)
+		CHECK(v == ~0U || __builtin_popcount(v ^ 0xdeadbeef) > 8);
 	/* 0x860 is GPIO_SSR, a register of the pins: stock's bit and no other */
 	if (en7523 && (a == SCU + 0x860 || a == SCU + 0x92c))
 		CHECK(!((*cell(a) ^ v) & ~(a == SCU + 0x860 ? BIT(10) : BIT(2))));
@@ -968,6 +973,38 @@ static void file(void)
 	CHECK(!strcmp(phy_file(), "(none)"));
 }
 
+/*
+ * With the EN7523's bus timeout on, a read that nothing answers gives 0xdeadbeef. Each
+ * register of the PHY and the MAC does so in turn, from its first, second, ... read
+ * on: put() looks that it is not written back.
+ */
+static void nothing_answers(void)
+{
+	static u32 all[ARRAY_SIZE(reg)];
+	int i, k, n = 0;
+
+	for (i = -1; i < n; i++)
+		for (k = 0; k < 6; k++) {
+			boot("nothing answers", true, 0);
+			dying = i < 0 ? 0 : all[i];
+			reads_left = k;
+			if (!start_monitor()) {
+				phy_says(2, false, 0);
+				fe_light = true;
+				poll(30);
+			}
+			if (i < 0)		/* the first time: which are there? */
+				for (n = k = 0; k < nreg; k++)
+					if ((reg[k].a >= PHY && reg[k].a < PHY + 0x5000) ||
+					    (reg[k].a >= GMAC && reg[k].a < GMAC + 0x1000))
+						all[n++] = reg[k].a;
+			unbind(1);
+			unbind(0);
+			no_transmit();
+		}
+	CHECK(n > 40);
+}
+
 /* rx_sd_inv=0 turns the wire "there is light" round and nothing else */
 static void signal_wire(void)
 {
@@ -1123,6 +1160,7 @@ int main(int argc, char **argv)
 	receiving();
 	two_cores();
 	file();
+	nothing_answers();
 	signal_wire();
 	refusals();
 	boot("", true, 0);
