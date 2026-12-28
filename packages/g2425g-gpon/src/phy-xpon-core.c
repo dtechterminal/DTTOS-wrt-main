@@ -147,13 +147,19 @@ void airoha_xpon_phy_rmw(struct airoha_xpon_phy *priv, u32 reg,
 {
 	void __iomem *p = airoha_xpon_phy_reg(priv, reg);
 	unsigned long flags;
+	u32 old = 0;
 
 	if (!airoha_xpon_phy_reg_ok(priv, reg, true))
 		return;
 	spin_lock_irqsave(&priv->reg_lock, flags);
-	if (priv->out_of_reset)
-		writel((readl(p) & ~mask) | (val & mask), p);
+	if (priv->out_of_reset) {
+		old = readl(p);
+		if (old != XPON_NO_ANSWER)
+			writel((old & ~mask) | (val & mask), p);
+	}
 	spin_unlock_irqrestore(&priv->reg_lock, flags);
+	if (old == XPON_NO_ANSWER)
+		dev_err_ratelimited(priv->dev, "register %#x does not answer: not written\n", reg);
 }
 EXPORT_SYMBOL_GPL(airoha_xpon_phy_rmw);
 
@@ -165,11 +171,12 @@ void airoha_xpon_phy_pulse_rx(struct airoha_xpon_phy *priv)
 {
 	void __iomem *set3 = airoha_xpon_phy_reg(priv, XPON_PHYSET3);
 	unsigned long flags;
-	u32 val;
+	u32 val = 0;
 
 	spin_lock_irqsave(&priv->reg_lock, flags);
-	if (priv->out_of_reset) {
+	if (priv->out_of_reset)
 		val = readl(set3);
+	if (priv->out_of_reset && val != XPON_NO_ANSWER) {
 		writel(val | XPON_PHYSET3_PLL_RST | XPON_PHYSET3_COUNTER_RST, set3);
 		mdelay(1);
 		writel(val, set3);
@@ -177,6 +184,8 @@ void airoha_xpon_phy_pulse_rx(struct airoha_xpon_phy *priv)
 		udelay(10);
 	}
 	spin_unlock_irqrestore(&priv->reg_lock, flags);
+	if (val == XPON_NO_ANSWER)
+		dev_err_ratelimited(priv->dev, "register 0x108 does not answer: no reset\n");
 }
 EXPORT_SYMBOL_GPL(airoha_xpon_phy_pulse_rx);
 
@@ -387,7 +396,6 @@ int airoha_xpon_phy_get_gpon_tx_counters(struct phy *phy,
 					 u32 *burst_count)
 {
 	struct airoha_xpon_phy *priv;
-	u32 ctrl;
 	int ret;
 
 	if (!frame_count || !burst_count)
@@ -402,9 +410,8 @@ int airoha_xpon_phy_get_gpon_tx_counters(struct phy *phy,
 	 * phy_tx_burst_counter(): set TX counter enable before reading the
 	 * cumulative frame and burst counters.
 	 */
-	ctrl = airoha_xpon_phy_read(priv, XPON_GPON_TX_COUNTER_CTRL);
-	airoha_xpon_phy_write(priv, XPON_GPON_TX_COUNTER_CTRL,
-			      ctrl | XPON_GPON_TX_COUNTER_ENABLE);
+	airoha_xpon_phy_rmw(priv, XPON_GPON_TX_COUNTER_CTRL,
+			    XPON_GPON_TX_COUNTER_ENABLE, XPON_GPON_TX_COUNTER_ENABLE);
 
 	*frame_count = airoha_xpon_phy_read(priv,
 					    XPON_GPON_TX_FRAME_COUNTER);
@@ -819,14 +826,10 @@ EXPORT_SYMBOL_GPL(econet_xpon_phy_counter_clear);
 
 void econet_xpon_phy_counter_init(struct airoha_xpon_phy *priv)
 {
-	u32 val;
-
 	/* Match phy_cnt_enable(1, 1, 1), including its initial clear. */
-	val = airoha_xpon_phy_read(priv, XPON_RX_COUNTER_ENABLE);
-	val &= ~ECONET_XPON_COUNTER_ENABLE_MASK;
-	val |= ECONET_XPON_COUNTER_ENABLE_MASK;
 	udelay(1);
-	airoha_xpon_phy_write(priv, XPON_RX_COUNTER_ENABLE, val);
+	airoha_xpon_phy_rmw(priv, XPON_RX_COUNTER_ENABLE, ECONET_XPON_COUNTER_ENABLE_MASK,
+			    ECONET_XPON_COUNTER_ENABLE_MASK);
 	econet_xpon_phy_counter_clear(priv,
 				      ECONET_XPON_COUNTER_ENABLE_MASK);
 }

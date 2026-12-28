@@ -160,6 +160,12 @@ struct reset_control;
 struct airoha_xpon_phy;
 struct airoha_an758x_xgspon;
 
+/*
+ * What a read gives when nothing answers and the SoC's bus timeout is on. Without
+ * the timeout such a read never ends. Never write it back with a few bits changed.
+ */
+#define XPON_NO_ANSWER			0xdeadbeef
+
 struct airoha_xpon_phy_soc_data {
 	const char *name;
 	u32 min_size;

@@ -205,6 +205,17 @@ static inline void mac_wr(struct rxmon *rx, u32 reg, u32 val)
 	writel(val, rx->mac + reg);
 }
 
+/* what a read gives that nothing answered, see xpon.h, is not written back */
+static void mac_rmw(struct rxmon *rx, u32 reg, u32 clear, u32 set)
+{
+	u32 val = mac_rd(rx, reg);
+
+	if (val == 0xdeadbeef)
+		dev_err_ratelimited(rx->dev, "MAC register %#x does not answer: not written\n", reg);
+	else
+		mac_wr(rx, reg, (val & ~clear) | set);
+}
+
 /*
  * The only way this module changes the activation state. RX-only: O1 and
  * O2 are the only states it can ever write; O3 (Serial_Number state, in
@@ -287,8 +298,7 @@ static void rxmon_halt(struct rxmon *rx, const char *why)
 	dev_crit(rx->dev, "RX-only interlock: %s; MAC back to O1, PHY off\n", why);
 	if (rx->mac_on) {
 		rxmon_set_activation(rx, ONU_O1);
-		mac_wr(rx, GPON_MBI_MPI_STOP,
-		       mac_rd(rx, GPON_MBI_MPI_STOP) | MBI_MPI_STOP_ALL);
+		mac_rmw(rx, GPON_MBI_MPI_STOP, 0, MBI_MPI_STOP_ALL);
 		mac_wr(rx, GPON_INT_ENABLE, 0);
 		rx->mac_on = false;
 	}
@@ -521,13 +531,13 @@ static int rxmon_mac_start(struct rxmon *rx)
 	}
 
 	/* No GEM traffic towards the frame engine in either direction. */
-	mac_wr(rx, GPON_MBI_MPI_STOP, mac_rd(rx, GPON_MBI_MPI_STOP) | MBI_MPI_STOP_ALL);
+	mac_rmw(rx, GPON_MBI_MPI_STOP, 0, MBI_MPI_STOP_ALL);
 	mac_wr(rx, GPON_INT_ENABLE, 0);
 	rx->int_seen = mac_rd(rx, GPON_INT_STATUS);
 	mac_wr(rx, GPON_INT_STATUS, ~0U);	/* W1C */
 
 	/* Activation context as after a reset; no identity at all. */
-	mac_wr(rx, GPON_GBL_CFG, mac_rd(rx, GPON_GBL_CFG) & ~GBL_CFG_US_FEC_EN);
+	mac_rmw(rx, GPON_GBL_CFG, GBL_CFG_US_FEC_EN, 0);
 	mac_wr(rx, GPON_ONU_ID, GPON_ONU_UNASSIGNED);
 	mac_wr(rx, GPON_VENDOR_ID, 0);
 	mac_wr(rx, GPON_VS_SN, 0);
@@ -552,7 +562,7 @@ static int rxmon_mac_start(struct rxmon *rx)
 	 * (no PLOAMd, superframe counter frozen; seen 2026-12-05). MBI RX/TX
 	 * and MPI TX stay stopped (interlock above).
 	 */
-	mac_wr(rx, GPON_MBI_MPI_STOP, (mac_rd(rx, GPON_MBI_MPI_STOP) | MBI_MPI_STOP_HELD) & ~MPI_RX_STOP);
+	mac_rmw(rx, GPON_MBI_MPI_STOP, MPI_RX_STOP, MBI_MPI_STOP_HELD);
 
 	rxmon_set_activation(rx, ONU_O2);
 	rx->mac_on = true;
@@ -742,8 +752,7 @@ static void rxmon_stop(void *data)
 	debugfs_remove_recursive(rx->debugfs);
 	if (rx->mac_on) {
 		rxmon_set_activation(rx, ONU_O1);
-		mac_wr(rx, GPON_MBI_MPI_STOP,
-		       mac_rd(rx, GPON_MBI_MPI_STOP) | MBI_MPI_STOP_ALL);
+		mac_rmw(rx, GPON_MBI_MPI_STOP, 0, MBI_MPI_STOP_ALL);
 		rx->mac_on = false;
 	}
 	if (rx->phy_on) {
