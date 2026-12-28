@@ -1,0 +1,98 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: dttos <dttos@localhost>
+Date: Mon, 28 Dec 2026 20:45:00 +0530
+Subject: [PATCH] dnsmasq: look for another DHCP server again when a port has
+ left the bridge
+
+The init script hands out no addresses on a network where another DHCP server
+answers. It asks once and keeps the answer until the service stops. On a router
+without a WAN socket the provider's box is plugged into a LAN port, and answers
+there, until the setup page makes that port the WAN. The answer stayed, and the
+router handed out no addresses until its next start.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ package/network/services/dnsmasq/Makefile           |  2 +-
+ package/network/services/dnsmasq/files/dnsmasq.init | 21 +++++++++++++++++----
+ 2 files changed, 18 insertions(+), 5 deletions(-)
+
+diff --git a/package/network/services/dnsmasq/Makefile b/package/network/services/dnsmasq/Makefile
+index ced5ba4..5dfda2b 100644
+--- a/package/network/services/dnsmasq/Makefile
++++ b/package/network/services/dnsmasq/Makefile
+@@ -10,7 +10,7 @@ include $(TOPDIR)/rules.mk
+ PKG_NAME:=dnsmasq
+ PKG_UPSTREAM_VERSION:=2.93
+ PKG_VERSION:=$(subst test,~~test,$(subst rc,~rc,$(PKG_UPSTREAM_VERSION)))
+-PKG_RELEASE:=28
++PKG_RELEASE:=29
+ 
+ PKG_SOURCE:=$(PKG_NAME)-$(PKG_UPSTREAM_VERSION).tar.xz
+ PKG_SOURCE_URL:=https://thekelleys.org.uk/dnsmasq/
+diff --git a/package/network/services/dnsmasq/files/dnsmasq.init b/package/network/services/dnsmasq/files/dnsmasq.init
+index eaa2f2c..53c3a10 100755
+--- a/package/network/services/dnsmasq/files/dnsmasq.init
++++ b/package/network/services/dnsmasq/files/dnsmasq.init
+@@ -115,6 +115,7 @@ dhcp_calc() {
+ #			that probe
+ #   <device>.res.<token>	what that probe found, until a run takes it
+ #   <device>.dhcp	the result
++#   <device>.ports	the ports of a bridge when it was probed
+ #   <device>.new	there until a run has written the configurations
+ #			of all instances with the result
+ #   boot		there from boot until the service is first
+@@ -137,6 +138,10 @@ dhcp_probe_now() {
+ 	echo "${up%.*}"
+ }
+ 
++dhcp_probe_ports() {
++	ls "/sys/class/net/$1/brif" 2>/dev/null
++}
++
+ dhcp_probe_running() {
+ 	local start pid
+ 
+@@ -188,6 +193,7 @@ dhcp_probe_start() {
+ 
+ 	# Before the probe is started
+ 	echo "$now - $token" > "$stamp.probing"
++	dhcp_probe_ports "$ifname" > "$stamp.ports"
+ 
+ 	# Not with the lock of the service, which is file descriptor 1000
+ 	(
+@@ -207,7 +213,7 @@ dhcp_probe_start() {
+ # Called before the configurations are written, with the instance when the
+ # run is for one only
+ dhcp_probe_begin() {
+-	local f ifname
++	local f ifname port
+ 
+ 	# This run uses the results which are back
+ 	for f in "$DHCPPROBEDIR"/*.probing; do
+@@ -219,13 +225,20 @@ dhcp_probe_begin() {
+ 	# this run is for one instance: they still write the others
+ 	[ -n "$1" ] || rm -f "$DHCPPROBEDIR"/*.new
+ 
+-	# Probe again when a device which was down is back
++	# Probe again when a device which was down is back, and when a port has
++	# left the bridge on which there was another server: it may have been
++	# behind that port, which may be the WAN now
+ 	for f in "$DHCPPROBEDIR"/*.dhcp; do
+ 		[ -e "$f" ] || continue
+ 		ifname="${f##*/}"
+-		case "$(devstatus "${ifname%.dhcp}" | jsonfilter -e @.up)" in
+-			false) rm -f "$f";;
++		ifname="${ifname%.dhcp}"
++		case "$(devstatus "$ifname" | jsonfilter -e @.up)" in
++			false) rm -f "$f"; continue;;
+ 		esac
++		[ "$(cat "$f")" = 1 ] || continue
++		for port in $(cat "$DHCPPROBEDIR/$ifname.ports"); do
++			[ -e "/sys/class/net/$ifname/brif/$port" ] || rm -f "$f"
++		done
+ 	done
+ }
+ 
+-- 
+2.55.0
+
