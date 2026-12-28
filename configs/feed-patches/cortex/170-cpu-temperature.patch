@@ -1,0 +1,177 @@
+diff --git a/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/hw.js b/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/hw.js
+index a1eaadc..508e7de 100644
+--- a/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/hw.js
++++ b/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/hw.js
+@@ -13,6 +13,7 @@
+ 
+ const callGpon = rpc.declare({ object: 'cortex.hw', method: 'gpon', expect: { '': {} } });
+ const callSerial = rpc.declare({ object: 'cortex.hw', method: 'gpon_serial', expect: { 'serial': '' } });
++const callTemperature = rpc.declare({ object: 'cortex.hw', method: 'temperature', expect: { '': {} } });
+ const callFxs = rpc.declare({ object: 'cortex.hw', method: 'fxs', expect: { '': {} } });
+ const callOffload = rpc.declare({ object: 'cortex.hw', method: 'offload', expect: { '': {} } });
+ /* receive-only GPON monitor (package g2425g-gpon); absent on other builds */
+@@ -40,6 +41,8 @@ return baseclass.extend({
+ 
+ 	gpon: () => quiet(callGpon()),
+ 	gponSerial: () => Promise.resolve(callSerial()).then((s) => s || null).catch(() => null),
++	/* the CPU's temperature as text, or null on a router that does not measure it */
++	cpuTemp: () => quiet(callTemperature()).then((t) => t?.cpu != null ? `${t.cpu} °C` : null),
+ 	fxs: () => quiet(callFxs()),
+ 	offload: () => quiet(callOffload()),
+ 	gponStatus: () => quiet(callGponStatus()),
+diff --git a/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/devices.js b/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/devices.js
+index 5c5a388..521a2f5 100644
+--- a/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/devices.js
++++ b/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/devices.js
+@@ -8,6 +8,7 @@
+ 'require cortex.set as set';
+ 'require cortex.radio as radio';
+ 'require cortex.chanai as chanai';
++'require cortex.hw as hw';
+ 'require cortex.vlanui as vui';
+ 
+ /*
+@@ -315,12 +316,22 @@ return view.extend({
+ 				meter(_('Memory'), m.total ? used / m.total * 100 : 0, m.total ? `${data.fmtBytes(used)} / ${data.fmtBytes(m.total)}` : '-'),
+ 				meter(_('Storage'), i.root?.total ? i.root.used / i.root.total * 100 : 0, i.root?.total ? `${data.fmtBytes(i.root.used * 1024)} / ${data.fmtBytes(i.root.total * 1024)}` : '-'),
+ 				meter(_('Temporary'), i.tmp?.total ? i.tmp.used / i.tmp.total * 100 : 0, i.tmp?.total ? `${data.fmtBytes(i.tmp.used * 1024)} / ${data.fmtBytes(i.tmp.total * 1024)}` : '-'),
+-				...cui.kv([ [ _('Load Average'), load.join(' · ') ], [ _('Uptime'), data.fmtDuration(i.uptime) ] ])
++				...cui.kv([ [ _('Load Average'), load.join(' · ') ], [ _('Uptime'), data.fmtDuration(i.uptime) ] ]),
++				this.temperature()
+ 			], { id: 'device.stats', open: false }),
+ 			...this.wifi()
+ 		];
+ 	},
+ 
++	/* the CPU temperature, on a router that measures it; the last one stays
++	   while a refresh asks again */
++	temperature() {
++		this.tempBox ??= E('div');
++		hw.cpuTemp().then((t) => dom.content(this.tempBox, t ? cui.kv([ [ _('CPU Temperature'), t ] ]) : ''));
++
++		return this.tempBox;
++	},
++
+ 	/*
+ 	 * Wi-Fi throughput per SSID interface (collectd interface plugin, in RAM),
+ 	 * shown only for interfaces with recorded data; kept across refreshes.
+diff --git a/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/set/management.js b/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/set/management.js
+index 34b7acc..d5142ca 100644
+--- a/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/set/management.js
++++ b/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/set/management.js
+@@ -9,6 +9,7 @@
+ 'require cortex.slot as slot';
+ 'require cortex.update as upd';
+ 'require cortex.brand as brand';
++'require cortex.hw as hw';
+ 'require cortex.voice as voice';
+ 'require cortex.report as report';
+ 
+@@ -30,11 +31,11 @@ const callIspSet = rpc.declare({ object: 'cortex.isp', method: 'set_settings', p
+ return view.extend({
+ 	load() {
+ 		return Promise.all([ set.useStyles(), set.loadOpt([ 'system', 'luci', 'dropbear' ]), set.timezones(), slot.status(), data.deviceIcons(), upd.status(),
+-			null, set.countries(), null, data.info(), data.board(), voice.status(),
++			null, set.countries(), hw.cpuTemp(), data.info(), data.board(), voice.status(),
+ 			data.isp({}), report.available() ]);
+ 	},
+ 
+-	render([ , , zones, st, devIcons, us, , cl, , info, board, vs, isp, canReport ]) {
++	render([ , , zones, st, devIcons, us, , cl, temp, info, board, vs, isp, canReport ]) {
+ 		/* System › Firmware moved to Updates; a trial boot keeps it here */
+ 		if (location.hash == '#firmware' && us && !slot.isTrial(st)) {
+ 			location.replace(L.url('admin/settings/updates'));
+@@ -47,6 +48,7 @@ return view.extend({
+ 		this.ispOn = isp?.enabled !== false;
+ 		this.slot = st;
+ 		this.info = info || {};
++		this.temp = temp;
+ 		this.board = board || {};
+ 		this.voice = vs;
+ 		this.countries = cl || [];
+@@ -108,6 +110,9 @@ return view.extend({
+ 				key([ [ 'u-mem-used', _('Used %s').format(data.fmtBytes(rused)) ], [ 'u-mem-free', _('Free %s').format(data.fmtBytes(free)) ], [ '', _('Total %s').format(data.fmtBytes(total)) ] ]));
+ 		}
+ 
++		if (this.temp)
++			out.push(head(_('CPU Temperature')), key([ [ '', this.temp ] ]));
++
+ 		return set.box(E('span', {}, [ _('Memory and Storage'), ' ', E('span', { 'class': 'u-muted' }, [ this.board.model || '' ]) ]), null, out, null, 'mgmt-mem');
+ 	},
+ 
+diff --git a/packages/luci-app-cortex/root/usr/share/rpcd/acl.d/luci-app-cortex.json b/packages/luci-app-cortex/root/usr/share/rpcd/acl.d/luci-app-cortex.json
+index 32cb687..005f5ff 100644
+--- a/packages/luci-app-cortex/root/usr/share/rpcd/acl.d/luci-app-cortex.json
++++ b/packages/luci-app-cortex/root/usr/share/rpcd/acl.d/luci-app-cortex.json
+@@ -15,7 +15,7 @@
+ 				"file": [ "read", "list", "exec" ],
+ 				"uci": [ "get", "changes" ],
+ 				"cortex.clientid": [ "list", "history", "get_settings" ],
+-				"cortex.hw": [ "gpon", "gpon_serial", "fxs", "offload" ],
++				"cortex.hw": [ "gpon", "gpon_serial", "fxs", "offload", "temperature" ],
+ 				"cortex.brand": [ "logo" ],
+ 				"cortex.health": [ "status" ],
+ 				"cortex.wan": [ "certs" ],
+diff --git a/packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-hw.uc b/packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-hw.uc
+index 63f2b13..025c69e 100644
+--- a/packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-hw.uc
++++ b/packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-hw.uc
+@@ -5,6 +5,7 @@
+ //                          part_number, hardware, ics, variant, serial_masked },
+ //                    pon: { supported } }
+ //     supported: the fibre netdev (pon0) exists, i.e. the ONU driver runs
++//   temperature -> { cpu }         the processor's, in °C, or null without a sensor
+ //   gpon_serial -> { serial }      the GPON serial number, on request only
+ //   fxs         -> { installed, enabled, boot, mode, dt: {...}, reset_gpios,
+ //                    firmware: [names], firmware_missing: [required names
+@@ -207,6 +208,26 @@ const methods = {
+ 		}
+ 	},
+ 
++	temperature: {
++		call: function() {
++			for (let z in sort(lsdir('/sys/class/thermal') ?? [])) {
++				const d = `/sys/class/thermal/${z}`;
++
++				/* the kernel names a zone after its node in the device tree */
++				if (!match(z, /^thermal_zone[0-9]+$/) || !match(readfile(`${d}/type`) ?? '', /^cpu/))
++					continue;
++
++				const t = trim(readfile(`${d}/temp`) ?? '');
++
++				/* thousandths of a degree */
++				if (match(t, /^-?[0-9]+$/))
++					return { cpu: int((+t + 500) / 1000) };
++			}
++
++			return { cpu: null };
++		}
++	},
++
+ 	gpon_serial: {
+ 		call: function() {
+ 			const r = read_ri();
+diff --git a/packages/luci-app-cortex/tests/hw/test.uc b/packages/luci-app-cortex/tests/hw/test.uc
+index c5fc4d3..8b2f1ce 100644
+--- a/packages/luci-app-cortex/tests/hw/test.uc
++++ b/packages/luci-app-cortex/tests/hw/test.uc
+@@ -92,6 +92,19 @@ f = call('fxs');
+ eq(f.dt, { pcm: 'absent', csi: 'absent', dxs: 'absent' }, 'dt: no nodes');
+ eq([ f.firmware_missing, f.last, f.devices ], [ [ 'DXS_FW.bin', 'DXS_BBD_IBB12.bin' ], null, [] ], 'nothing installed yet');
+ 
++/* temperature: the processor's zone, whatever its number */
++clean();
++eq(call('temperature'), { cpu: null }, 'temperature: no sensor');
++put('/sys/class/thermal/cooling_device0/type', 'cpufreq\n');
++put('/sys/class/thermal/thermal_zone0/type', 'wifi-thermal\n');
++put('/sys/class/thermal/thermal_zone0/temp', '80000\n');
++eq(call('temperature'), { cpu: null }, 'temperature: not the WiFi chip\'s');
++put('/sys/class/thermal/thermal_zone1/type', 'cpu-thermal\n');
++put('/sys/class/thermal/thermal_zone1/temp', '71600\n');
++eq(call('temperature'), { cpu: 72 }, 'temperature: in whole degrees');
++put('/sys/class/thermal/thermal_zone1/temp', '');
++eq(call('temperature'), { cpu: null }, 'temperature: a sensor that cannot be read');
++
+ /* gpon: the fibre netdev from g2425g-gpon's include, else pon0 */
+ clean();
+ put('/lib/g2425g/gpon.sh', 'GPON_UX_RX=/sys/x\nGPON_NETDEV=fib7\ntxdis_gpio_ok() {\n\tctrl1=1\n}\n');
