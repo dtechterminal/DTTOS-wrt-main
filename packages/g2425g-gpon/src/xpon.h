@@ -160,6 +160,12 @@ struct reset_control;
 struct airoha_xpon_phy;
 struct airoha_an758x_xgspon;
 
+/*
+ * What a read gives when nothing answers and the SoC's bus timeout is on. Without
+ * the timeout such a read never ends. Never write it back with a few bits changed.
+ */
+#define XPON_NO_ANSWER			0xdeadbeef
+
 struct airoha_xpon_phy_soc_data {
 	const char *name;
 	u32 min_size;
@@ -183,6 +189,20 @@ struct airoha_xpon_phy_soc_data {
 	int (*configure)(struct airoha_xpon_phy *priv);
 	void (*complete_ready)(struct airoha_xpon_phy *priv);
 	void (*reset_rx)(struct airoha_xpon_phy *priv);
+	/*
+	 * PHY offsets this chip may be touched at (without: the EN7528's), and
+	 * those that may only be read. Keep these and what follows last: the ONU
+	 * package shares this header.
+	 */
+	const u16 *regs;
+	const u16 *ro_regs;
+	unsigned int num_regs;
+	unsigned int num_ro_regs;
+	/*
+	 * Its LOS says nothing by itself: the receiver is reset again only when the
+	 * consumer, who knows whether there is light, calls airoha_xpon_phy_retry_rx()
+	 */
+	bool consumer_retries;
 };
 
 struct airoha_xpon_phy {
@@ -209,6 +229,12 @@ struct airoha_xpon_phy {
 	bool ready_reported;
 	/* Serializes the RX counter command register (latch/clear). */
 	spinlock_t counter_lock;
+	/*
+	 * Around every single register access, and over a whole reset pulse: see
+	 * airoha_xpon_phy_pulse_rx(). Taken inside of counter_lock.
+	 */
+	spinlock_t reg_lock;
+	bool out_of_reset;	/* under reg_lock: without it no register is touched */
 };
 
 /* Register offsets are relative to the backend's PCS/ANA/PMA windows. */
@@ -221,6 +247,7 @@ struct airoha_xpon_phy_step {
 u32 airoha_xpon_phy_read(struct airoha_xpon_phy *priv, u32 reg);
 void airoha_xpon_phy_write(struct airoha_xpon_phy *priv, u32 reg, u32 val);
 void airoha_xpon_phy_rmw(struct airoha_xpon_phy *priv, u32 reg, u32 mask, u32 val);
+bool airoha_xpon_phy_pulse_rx(struct airoha_xpon_phy *priv);
 void airoha_xpon_phy_run(struct airoha_xpon_phy *priv,
 			 const struct airoha_xpon_phy_step *seq, size_t count);
 void airoha_xpon_phy_set_tx_gpio(struct airoha_xpon_phy *priv, bool enable);

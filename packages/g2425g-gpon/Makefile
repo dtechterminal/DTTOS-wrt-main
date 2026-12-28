@@ -6,6 +6,8 @@
 #   optical_frontend optical frontend class + hwmon bridge
 #   ux3320           UX3320 optics controller @0x51 (UX3320S0 on the G-2425G), read-only
 #   phy-airoha-xpon, phy-airoha-xpon-en7528   EN7528 PON PHY
+#   phy-airoha-xpon-en7523   the same for the EN7523 (GX Group MT41P), has never
+#                    received anything; replaces the en7528 and ux3320 modules
 #   gpon-rxmon       downstream-only GPON MAC monitor, held at O2
 # plus /usr/sbin/g2425g-gpon (manual load/unload/status), the rpcd
 # ucode object cortex.gpon (status, read-only) and /etc/config/g2425g-gpon
@@ -28,7 +30,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=g2425g-gpon
 PKG_VERSION:=0.1
-PKG_RELEASE:=9
+PKG_RELEASE:=14
 PKG_LICENSE:=GPL-2.0-only GPL-2.0
 PKG_MAINTAINER:=Ankur Pandey <ankurpandeyvns@gmail.com>
 
@@ -39,22 +41,26 @@ PKG_EXTMOD_SUBDIRS:=src
 include $(INCLUDE_DIR)/kernel.mk
 include $(INCLUDE_DIR)/package.mk
 
+# the modules for the PHY's backend and the optics differ per chip
+GPON_TARGETS:=@(TARGET_econet||TARGET_airoha_en7523)
+GPON_PHY_CHIP:=$(if $(CONFIG_TARGET_airoha_en7523),en7523,en7528)
+
 define KernelPackage/g2425g-sif-i2c
   SUBMENU:=Other modules
   TITLE:=EN7528 SIF I2C master (G-2425G optics bus)
-  DEPENDS:=@TARGET_econet +kmod-i2c-core
+  DEPENDS:=$(GPON_TARGETS) +kmod-i2c-core
   FILES:=$(PKG_BUILD_DIR)/src/i2c-en7528-sif.ko
 endef
 
 define KernelPackage/g2425g-sif-i2c/description
- I2C master 0 of the EcoNet EN7528 SIF block, which carries the UX3320
- optics controller on the Nokia G-2425G. Not autoloaded.
+ I2C master 0 of the SIF block in the EcoNet EN7528 and Airoha EN7523, which
+ carries the optics controller. Not autoloaded.
 endef
 
 define KernelPackage/g2425g-optical-frontend
   SUBMENU:=Other modules
   TITLE:=Optical frontend class (GPON optics drivers)
-  DEPENDS:=@TARGET_econet +kmod-hwmon-core
+  DEPENDS:=$(GPON_TARGETS) +kmod-hwmon-core
   FILES:=$(PKG_BUILD_DIR)/src/optical_frontend.ko
 endef
 
@@ -66,7 +72,7 @@ endef
 define KernelPackage/g2425g-optics
   SUBMENU:=Other modules
   TITLE:=UX3320 optics, read-only (G-2425G GPON RX-only)
-  DEPENDS:=+kmod-g2425g-sif-i2c +kmod-g2425g-optical-frontend +kmod-hwmon-core
+  DEPENDS:=@TARGET_econet +kmod-g2425g-sif-i2c +kmod-g2425g-optical-frontend +kmod-hwmon-core
   FILES:=$(PKG_BUILD_DIR)/src/ux3320.ko
 endef
 
@@ -82,23 +88,23 @@ endef
 
 define KernelPackage/g2425g-pon-phy
   SUBMENU:=Other modules
-  TITLE:=EN7528 PON PHY, receive-only (G-2425G)
-  DEPENDS:=@TARGET_econet
+  TITLE:=EN7528/EN7523 PON PHY, receive-only
+  DEPENDS:=$(GPON_TARGETS)
   FILES:= \
 	$(PKG_BUILD_DIR)/src/phy-airoha-xpon.ko \
-	$(PKG_BUILD_DIR)/src/phy-airoha-xpon-en7528.ko
+	$(PKG_BUILD_DIR)/src/phy-airoha-xpon-$(GPON_PHY_CHIP).ko
 endef
 
 define KernelPackage/g2425g-pon-phy/description
- EN7528 digital GPON PHY (downstream CDR/framing, LOS, counters). Upstream
+ EN7528 or EN7523 digital GPON PHY (downstream CDR/framing, LOS, counters). Upstream
  burst framing, TX calibration and TX enable are not built. Not
  autoloaded.
 endef
 
 define KernelPackage/g2425g-gpon-rxmon
   SUBMENU:=Other modules
-  TITLE:=EN7528 GPON MAC receive-only monitor (G-2425G)
-  DEPENDS:=+kmod-g2425g-pon-phy +kmod-g2425g-optics
+  TITLE:=EN7528/EN7523 GPON MAC receive-only monitor
+  DEPENDS:=+kmod-g2425g-pon-phy +kmod-g2425g-optical-frontend +TARGET_econet:kmod-g2425g-optics
   FILES:=$(PKG_BUILD_DIR)/src/gpon-rxmon.ko
 endef
 

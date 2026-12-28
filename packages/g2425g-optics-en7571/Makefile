@@ -2,6 +2,7 @@
 # EcoNet EN7571 optics, RECEIVE-ONLY, for boards with that chip in front of
 # the EN7528 (Richerlink RH821GWV-DG). In no image: not selected by any config,
 # and the RH821GWV-DG's DROP_PACKAGES leaves the name out. Tested there 2026-12-24.
+# The GX Group MT41P (EN7523) has the same chip; not run there yet.
 #
 # The Nokia G-2425G has a UX3320 instead (package g2425g-gpon), which also
 # has the bus driver and the optical frontend class used here.
@@ -13,7 +14,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=g2425g-optics-en7571
 PKG_VERSION:=0.1
-PKG_RELEASE:=4
+PKG_RELEASE:=5
 PKG_LICENSE:=GPL-2.0-only
 PKG_MAINTAINER:=Ankur Pandey <ankurpandeyvns@gmail.com>
 
@@ -23,7 +24,7 @@ include $(INCLUDE_DIR)/package.mk
 define KernelPackage/g2425g-optics-en7571
   SUBMENU:=Other modules
   TITLE:=EN7571 optics, receive-only
-  DEPENDS:=@TARGET_econet +kmod-g2425g-sif-i2c +kmod-g2425g-optical-frontend +kmod-hwmon-core
+  DEPENDS:=@(TARGET_econet||TARGET_airoha_en7523) +kmod-g2425g-sif-i2c +kmod-g2425g-optical-frontend +kmod-hwmon-core
   FILES:=$(PKG_BUILD_DIR)/src/en7571.ko
 endef
 

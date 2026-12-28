@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * EN7528 GPON MAC, RECEIVE-ONLY monitor for the Nokia G-2425G bring-up.
+ * EN7528/EN7523 GPON MAC, RECEIVE-ONLY monitor for the Nokia G-2425G and GX
+ * Group MT41P bring-up.
  *
  * This is not a GPON MAC driver. It takes the downstream half of the GPON
  * MAC out of its boot state, holds the activation state machine at O2 and
@@ -20,20 +21,24 @@
  * Interlocks, checked before start and on every poll (halt = activation
  * state back to O1, MBI/MPI stopped, PHY powered off, no restart until the
  * module is reloaded):
- *  - SoC GPIO21 (board TX_DISABLE, 1 = laser off) must be an output driven
- *    high;
+ *  - the board's TX_DISABLE pin (1 = laser off; GPIO21 on the Nokia) must be
+ *    an output driven high, and on the EN7523 (the MT41P) neither the pin group
+ *    "pon" nor the PWM may have it, so that it is still a GPIO;
  *  - the optics controller must report TX disabled (UX3320 A2 0x6e);
  *  - the MAC activation register must stay at O1 or O2;
  *  - the MBI RX/TX and MPI TX stop bits must stay set (only MPI RX, the
  *    downstream path into the MAC, is released);
  *  - the MAC and PHY upstream burst/GEM/frame counters must not move, and
  *    the MAC must not raise its "PLOAMu sent" / "Serial_Number_ONU sent"
- *    interrupt status bits.
+ *    interrupt status bits. With mac=0 the PHY's two counters are watched on
+ *    the EN7523 only.
  * The MAC block is only touched after the PHY driver has selected GPON in
  * SCU WAN_CONF: with any other WAN mode a MAC register access hangs the
  * bus (seen on the G-2425G, 2026-12-01).
+ *
+ * On the EN7523 a PHY that does not lock is reset again from here, and only while
+ * the optics chip sees light, see rxmon_retry().
  */
-#include <linux/bitfield.h>
 #include <linux/debugfs.h>
 #include <linux/delay.h>
 #include <linux/io.h>
@@ -44,6 +49,8 @@
 #include <linux/phy/phy-airoha-xpon.h>
 #include <linux/phy/phy.h>
 #include <linux/platform_device.h>
+#include <linux/property.h>
+#include <linux/reset.h>
 #include <linux/seq_file.h>
 #include <linux/unaligned.h>
 #include <linux/workqueue.h>
@@ -96,12 +103,26 @@
 
 /* SCU (0x1fb00000) and GPIO controller (0x1fbf0200), read only here. */
 #define SCU_WAN_CONF			0x070
-#define  SCU_WAN_MODE_MASK		GENMASK(2, 0)
 #define  SCU_WAN_MODE_GPON		0
 #define GPIO_DATA			0x004
 #define GPIO_OE				0x014
 #define GPIO_CTRL1			0x020	/* 2 bits per pin, pins 16..31 */
-#define TXDIS_PIN			21
+#define  GPIO_CTRL_MASK			3u
+#define  GPIO_CTRL_OUTPUT		1u
+#define GPIO_PWM			0x068	/* 1 bit per pin, pins 16..31 */
+/* EN7523 pin groups (0x1fa20218) */
+#define PINMUX_PON			BIT(0)
+
+struct rxmon_board {
+	unsigned int txdis_pin;		/* 16..31, 1 = laser off */
+	u32 wan_mode_mask;		/* of SCU_WAN_CONF */
+	/*
+	 * The pin group "pon" holds the pin: needs the "pinmux" reg entry. All
+	 * that can take the pin is looked at, and bursts are counted with mac=0.
+	 * The PHY's LOS says nothing with that group off: ask the optics chip.
+	 */
+	bool en7523;
+};
 
 #define RXMON_POLL_MS			20
 
@@ -110,14 +131,28 @@ static bool mac = true;
 module_param(mac, bool, 0444);
 MODULE_PARM_DESC(mac, "also start the downstream half of the GPON MAC (held at O2)");
 #define RXMON_SLOW_MS			1000
+#define RXMON_RETRY_MS			5000	/* as stock */
+
+/*
+ * For one test and nothing else: does the router stand the reset of the PHY's receiver?
+ * Normally that comes with light only, so with a fibre in the socket, and a freeze then
+ * would end in the stock firmware, which can switch the laser on. With this it comes in
+ * the dark, and with light never. Not faster than the look for light.
+ */
+static unsigned int test_dark_pulse_ms;
+module_param(test_dark_pulse_ms, uint, 0444);
+MODULE_PARM_DESC(test_dark_pulse_ms, "TEST ONLY, EN7523, never with a fibre: reset the PHY's receiver every so many ms (1000 or more) while there is no light; 0 = off (default)");
 
 enum rxmon_onu_state { ONU_O1 = 1, ONU_O2 = 2, ONU_O3 = 3 };
 
 struct rxmon {
 	struct device *dev;
+	const struct rxmon_board *board;
 	void __iomem *mac;
 	void __iomem *scu;
 	void __iomem *gpio;
+	void __iomem *pinmux;		/* EN7523 only */
+	struct reset_control *mac_reset;
 	struct phy *phy;
 	struct optical_frontend *fe;
 	struct delayed_work poll;
@@ -127,9 +162,11 @@ struct rxmon {
 	bool phy_on, mac_on, halted;
 	char halt_reason[96];
 	unsigned long next_slow;
+	unsigned long next_retry;
 
 	/* downstream */
 	bool phy_ready, phy_los, synced, fe_los;
+	bool light, dark;		/* the optics chip is sure that there is some; or none */
 	enum rxmon_onu_state state;
 	bool uo_seen;			/* Upstream_Overhead since last sync */
 	unsigned long sync_since;
@@ -152,6 +189,8 @@ struct rxmon {
 	u32 base_mac_tx_bst, base_mac_tx_gem, base_phy_tx_frames, base_phy_tx_bursts;
 	u32 mac_tx_bst, mac_tx_gem, phy_tx_frames, phy_tx_bursts;
 	u32 int_seen;
+
+	u32 test_pulses;		/* see test_dark_pulse_ms */
 };
 
 static const char *const ploam_names[] = {
@@ -178,6 +217,17 @@ static inline void mac_wr(struct rxmon *rx, u32 reg, u32 val)
 	writel(val, rx->mac + reg);
 }
 
+/* what a read gives that nothing answered, see xpon.h, is not written back */
+static void mac_rmw(struct rxmon *rx, u32 reg, u32 clear, u32 set)
+{
+	u32 val = mac_rd(rx, reg);
+
+	if (val == 0xdeadbeef)
+		dev_err_ratelimited(rx->dev, "MAC register %#x does not answer: not written\n", reg);
+	else
+		mac_wr(rx, reg, (val & ~clear) | set);
+}
+
 /*
  * The only way this module changes the activation state. RX-only: O1 and
  * O2 are the only states it can ever write; O3 (Serial_Number state, in
@@ -192,18 +242,28 @@ static int rxmon_set_activation(struct rxmon *rx, u32 state)
 	return 0;
 }
 
+/* Is the TX_DISABLE pin in the hands of the PON block instead of the GPIOs? */
+static bool rxmon_pon_group_on(struct rxmon *rx)
+{
+	return rx->pinmux && (readl(rx->pinmux) & PINMUX_PON);
+}
+
 /* Laser-off interlock on the board TX_DISABLE line: output, driven high. */
 static bool rxmon_txdis_asserted(struct rxmon *rx)
 {
-	u32 ctrl1 = readl(rx->gpio + GPIO_CTRL1);
+	unsigned int pin = rx->board->txdis_pin;
+	u32 ctrl = (readl(rx->gpio + GPIO_CTRL1) >> (2 * (pin - 16))) & GPIO_CTRL_MASK;
 	u32 oe = readl(rx->gpio + GPIO_OE);
 	u32 data = readl(rx->gpio + GPIO_DATA);
 
-	return (ctrl1 & BIT(2 * (TXDIS_PIN - 16))) && (oe & BIT(TXDIS_PIN)) &&
-	       (data & BIT(TXDIS_PIN));
+	if (rx->board->en7523 &&
+	    (rxmon_pon_group_on(rx) || ctrl != GPIO_CTRL_OUTPUT ||
+	     (readl(rx->gpio + GPIO_PWM) & BIT(pin - 16))))
+		return false;
+	return (ctrl & GPIO_CTRL_OUTPUT) && (oe & BIT(pin)) && (data & BIT(pin));
 }
 
-static int rxmon_fe_check(struct rxmon *rx, bool *los)
+static int rxmon_fe_check(struct rxmon *rx)
 {
 	struct optical_frontend_state st = {};
 	int ret;
@@ -213,20 +273,32 @@ static int rxmon_fe_check(struct rxmon *rx, bool *los)
 		return ret;
 	if (!(st.valid & OPTICAL_FRONTEND_STATE_F_TX_ENABLED) || st.tx_enabled)
 		return -EIO;
-	if (los)
-		*los = st.rx_los;
+	rx->fe_los = st.rx_los;
+	/* the EN7571 cannot tell before its receiver is on */
+	rx->light = (st.valid & OPTICAL_FRONTEND_STATE_F_RX_LOS) && !st.rx_los;
+	rx->dark = (st.valid & OPTICAL_FRONTEND_STATE_F_RX_LOS) && st.rx_los;
 	return 0;
 }
 
 static void rxmon_read_tx_counters(struct rxmon *rx)
 {
-	rx->mac_tx_bst = mac_rd(rx, GPON_DBG_TX_BST_CNT);
-	rx->mac_tx_gem = mac_rd(rx, GPON_DBG_TX_GEM_CNT);
+	if (rx->mac_on) {
+		rx->mac_tx_bst = mac_rd(rx, GPON_DBG_TX_BST_CNT);
+		rx->mac_tx_gem = mac_rd(rx, GPON_DBG_TX_GEM_CNT);
+	}
 	if (airoha_xpon_phy_get_gpon_tx_counters(rx->phy, &rx->phy_tx_frames,
 						 &rx->phy_tx_bursts)) {
 		rx->phy_tx_frames = rx->base_phy_tx_frames;
 		rx->phy_tx_bursts = rx->base_phy_tx_bursts;
 	}
+}
+
+/* From here on the PHY's counters must not move. This also switches them on. */
+static void rxmon_base_phy_tx(struct rxmon *rx)
+{
+	if (airoha_xpon_phy_get_gpon_tx_counters(rx->phy, &rx->base_phy_tx_frames,
+						 &rx->base_phy_tx_bursts))
+		rx->base_phy_tx_frames = rx->base_phy_tx_bursts = 0;
 }
 
 /* Caller holds rx->lock. Stops everything; never restarts. */
@@ -239,8 +311,7 @@ static void rxmon_halt(struct rxmon *rx, const char *why)
 	dev_crit(rx->dev, "RX-only interlock: %s; MAC back to O1, PHY off\n", why);
 	if (rx->mac_on) {
 		rxmon_set_activation(rx, ONU_O1);
-		mac_wr(rx, GPON_MBI_MPI_STOP,
-		       mac_rd(rx, GPON_MBI_MPI_STOP) | MBI_MPI_STOP_ALL);
+		mac_rmw(rx, GPON_MBI_MPI_STOP, 0, MBI_MPI_STOP_ALL);
 		mac_wr(rx, GPON_INT_ENABLE, 0);
 		rx->mac_on = false;
 	}
@@ -258,11 +329,16 @@ static bool rxmon_interlocks(struct rxmon *rx, bool slow)
 	u32 act, st;
 
 	if (!rxmon_txdis_asserted(rx)) {
-		rxmon_halt(rx, "GPIO21 TX_DISABLE is not an output driven high");
+		char why[sizeof(rx->halt_reason)];
+
+		snprintf(why, sizeof(why), "GPIO%u TX_DISABLE is not an output driven high%s",
+			 rx->board->txdis_pin,
+			 rxmon_pon_group_on(rx) ? " (pin group \"pon\" is on)" : "");
+		rxmon_halt(rx, why);
 		return false;
 	}
 	if (slow && rx->fe) {
-		int ret = rxmon_fe_check(rx, &rx->fe_los);
+		int ret = rxmon_fe_check(rx);
 
 		if (ret) {
 			rxmon_halt(rx, ret == -EIO ? "optics report TX enabled" :
@@ -270,23 +346,25 @@ static bool rxmon_interlocks(struct rxmon *rx, bool slow)
 			return false;
 		}
 	}
-	if (!rx->mac_on)
+	if (!rx->mac_on && !rx->board->en7523)
 		return true;
 
-	if ((mac_rd(rx, GPON_MBI_MPI_STOP) & MBI_MPI_STOP_HELD) != MBI_MPI_STOP_HELD) {
-		rxmon_halt(rx, "an MBI or MPI TX stop bit was cleared");
-		return false;
-	}
-	act = mac_rd(rx, GPON_ACTIVATION_ST) & ACTIVATION_MASK;
-	if (act != ONU_O1 && act != ONU_O2) {
-		rxmon_halt(rx, "MAC activation state left O1/O2");
-		return false;
-	}
-	st = mac_rd(rx, GPON_INT_STATUS);
-	rx->int_seen |= st;
-	if (st & INT_UPSTREAM_MASK) {
-		rxmon_halt(rx, "MAC raised an upstream-sent status bit");
-		return false;
+	if (rx->mac_on) {
+		if ((mac_rd(rx, GPON_MBI_MPI_STOP) & MBI_MPI_STOP_HELD) != MBI_MPI_STOP_HELD) {
+			rxmon_halt(rx, "an MBI or MPI TX stop bit was cleared");
+			return false;
+		}
+		act = mac_rd(rx, GPON_ACTIVATION_ST) & ACTIVATION_MASK;
+		if (act != ONU_O1 && act != ONU_O2) {
+			rxmon_halt(rx, "MAC activation state left O1/O2");
+			return false;
+		}
+		st = mac_rd(rx, GPON_INT_STATUS);
+		rx->int_seen |= st;
+		if (st & INT_UPSTREAM_MASK) {
+			rxmon_halt(rx, "MAC raised an upstream-sent status bit");
+			return false;
+		}
 	}
 	rxmon_read_tx_counters(rx);
 	if (rx->mac_tx_bst != rx->base_mac_tx_bst ||
@@ -395,10 +473,35 @@ static void rxmon_update_link(struct rxmon *rx, bool slow)
 		rx->spf_last = spf;
 		rx->gtc_last = mac_rd(rx, GPON_DBG_RX_GTC_CNT);
 	}
-	if (slow && !airoha_xpon_phy_get_gpon_rx_counters(rx->phy, &c)) {
+	if (slow && (rx->light || !rx->board->en7523) &&
+	    !airoha_xpon_phy_get_gpon_rx_counters(rx->phy, &c)) {
 		rx->frames = c.frames;
 		rx->lof = c.lof;
 	}
+}
+
+/*
+ * EN7523: light, and the PHY does not get ready: reset its receiver again every 5 s,
+ * as stock does. Without light nothing is done to the PHY. When a fibre comes, the
+ * next slow poll sees its light, and the PHY has 5 s to lock by itself first.
+ *
+ * It is done here, and not in the PHY's own work, because rx->lock also keeps the
+ * MAC's registers from being read during the reset. Whether the MAC needs the PHY's
+ * clock for that is not known.
+ *
+ * With test_dark_pulse_ms the same, but in the dark only.
+ */
+static void rxmon_retry(struct rxmon *rx)
+{
+	if (!rx->board->en7523)
+		return;
+	if ((test_dark_pulse_ms ? rx->dark : rx->light) && !rx->phy_ready) {
+		if (!time_after_eq(jiffies, rx->next_retry))
+			return;
+		if (airoha_xpon_phy_retry_rx(rx->phy) > 0)
+			rx->test_pulses++;
+	}
+	rx->next_retry = jiffies + msecs_to_jiffies(test_dark_pulse_ms ?: RXMON_RETRY_MS);
 }
 
 static void rxmon_poll(struct work_struct *work)
@@ -413,6 +516,7 @@ static void rxmon_poll(struct work_struct *work)
 	if (!rx->halted && rxmon_interlocks(rx, slow)) {
 		rxmon_update_link(rx, slow);
 		rxmon_drain_ploam(rx);
+		rxmon_retry(rx);
 	}
 	mutex_unlock(&rx->lock);
 
@@ -425,21 +529,31 @@ static int rxmon_mac_start(struct rxmon *rx)
 {
 	u32 wan = readl(rx->scu + SCU_WAN_CONF);
 	u32 i;
+	int ret;
 
-	if (FIELD_GET(SCU_WAN_MODE_MASK, wan) != SCU_WAN_MODE_GPON) {
+	if ((wan & rx->board->wan_mode_mask) != SCU_WAN_MODE_GPON) {
 		dev_err(rx->dev, "WAN_CONF %#x is not GPON: MAC left alone (access would hang)\n",
 			wan);
 		return -EIO;
 	}
 
+	/* EN7523: nothing else has reset the block since power-on. 1 us, as stock. */
+	if (rx->mac_reset) {
+		ret = reset_control_assert(rx->mac_reset);
+		udelay(1);
+		ret = reset_control_deassert(rx->mac_reset) ?: ret;
+		if (ret)
+			return ret;
+	}
+
 	/* No GEM traffic towards the frame engine in either direction. */
-	mac_wr(rx, GPON_MBI_MPI_STOP, mac_rd(rx, GPON_MBI_MPI_STOP) | MBI_MPI_STOP_ALL);
+	mac_rmw(rx, GPON_MBI_MPI_STOP, 0, MBI_MPI_STOP_ALL);
 	mac_wr(rx, GPON_INT_ENABLE, 0);
 	rx->int_seen = mac_rd(rx, GPON_INT_STATUS);
 	mac_wr(rx, GPON_INT_STATUS, ~0U);	/* W1C */
 
 	/* Activation context as after a reset; no identity at all. */
-	mac_wr(rx, GPON_GBL_CFG, mac_rd(rx, GPON_GBL_CFG) & ~GBL_CFG_US_FEC_EN);
+	mac_rmw(rx, GPON_GBL_CFG, GBL_CFG_US_FEC_EN, 0);
 	mac_wr(rx, GPON_ONU_ID, GPON_ONU_UNASSIGNED);
 	mac_wr(rx, GPON_VENDOR_ID, 0);
 	mac_wr(rx, GPON_VS_SN, 0);
@@ -452,9 +566,7 @@ static int rxmon_mac_start(struct rxmon *rx)
 
 	rx->base_mac_tx_bst = mac_rd(rx, GPON_DBG_TX_BST_CNT);
 	rx->base_mac_tx_gem = mac_rd(rx, GPON_DBG_TX_GEM_CNT);
-	if (airoha_xpon_phy_get_gpon_tx_counters(rx->phy, &rx->base_phy_tx_frames,
-						 &rx->base_phy_tx_bursts))
-		rx->base_phy_tx_frames = rx->base_phy_tx_bursts = 0;
+	rxmon_base_phy_tx(rx);
 
 	/* Drop whatever the FIFO collected before we looked. */
 	for (i = 0; i < 256 && (mac_rd(rx, GPON_PLOAMd_FIFO_STS) & PLOAMd_FIFO_USED_MASK); i++)
@@ -466,7 +578,7 @@ static int rxmon_mac_start(struct rxmon *rx)
 	 * (no PLOAMd, superframe counter frozen; seen 2026-12-05). MBI RX/TX
 	 * and MPI TX stay stopped (interlock above).
 	 */
-	mac_wr(rx, GPON_MBI_MPI_STOP, (mac_rd(rx, GPON_MBI_MPI_STOP) | MBI_MPI_STOP_HELD) & ~MPI_RX_STOP);
+	mac_rmw(rx, GPON_MBI_MPI_STOP, MPI_RX_STOP, MBI_MPI_STOP_HELD);
 
 	rxmon_set_activation(rx, ONU_O2);
 	rx->mac_on = true;
@@ -535,6 +647,8 @@ static ssize_t status_show(struct device *dev, struct device_attribute *attr,
 		rx->phy_tx_frames - rx->base_phy_tx_frames,
 		rx->phy_tx_bursts - rx->base_phy_tx_bursts,
 		rx->int_seen);
+	if (test_dark_pulse_ms)
+		len += sysfs_emit_at(buf, len, "test_dark_pulses=%u\n", rx->test_pulses);
 	/* OLT burst parameters, G.984.3 9.2.3.1 / 9.2.3.20 (not identity) */
 	if (rx->uo_valid)
 		len += sysfs_emit_at(buf, len,
@@ -656,8 +770,7 @@ static void rxmon_stop(void *data)
 	debugfs_remove_recursive(rx->debugfs);
 	if (rx->mac_on) {
 		rxmon_set_activation(rx, ONU_O1);
-		mac_wr(rx, GPON_MBI_MPI_STOP,
-		       mac_rd(rx, GPON_MBI_MPI_STOP) | MBI_MPI_STOP_ALL);
+		mac_rmw(rx, GPON_MBI_MPI_STOP, 0, MBI_MPI_STOP_ALL);
 		rx->mac_on = false;
 	}
 	if (rx->phy_on) {
@@ -691,6 +804,12 @@ static int rxmon_probe(struct platform_device *pdev)
 	if (!rx)
 		return -ENOMEM;
 	rx->dev = dev;
+	rx->board = device_get_match_data(dev);
+	if (!rx->board)
+		return -ENODEV;
+	if (test_dark_pulse_ms && (!rx->board->en7523 || test_dark_pulse_ms < RXMON_SLOW_MS))
+		return dev_err_probe(dev, -EINVAL, "test_dark_pulse_ms: refusing, EN7523 only and %u or more\n",
+				     RXMON_SLOW_MS);
 	rx->state = ONU_O1;
 	mutex_init(&rx->lock);
 	INIT_DELAYED_WORK(&rx->poll, rxmon_poll);
@@ -705,6 +824,14 @@ static int rxmon_probe(struct platform_device *pdev)
 	rx->gpio = rxmon_map(pdev, "gpio");
 	if (IS_ERR(rx->gpio))
 		return dev_err_probe(dev, PTR_ERR(rx->gpio), "gpio\n");
+	if (rx->board->en7523) {
+		rx->pinmux = rxmon_map(pdev, "pinmux");
+		if (IS_ERR(rx->pinmux))
+			return dev_err_probe(dev, PTR_ERR(rx->pinmux), "pinmux\n");
+	}
+	rx->mac_reset = devm_reset_control_get_optional_exclusive(dev, "mac");
+	if (IS_ERR(rx->mac_reset))
+		return dev_err_probe(dev, PTR_ERR(rx->mac_reset), "mac reset\n");
 
 	rx->phy = devm_phy_get(dev, "xpon");
 	if (IS_ERR(rx->phy))
@@ -720,9 +847,11 @@ static int rxmon_probe(struct platform_device *pdev)
 	/* Interlocks before anything is switched on. */
 	if (!rxmon_txdis_asserted(rx))
 		return dev_err_probe(dev, -EPERM,
-				     "GPIO21 TX_DISABLE is not driven high: refusing to start\n");
+				     "GPIO%u TX_DISABLE is not driven high%s: refusing to start\n",
+				     rx->board->txdis_pin,
+				     rxmon_pon_group_on(rx) ? " (pin group \"pon\" is on)" : "");
 	if (rx->fe) {
-		ret = rxmon_fe_check(rx, &rx->fe_los);
+		ret = rxmon_fe_check(rx);
 		if (ret)
 			return dev_err_probe(dev, -EPERM,
 					     "optics do not report TX disabled (%d): refusing to start\n",
@@ -745,6 +874,8 @@ static int rxmon_probe(struct platform_device *pdev)
 		rx->phy_on = true;
 		if (mac)
 			ret = rxmon_mac_start(rx);
+		else if (rx->board->en7523)
+			rxmon_base_phy_tx(rx);
 	}
 	mutex_unlock(&rx->lock);
 	if (ret)
@@ -756,15 +887,31 @@ static int rxmon_probe(struct platform_device *pdev)
 	debugfs_create_file("ploam_probe", 0400, rx->debugfs, rx, &rxmon_ploam_probe_fops);
 
 	rx->next_slow = jiffies;
+	rx->next_retry = jiffies + msecs_to_jiffies(test_dark_pulse_ms ?: RXMON_RETRY_MS);
+	if (test_dark_pulse_ms)
+		dev_warn(dev, "TEST, never with a fibre: the PHY's receiver is reset every %u ms in the dark\n",
+			 test_dark_pulse_ms);
 	schedule_delayed_work(&rx->poll, 0);
-	dev_info(dev, G2425G_GPON_BUILD " GPON monitor running (%s); laser held off by GPIO21%s\n",
-		 mac ? "PHY + MAC" : "PHY only",
+	dev_info(dev, G2425G_GPON_BUILD " GPON monitor running (%s); laser held off by GPIO%u%s\n",
+		 mac ? "PHY + MAC" : "PHY only", rx->board->txdis_pin,
 		 rx->fe ? ", optics confirm TX disabled" : "");
 	return 0;
 }
 
+static const struct rxmon_board rxmon_g2425g = {
+	.txdis_pin = 21,
+	.wan_mode_mask = GENMASK(2, 0),
+};
+
+static const struct rxmon_board rxmon_mt41p = {
+	.txdis_pin = 16,
+	.wan_mode_mask = GENMASK(7, 0),
+	.en7523 = true,
+};
+
 static const struct of_device_id rxmon_of_match[] = {
-	{ .compatible = "nokia,g2425g-gpon-rxmon" },
+	{ .compatible = "nokia,g2425g-gpon-rxmon", .data = &rxmon_g2425g },
+	{ .compatible = "gxgroup,mt41p-gpon-rxmon", .data = &rxmon_mt41p },
 	{ }
 };
 MODULE_DEVICE_TABLE(of, rxmon_of_match);
