@@ -1,0 +1,163 @@
+drv_tapi_dxs, en75xx-slic-dxs: other DC/DC converters, and the part's name.
+
+The bridge took only "CIBB12" and "IBB12" as the board's converter and did
+not compare it with the one drv_tapi_dxs was built for (--enable-dcdc-hw).
+Ask the driver instead: it knows all of MaxLinear's names, "IB12" of the
+MT41P (EN7523) among them, and a board with another converter is refused
+before the chip gets its firmware. The BBD parser refuses a coefficient file
+for another converter, too; that is as before.
+
+"identify" now asks the ROM which chip it is, which every later stage did
+already, and says the part's name. Bit 5 of the device ID tells a PEF3100x
+from a PEF3200x.
+
+diff --git a/include/en75xx_dxs_kernel.h b/include/en75xx_dxs_kernel.h
+index 0fb5b77..722e00f 100644
+--- a/include/en75xx_dxs_kernel.h
++++ b/include/en75xx_dxs_kernel.h
+@@ -8,7 +8,11 @@ extern bool en75xx_dxs_event_trace;
+ void en75xx_dxs_trace_snapshot(unsigned int index, const char *stage);
+ int en75xx_dxs_index(struct device_node *np);
+ int en75xx_dxs_basic_init(unsigned int index);
++/* Is name ("IBB12", "IB12", ...) the DC/DC converter drv_tapi_dxs was built for? */
++bool en75xx_dxs_kernel_dcdc_is(const char *name);
+ int en75xx_dxs_kernel_version(unsigned int index, u32 *hw, u32 *fw, unsigned int *channels);
++/* The part's name, after a version query. */
++const char *en75xx_dxs_kernel_part(unsigned int index);
+ int en75xx_dxs_kernel_firmware(unsigned int index, const u8 *data, size_t size);
+ int en75xx_dxs_kernel_bbd(unsigned int index, const u8 *data, size_t size);
+ /* Diagnostic only; leaves calibration pending and must not activate a line. */
+diff --git a/src/en75xx_slic_dxs.c b/src/en75xx_slic_dxs.c
+index b4a77f0..566db55 100644
+--- a/src/en75xx_slic_dxs.c
++++ b/src/en75xx_slic_dxs.c
+@@ -457,6 +457,18 @@ static int dxs_park_unused(struct en75xx_dxs *dxs)
+ 	return 0;
+ }
+ 
++/* Which chip is it? One question to its ROM, by the mailbox. */
++static int dxs_identify(struct en75xx_dxs *dxs, unsigned int *count)
++{
++	u32 hw, version;
++	int ret = en75xx_dxs_kernel_version(dxs->index, &hw, &version, count);
++
++	if (!ret)
++		dev_info(dxs->dev, "DXS ROM: HW %#x FW %#x, %u FXS, %s\n",
++			 hw, version, *count, en75xx_dxs_kernel_part(dxs->index));
++	return ret;
++}
++
+ /* This stage only uses control/mailbox commands. No BBD or linefeed. */
+ static int dxs_boot_firmware(struct en75xx_dxs *dxs, const struct firmware *fw)
+ {
+@@ -464,10 +476,9 @@ static int dxs_boot_firmware(struct en75xx_dxs *dxs, const struct firmware *fw)
+ 	unsigned int count;
+ 	int ret;
+ 
+-	ret = en75xx_dxs_kernel_version(dxs->index, &hw, &version, &count);
++	ret = dxs_identify(dxs, &count);
+ 	if (ret)
+ 		return ret;
+-	dev_info(dxs->dev, "DXS ROM: HW %#x FW %#x, %u FXS\n", hw, version, count);
+ 	/*
+ 	 * Fewer channels than the DTS describes cannot work. More is fine:
+ 	 * some Nokia G-2425G-A units carry the 2-channel chip with only one
+@@ -648,11 +659,17 @@ static int en75xx_dxs_probe(struct platform_device *pdev)
+ 	}
+ 	if (voice || bbd_only || calibrate_only) {
+ 		if (of_property_read_string(dev->of_node, "maxlinear,dcdc-topology", &topology) ||
+-		    (strcmp(topology, "CIBB12") && strcmp(topology, "IBB12")) ||
+ 		    of_property_read_string(dev->of_node, "maxlinear,bbd-firmware", &bbdname)) {
+ 			ret = -EINVAL;
+ 			goto fail;
+ 		}
++		/* The BBD parser of drv_tapi_dxs refuses a file for another converter too. */
++		if (!en75xx_dxs_kernel_dcdc_is(topology)) {
++			dev_err(dev, "this board has a %s converter, drv_tapi_dxs was built for another one\n",
++				topology);
++			ret = -EINVAL;
++			goto fail;
++		}
+ 		if (voice) {
+ 			/* Validate required clock/edge settings before any chip download. */
+ 			ret = dxs_pcm_settings(dxs);
+@@ -687,6 +704,9 @@ static int en75xx_dxs_probe(struct platform_device *pdev)
+ 	if (ret)
+ 		goto fail;
+ 	if (!strcmp(mode, "identify")) {
++		ret = dxs_identify(dxs, &fxs_count);
++		if (ret)
++			goto fail;
+ 		dev_info(dev, "DXS access test passed; no firmware/BBD or linefeed started\n");
+ 		platform_set_drvdata(pdev, dxs);
+ 		return 0;
+@@ -793,7 +813,7 @@ static int en75xx_dxs_probe(struct platform_device *pdev)
+ 		line->notified_hook = line->hook;
+ 		line->voice = en75xx_voice_register_line(dev, dxs->pcm, line->pcm_channel,
+ 						   dxs->index * DXS_LINES + i,
+-						   dxs->chip_count == 2 ? "PEF32002" : "PEF32001",
++						   en75xx_dxs_kernel_part(dxs->index),
+ 						   hardware_tones ? &dxs_tone_slic_ops :
+ 						   &dxs_slic_ops, line);
+ 		if (IS_ERR(line->voice)) {
+diff --git a/vendor/maxlinear/drv_tapi_dxs-1.0.0.0/src/dxs/drv_dxs_init.c b/vendor/maxlinear/drv_tapi_dxs-1.0.0.0/src/dxs/drv_dxs_init.c
+index a2d4837..8879e9a 100644
+--- a/vendor/maxlinear/drv_tapi_dxs-1.0.0.0/src/dxs/drv_dxs_init.c
++++ b/vendor/maxlinear/drv_tapi_dxs-1.0.0.0/src/dxs/drv_dxs_init.c
+@@ -1195,6 +1195,16 @@ int en75xx_dxs_index(struct device_node *np)
+ }
+ EXPORT_SYMBOL_GPL(en75xx_dxs_index);
+ 
++/* The converter is fixed at build time (--enable-dcdc-hw): a profile for
++ * another one can destroy the parts around it. */
++bool en75xx_dxs_kernel_dcdc_is(const char *name)
++{
++   enum DXS_DcDcType type = DXS_BBD_DcDcStringTranslate(name);
++
++   return type != DXS_DCDC_TYPE_NOTSET && type == nAllowedDcDcType;
++}
++EXPORT_SYMBOL_GPL(en75xx_dxs_kernel_dcdc_is);
++
+ int en75xx_dxs_basic_init(unsigned int index)
+ {
+    DXS_DEVICE_t *pDev;
+diff --git a/vendor/maxlinear/drv_tapi_dxs-1.0.0.0/src/dxs/drv_dxs_ioctl.c b/vendor/maxlinear/drv_tapi_dxs-1.0.0.0/src/dxs/drv_dxs_ioctl.c
+index 5466a75..1575b40 100644
+--- a/vendor/maxlinear/drv_tapi_dxs-1.0.0.0/src/dxs/drv_dxs_ioctl.c
++++ b/vendor/maxlinear/drv_tapi_dxs-1.0.0.0/src/dxs/drv_dxs_ioctl.c
+@@ -834,4 +834,19 @@ int en75xx_dxs_kernel_version(unsigned int index, u32 *hw, u32 *fw, unsigned int
+ }
+ EXPORT_SYMBOL_GPL(en75xx_dxs_kernel_version);
+ 
++/* Bit 5 of the device ID tells a PEF3100x from a PEF3200x, as in the table of the
++ * MT41P's stock spi.ko: 0x0c is a PEF32001, 0xac a PEF31001. The low bits are the
++ * silicon revision ("HW"), and the same for both. */
++const char *en75xx_dxs_kernel_part(unsigned int index)
++{
++   DXS_DEVICE_t *pDev;
++
++   if (DXS_GetDevice(index, &pDev) != DXS_statusOk)
++      return "unknown";
++   if (pDev->fw_vers.DEV & 0x20)
++      return pDev->nDevId & 1 ? "PEF31001" : "PEF31002";
++   return pDev->nDevId & 1 ? "PEF32001" : "PEF32002";
++}
++EXPORT_SYMBOL_GPL(en75xx_dxs_kernel_part);
++
+ #endif
+diff --git a/vendor/maxlinear/drv_tapi_dxs-1.0.0.0/src/dxs/en75xx_dxs_kernel.h b/vendor/maxlinear/drv_tapi_dxs-1.0.0.0/src/dxs/en75xx_dxs_kernel.h
+index 0fb5b77..722e00f 100644
+--- a/vendor/maxlinear/drv_tapi_dxs-1.0.0.0/src/dxs/en75xx_dxs_kernel.h
++++ b/vendor/maxlinear/drv_tapi_dxs-1.0.0.0/src/dxs/en75xx_dxs_kernel.h
+@@ -8,7 +8,11 @@ extern bool en75xx_dxs_event_trace;
+ void en75xx_dxs_trace_snapshot(unsigned int index, const char *stage);
+ int en75xx_dxs_index(struct device_node *np);
+ int en75xx_dxs_basic_init(unsigned int index);
++/* Is name ("IBB12", "IB12", ...) the DC/DC converter drv_tapi_dxs was built for? */
++bool en75xx_dxs_kernel_dcdc_is(const char *name);
+ int en75xx_dxs_kernel_version(unsigned int index, u32 *hw, u32 *fw, unsigned int *channels);
++/* The part's name, after a version query. */
++const char *en75xx_dxs_kernel_part(unsigned int index);
+ int en75xx_dxs_kernel_firmware(unsigned int index, const u8 *data, size_t size);
+ int en75xx_dxs_kernel_bbd(unsigned int index, const u8 *data, size_t size);
+ /* Diagnostic only; leaves calibration pending and must not activate a line. */
