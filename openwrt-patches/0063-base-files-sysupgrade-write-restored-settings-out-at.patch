@@ -1,0 +1,32 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: dttos <dttos@localhost>
+Date: Mon, 28 Dec 2026 21:08:36 +0530
+Subject: [PATCH] base-files: sysupgrade: write restored settings out at once
+
+The files of a restored backup were only in RAM for up to half a minute.
+When the power went away in that time, they were there and empty,
+/etc/passwd among them, and the router did not start any more: seen in an
+emulated machine 9 seconds after "sysupgrade -r". uci and passwd already
+write their files out themselves.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ package/base-files/files/sbin/sysupgrade | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/package/base-files/files/sbin/sysupgrade b/package/base-files/files/sbin/sysupgrade
+index d435ad2..87bcee5 100755
+--- a/package/base-files/files/sbin/sysupgrade
++++ b/package/base-files/files/sbin/sysupgrade
+@@ -387,6 +387,8 @@ if [ -n "$CONF_RESTORE" ]; then
+ 	ret=$?
+ 	profile_migrate /tmp/profile.new
+ 	rm -f /tmp/profile.new
++	# until they are on the flash, a power cut leaves these files empty
++	sync
+ 	exit $ret
+ fi
+ 
+-- 
+2.56.1
+
