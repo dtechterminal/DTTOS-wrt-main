@@ -43,6 +43,7 @@ static struct { u32 a, v; } reg[1000];
 static int nreg, state;
 static bool en7523, fe_tx, verbose;
 static u32 dying;			/* this register gives nonsense after so many reads */
+static u32 waking;			/* and this one only at its first read */
 static int reads_left;
 static u32 fifo[12];			/* the MAC's downstream messages */
 static int fifo_at, fifo_n;
@@ -111,6 +112,10 @@ u32 readl(const void *p)
 	bus(a);
 	if (a == dying && reads_left-- <= 0)
 		return 0xdeadbeef;
+	if (a == waking) {			/* 0xdeadbeef once */
+		waking = 0;
+		return 0xdeadbeef;
+	}
 	if (fifo_at < fifo_n && a == GMAC + 0x058)
 		return fifo_n - fifo_at;
 	if (fifo_at < fifo_n && a == GMAC + 0x05c)
@@ -325,7 +330,7 @@ static void boot(const char *name, bool airoha, int start)
 	while (nmem)
 		free(mem[--nmem]);
 	nreg = nev = fifo_at = fifo_n = 0;
-	dying = 0;
+	dying = waking = 0;
 	state = start;
 	en7523 = airoha;
 	fe_tx = false;
@@ -764,7 +769,7 @@ static void refusals(void)
 	int i;
 
 	/* what a dead register gives is never written back */
-	for (i = 0; i < 4; i++) {
+	for (i = 1; i < 4; i++) {
 		boot("a dead SCU register", true, 0);
 		*cell(scu[i / 2]) = dead[i % 2];
 		CHECK(!airoha_xpon_phy_probe(&phy_dev) && !phy_init(&the_phy));
@@ -772,11 +777,22 @@ static void refusals(void)
 		CHECK(phy_power_on(&the_phy) == -EIO && !nev);
 		CHECK(start_monitor() == -EIO && !writes(GMAC, GMAC + 0x1000));
 	}
-	for (i = 0; i < 2; i++) {
-		boot("an SCU register that dies on the way", true, 0);
-		dying = scu[i];
-		reads_left = 1;
-		CHECK(start_monitor() == -EIO && !writes(scu[i], scu[i] + 4));
+	boot("an SCU register that dies on the way", true, 0);
+	dying = scu[1];
+	reads_left = 1;
+	CHECK(start_monitor() == -EIO && !writes(scu[1], scu[1] + 4));
+
+	/* 0x860 is not there on the MT41P: left alone, from the start, later or only at first */
+	for (i = 0; i < 3; i++) {
+		boot("0x860 is not there", true, 0);
+		if (i == 1)
+			dying = scu[0], reads_left = 1;
+		else if (i == 2)
+			waking = scu[0];
+		else
+			*cell(scu[0]) = 0xdeadbeef;
+		CHECK(!start_monitor() && !writes(scu[0], scu[0] + 4) && writes(scu[1], scu[1] + 4) == 1);
+		no_transmit();
 	}
 
 	boot("40 MHz crystal", true, 0);

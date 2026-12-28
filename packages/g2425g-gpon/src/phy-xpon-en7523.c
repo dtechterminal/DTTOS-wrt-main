@@ -43,7 +43,9 @@
 
 /*
  * 0x860 has the name GPIO_SSR in the stock kernel, so it is a register of the
- * pins (likely who shares them). Stock clears bit 10 there, and so do we.
+ * pins (likely who shares them). Stock clears bit 10 there, and so do we where
+ * it can be read. On the MT41P it gives 0xdeadbeef (seen 2026-12-28), as on the
+ * EN7528, whose driver leaves it alone then: so do we.
  */
 #define EN7523_SCU_GPIO_SSR		ECONET_SCU_PHY_CTRL0
 
@@ -126,12 +128,15 @@ static int en7523_mode_config(struct airoha_xpon_phy *priv)
 	return 0;
 }
 
-/* Fails on what a dead register gives: that must never be written back. */
+/*
+ * Fails on what a dead register gives: that must never be written back. The one
+ * that is not there may say so, see EN7523_SCU_GPIO_SSR: the caller looks.
+ */
 static int en7523_scu_read(struct airoha_xpon_phy *priv, u32 reg, u32 *val)
 {
 	int ret = regmap_read(priv->scu, reg, val);
 
-	if (!ret && (*val == 0xdeadbeef || *val == ~0U))
+	if (!ret && ((*val == 0xdeadbeef && reg != EN7523_SCU_GPIO_SSR) || *val == ~0U))
 		ret = dev_err_probe(priv->dev, -EIO, "SCU %#x reads %#x: refusing\n", reg, *val);
 	return ret;
 }
@@ -142,7 +147,7 @@ static int en7523_scu_read(struct airoha_xpon_phy *priv, u32 reg, u32 *val)
  */
 static int en7523_configure(struct airoha_xpon_phy *priv)
 {
-	u32 val;
+	u32 val, ssr;
 	int ret;
 
 	if (priv->submode != AIROHA_XPON_PHY_SUBMODE_GPON)
@@ -150,7 +155,7 @@ static int en7523_configure(struct airoha_xpon_phy *priv)
 
 	/* before anything is written */
 	ret = en7523_scu_read(priv, ECONET_SCU_PHY_CTRL1, &val);
-	ret = ret ?: en7523_scu_read(priv, EN7523_SCU_GPIO_SSR, &val);
+	ret = ret ?: en7523_scu_read(priv, EN7523_SCU_GPIO_SSR, &ssr);
 	if (ret)
 		return ret;
 
@@ -174,7 +179,12 @@ static int en7523_configure(struct airoha_xpon_phy *priv)
 	ret = en7523_scu_read(priv, ECONET_SCU_PHY_CTRL1, &val);
 	ret = ret ?: regmap_write(priv->scu, ECONET_SCU_PHY_CTRL1, val & ~ECONET_SCU_PHY_CTRL1_DIS);
 	ret = ret ?: en7523_scu_read(priv, EN7523_SCU_GPIO_SSR, &val);
-	ret = ret ?: regmap_write(priv->scu, EN7523_SCU_GPIO_SSR, val & ~ECONET_SCU_PHY_CTRL0_DIS);
+	/* once not there, never written */
+	if (!ret && (ssr == 0xdeadbeef || val == 0xdeadbeef))
+		dev_info(priv->dev, "SCU 0x860 reads 0xdeadbeef: not touched\n");
+	else
+		ret = ret ?: regmap_write(priv->scu, EN7523_SCU_GPIO_SSR,
+					  val & ~ECONET_SCU_PHY_CTRL0_DIS);
 	if (ret)
 		return ret;
 
