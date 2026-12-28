@@ -126,7 +126,7 @@ index 1648974..9a44e7c 100644
  eq(up.parse_sums(`${uc(H)} *${up.ASSET}\n`, up.ASSET), H, 'sums binary mode, upper case');
  eq(up.parse_sums(`${H}  other.bin\n`, up.ASSET), null, 'sums missing');
 diff --git a/packages/luci-app-cortex/Makefile b/packages/luci-app-cortex/Makefile
-index 4058f67..3a7da1b 100644
+index 4058f67..3bf0e26 100644
 --- a/packages/luci-app-cortex/Makefile
 +++ b/packages/luci-app-cortex/Makefile
 @@ -9,7 +9,7 @@ include $(TOPDIR)/rules.mk
@@ -134,7 +134,7 @@ index 4058f67..3a7da1b 100644
  LUCI_NAME:=luci-app-cortex
  PKG_VERSION:=1.0.0
 -PKG_RELEASE:=40
-+PKG_RELEASE:=43
++PKG_RELEASE:=44
  
  LUCI_TITLE:=Cortex network views
  LUCI_DESCRIPTION:=Dashboard, devices, client list with actions, ports, \
