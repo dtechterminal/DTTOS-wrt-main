@@ -14,10 +14,10 @@ index bcc2934..a39a1f2 100644
  				] });
  			f.input('sqmdown', _('Download (Mbit/s)'), x.sqmdown || (sp ? nine(sp.down) : ''), { show: (v) => man(v) && v.sqm, placeholder: sp ? nine(sp.down) : '100', validate: vQ('down') });
 diff --git a/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/set/internet.js b/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/set/internet.js
-index 531dbe8..0838a4e 100644
+index 531dbe8..e62e0ea 100644
 --- a/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/set/internet.js
 +++ b/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/set/internet.js
-@@ -496,8 +496,11 @@ return view.extend({
+@@ -496,8 +496,13 @@ return view.extend({
  		const msg = E('span', { 'class': 'u-ebar-msg' });
  		const btn = E('button', { 'type': 'button', 'class': 'btn' }, [ _('Save') ]);
  		const warn = (t) => E('div', { 'class': 'u-sinfo warn' }, [ data.icon('triangle-alert'), E('span', {}, [ t ]) ]);
@@ -25,11 +25,13 @@ index 531dbe8..0838a4e 100644
 +		const paused = !hwOk && st?.hardware_sqm === false && uci.sections('sqm', 'queue').some((q) => q.enabled == '1');
  		const hwWhy = !st ? _('Hardware offloading is unavailable: the router did not report its packet engine status.') :
  			!st.hardware_driver ? _('Hardware offloading is unavailable: the Ethernet driver in this firmware has no packet engine (PPE) support.') :
-+			paused ? _('Hardware offloading is off while Smart Queues is on for a connection: what the hardware forwards would pass by the queues. It comes back when Smart Queues is switched off.') :
++			paused ? _('Hardware offloading is off while Smart Queues is on for a connection: what the hardware forwards would pass by the queues.') + ' ' + (cur == 'hardware' ?
++				_('It comes back when Smart Queues is switched off, unless /etc/econet-ppe says "off" as well.') :
++				_('It is not selected here either, and can only be selected while Smart Queues is off.')) :
  			_('Hardware offloading needs the packet engine (PPE) of the Ethernet driver, which is switched off on this boot, possibly by an automatic recovery (see /etc/econet-ppe-recovery.log). To turn it back on, write "on" to /etc/econet-ppe and reboot. Until then, Software offloading works.');
  
  		f.radios('mode', _('Mode'), cur, [
-@@ -549,7 +552,7 @@ return view.extend({
+@@ -549,7 +554,7 @@ return view.extend({
  
  		return [
  			set.info(_('Once a connection has been checked by the firewall, its packets take a short path that skips the firewall rules and the routing lookup. This applies to routed traffic (to the Internet and between networks), not to devices talking within one network. It lowers the processor load per forwarded packet and raises how many packets the router can forward.')),
@@ -38,7 +40,7 @@ index 531dbe8..0838a4e 100644
  			cur != 'off' && !swOk ? warn(_('This firmware has no flowtable support (kmod-nft-offload), so nothing is offloaded.')) : '',
  			f.node,
  			E('div', { 'class': 'u-frow' }, [ E('div', { 'class': 'u-flabel' }), E('div', { 'class': 'u-sacts' }, [ btn, msg ]) ])
-@@ -723,7 +726,7 @@ return view.extend({
+@@ -723,7 +728,7 @@ return view.extend({
  		if (port) ports.add(port);
  
  		const { form: f, before } = wanform.build(s, {
@@ -62,6 +64,86 @@ index 025c69e..ae20532 100644
  			return out;
  		}
  	}
+diff --git a/packages/luci-app-cortex/tests/hw/offload.js b/packages/luci-app-cortex/tests/hw/offload.js
+new file mode 100644
+index 0000000..15def97
+--- /dev/null
++++ b/packages/luci-app-cortex/tests/hw/offload.js
+@@ -0,0 +1,55 @@
++// Host test of Settings > Internet > Flow Offloading (view/cortex/set/internet.js
++// offload()): why is the hardware not in use, and does it come back? Every
++// combination of what is selected, Smart Queues and the packet engine. LuCI and
++// the DOM are stubbed.
++// node offload.js path/to/internet.js
++'use strict';
++String.prototype.format = function (...a) { let i = 0; return this.replace(/%[sd]/g, () => String(a[i++])); };
++const fs = require('fs');
++const src = fs.readFileSync(process.argv[2], 'utf8');
++/* the modules in the order the page asks for them, under the names it gives them */
++const names = [ ...src.matchAll(/^'require ([\w.]+)(?: as (\w+))?';$/gm) ].map((m) => m[2] || m[1]);
++const el = (tag, attrs, kids) => ({ tag, kids: kids || [], addEventListener() {} });
++const text = (n) => n == null ? '' : typeof n == 'string' ? n : (n.kids || []).map(text).join(' ');
++let conf, help;
++class Form {
++	constructor() { this.node = el('div'); }
++	radios(key, label, cur, choices, o) { help = o.help; this.node.kids.push(...choices.filter((c) => c[2]).map((c) => `[${c[1]} cannot be selected]`)); }
++	text() {} refresh() {}
++}
++const mods = {
++	view: { extend: (o) => o }, uci: { sections: (c) => conf[c] || [] }, rpc: { declare: () => () => null }, data: { icon: () => '' },
++	set: { Form, info: () => '', PROTO_LABEL: {}, EDITABLE_PROTO: [] }
++};
++const page = new Function(...names, '_', 'E', 'L', src)(...names.map((n) => mods[n] || {}), (s) => s, el, {});
++
++/* selected: off, software or hardware; engine: what cortex.hw says */
++function said(selected, queues, engine) {
++	conf = {
++		firewall: [ { flow_offloading: selected == 'off' ? '0' : '1', flow_offloading_hw: selected == 'hardware' ? '1' : undefined } ],
++		sqm: queues ? [ { enabled: '0' }, { enabled: '1' } ] : [ { enabled: '0' } ]
++	};
++	page.off = { software: true, hardware_driver: true, flows: { total: 0, software: 0, hardware: 0 }, ...engine };
++	help = '';
++	return `${page.offload().map(text).join(' ')} ${help}`;
++}
++
++const EN7523 = { hardware: false, hardware_counts: false, hardware_sqm: false };
++const EN7528 = { hardware: false, hardware_counts: true, hardware_sqm: true };
++const QUEUES = 'off while Smart Queues is on', BACK = 'It comes back when Smart Queues is switched off', RECOVERY = 'possibly by an automatic recovery';
++let failed = 0;
++const is = (what, t, wanted, not) => {
++	const bad = wanted.filter((w) => !t.includes(w)).concat(not.filter((w) => t.includes(w)));
++
++	if (!bad.length) return console.log(`ok   ${what}`);
++	failed++;
++	console.log(`FAIL ${what}: ${JSON.stringify(bad)} in: ${t}`);
++};
++
++is('selected, off for Smart Queues: it comes back', said('hardware', true, EN7523), [ QUEUES, BACK, 'unless /etc/econet-ppe says "off"' ], [ RECOVERY, 'the packet engine is off, so', 'cannot be selected' ]);
++is('"Software" selected and Smart Queues on: it does not come back', said('software', true, EN7523), [ QUEUES, 'not selected here either', '[Hardware cannot be selected]' ], [ 'comes back', RECOVERY ]);
++is('"Off" selected and Smart Queues on: it does not come back', said('off', true, EN7523), [ QUEUES, 'not selected here either' ], [ 'comes back', RECOVERY ]);
++is('off without Smart Queues: another reason', said('hardware', false, EN7523), [ RECOVERY, 'the packet engine is off, so' ], [ 'Smart Queues' ]);
++is('the EN7528, off with Smart Queues on: not because of them', said('hardware', true, EN7528), [ RECOVERY ], [ 'Smart Queues' ]);
++is('in use', said('hardware', false, { ...EN7523, hardware: true }), [ 'forwards Ethernet flows by itself' ], [ 'Smart Queues', RECOVERY ]);
++process.exit(failed ? 1 : 0);
+diff --git a/packages/luci-app-cortex/tests/hw/run.sh b/packages/luci-app-cortex/tests/hw/run.sh
+index da3f4cf..5b7eaa9 100644
+--- a/packages/luci-app-cortex/tests/hw/run.sh
++++ b/packages/luci-app-cortex/tests/hw/run.sh
+@@ -1,10 +1,13 @@
+ #!/bin/sh
+ # Host test of the cortex.hw rpcd plugin (needs the OpenWrt host ucode, or
+ # UCODE/UCODE_HOST): the FXS and GPON facts come from the firmware's files,
+-# with one fallback for firmware from before them.
++# with one fallback for firmware from before them. And of what the page says about
++# the hardware offloading (needs node).
+ set -e
+ here=$(cd "$(dirname "$0")" && pwd)
+ pkg=$(dirname "$(dirname "$here")")
++if command -v node >/dev/null 2>&1; then node "$here/offload.js" "$pkg/htdocs/luci-static/resources/view/cortex/set/internet.js"
++else echo "skip the page about offloading (no node)"; fi
+ top=$(cd "$pkg/../.." && pwd)
+ UCODE=${UCODE:-$top/openwrt/staging_dir/hostpkg/bin/ucode}
+ [ -x "$UCODE" ] || UCODE=$(command -v ucode || true)
 diff --git a/packages/luci-app-cortex/tests/hw/test.uc b/packages/luci-app-cortex/tests/hw/test.uc
 index 8b2f1ce..ed1e0b9 100644
 --- a/packages/luci-app-cortex/tests/hw/test.uc
