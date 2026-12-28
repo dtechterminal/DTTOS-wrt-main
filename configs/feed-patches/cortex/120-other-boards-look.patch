@@ -1,3 +1,19 @@
+diff --git a/.github/workflows/test.yml b/.github/workflows/test.yml
+index 705e8da..4e8ce1b 100644
+--- a/.github/workflows/test.yml
++++ b/.github/workflows/test.yml
+@@ -84,9 +84,9 @@ jobs:
+             echo "::group::$t"; sh "$t"; echo "::endgroup::"
+           done
+ 
+-      - name: luci-app-cortex (brand, vlan, wan, ssot, data, voice, vpn, health, hw)
++      - name: luci-app-cortex (brand, slot, vlan, wan, ssot, data, voice, vpn, health, hw)
+         run: |
+-          for t in block brand vlan wan ssot data voice vpn health hw relay; do
++          for t in block brand slot vlan wan ssot data voice vpn health hw relay; do
+             echo "::group::$t"; sh "packages/luci-app-cortex/tests/$t/run.sh"; echo "::endgroup::"
+           done
+ 
 diff --git a/packages/cortex-report/files/cortex-report.uc b/packages/cortex-report/files/cortex-report.uc
 index 9ab36ac..5907188 100644
 --- a/packages/cortex-report/files/cortex-report.uc
@@ -46,10 +62,10 @@ index 520f2ed..e3b789f 100644
  			   is shown as max / 1024 ("64 KB", the router's MAX), so a file at the
  			   limit reads 64.0 KB, not 65.5 KB */
 diff --git a/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/slot.js b/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/slot.js
-index a8a175c..4494fea 100644
+index a8a175c..e16fa89 100644
 --- a/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/slot.js
 +++ b/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/slot.js
-@@ -23,6 +23,13 @@ const callKeepalive = rpc.declare({ object: 'g2425g.slot', method: 'keepalive' }
+@@ -23,6 +23,17 @@ const callKeepalive = rpc.declare({ object: 'g2425g.slot', method: 'keepalive' }
     a firmware that does not send it yet */
  const BOOT_FAIL_FALLBACK = 9;
  
@@ -58,20 +74,25 @@ index a8a175c..4494fea 100644
 +const PLACES = { A: _('slot A'), B: _('slot B') };
 +let places = PLACES;
 +
++/* can the stock firmware install OpenWrt again? (g2425g.slot status:
++   installer, false on a board without an installer) */
++let installer = true;
++
 +const upper = (t) => t.charAt(0).toUpperCase() + t.slice(1);
 +
  function minutes(sec) {
  	if (sec == null) return null;
  	if (sec < 60) return _('less than a minute');
-@@ -77,6 +84,7 @@ return baseclass.extend({
+@@ -77,6 +88,8 @@ return baseclass.extend({
  			if (!s?.available) return null;
  
  			s._at = Date.now();
 +			places = Object.assign({}, PLACES, s.slot_names);
++			installer = s.installer !== false;
  			return s;
  		});
  	},
-@@ -85,8 +93,8 @@ return baseclass.extend({
+@@ -85,8 +98,8 @@ return baseclass.extend({
  
  	keep(onchange) {
  		return guarded(callKeep, _('Keep OpenWrt?'), [
@@ -82,18 +103,19 @@ index a8a175c..4494fea 100644
  		], _('Keep OpenWrt'), 'cbi-button-positive important', (res) => {
  			ui.hideModal();
  			ui.addNotification(null, E('p', {}, [ _('OpenWrt is now the default firmware. The previous boot flags were saved in %s.').format(res.save_dir) ]), 'info');
-@@ -97,8 +105,8 @@ return baseclass.extend({
+@@ -97,8 +110,9 @@ return baseclass.extend({
  
  	revert() {
  		return guarded(callRevert, _('Return to the stock firmware?'), [
 -			E('p', {}, [ _('The router restarts into the Nokia firmware in slot A. Every device loses its connection while it restarts.') ]),
 -			E('p', {}, [ _('OpenWrt stays in slot B. To come back to it later, run the installer again from the stock firmware.') ])
 +			E('p', {}, [ _('The router restarts into the stock firmware in %s. Every device loses its connection while it restarts.').format(places.A) ]),
-+			E('p', {}, [ _('OpenWrt stays in %s. To come back to it later, run the installer again from the stock firmware.').format(places.B) ])
++			E('p', {}, [ (installer ? _('OpenWrt stays in %s. To come back to it later, run the installer again from the stock firmware.') :
++				_('OpenWrt stays in %s. This router has no installer: to come back to it later, it has to be chosen by hand in the stock firmware. Read in the notes of this router\'s project how, before you go on.')).format(places.B) ])
  		], _('Return to stock'), 'cbi-button-negative important', () => {
  			ui.showModal(_('Restarting into the stock firmware…'), [
  				E('p', {}, [ _('This page will not come back: after the restart the stock web interface answers at this address instead.') ])
-@@ -161,7 +169,7 @@ return baseclass.extend({
+@@ -161,7 +175,7 @@ return baseclass.extend({
  			return E('p', { 'class': 'u-muted' }, [ _('This router has no second firmware slot to manage.') ]);
  
  		const w = s.record || {};
@@ -102,7 +124,7 @@ index a8a175c..4494fea 100644
  		const maxFail = +s.max_fail > 0 ? +s.max_fail : BOOT_FAIL_FALLBACK;
  		const next = SLOT[s.next_slot] || (w.next_active == 1 && w.commit == 1 ? SLOT.B : w.next_active == 0 ? SLOT.A : _('Slot %d').format(w.next_active));
  		const dflt = SLOT[s.default_slot] || (w.commit == 1 ? SLOT.B : SLOT.A);
-@@ -171,16 +179,18 @@ return baseclass.extend({
+@@ -171,16 +185,18 @@ return baseclass.extend({
  		const head = trial ?
  			E('div', { 'class': 'u-sinfo warn' }, [ data.icon('triangle-alert'), E('span', {}, [ _('This is a trial boot.') + ' ' + this.countdown(s) ]) ]) :
  			s.state == 'committed' ?
@@ -187,6 +209,61 @@ index 128955a..0f58a2d 100644
  	const jmax = match(js, /const LOGO_MAX = ([0-9]+) \* ([0-9]+);/);
  	check(jmax && +jmax[1] * +jmax[2] == info.max, 'brand.js LOGO_MAX is the router\'s');
  	check(sprintf('%J', lst(match(js, /const LOGO_TYPES = (\[[^\]]*\])/)?.[1])) == sprintf('%J', info.types), 'brand.js LOGO_TYPES is the router\'s');
+diff --git a/packages/luci-app-cortex/tests/slot/run.sh b/packages/luci-app-cortex/tests/slot/run.sh
+new file mode 100644
+index 0000000..1e110b2
+--- /dev/null
++++ b/packages/luci-app-cortex/tests/slot/run.sh
+@@ -0,0 +1,8 @@
++#!/bin/sh
++# Host test of cortex/slot.js: the words of "Return to stock" (needs node;
++# skipped without it).
++set -e
++here=$(cd "$(dirname "$0")" && pwd)
++pkg=$(dirname "$(dirname "$here")")
++if ! command -v node >/dev/null 2>&1; then echo "skip cortex/slot.js (no node)"; exit 0; fi
++node "$here/test.js" "$pkg/htdocs/luci-static/resources/cortex/slot.js"
+diff --git a/packages/luci-app-cortex/tests/slot/test.js b/packages/luci-app-cortex/tests/slot/test.js
+new file mode 100644
+index 0000000..c3d767c
+--- /dev/null
++++ b/packages/luci-app-cortex/tests/slot/test.js
+@@ -0,0 +1,35 @@
++// Host test of cortex/slot.js: what "Return to stock" tells the user, on a
++// router that sends nothing about its two places and its installer (the Nokia
++// G-2425G), and on one with other words and without an installer. LuCI and the
++// DOM are stubbed.
++// node test.js path/to/slot.js
++'use strict';
++String.prototype.format = function (...a) { let i = 0; return this.replace(/%[sd]/g, () => String(a[i++])); };
++const fs = require('fs');
++const E = (tag, attrs, kids) => ({ tag, kids: kids || [] });
++const text = (n) => n == null ? '' : typeof n == 'string' ? n : n.kids.map(text).join(' ');
++let reply, shown;
++const rpc = { declare: (o) => () => Promise.resolve(o.method == 'status' ? reply : { ok: true, output: 'the plan' }) };
++const ui = { showModal: (title, body) => { shown = body.map(text).join(' '); }, createHandlerFn: () => null, addNotification() {} };
++const slot = new Function('baseclass', 'dom', 'ui', 'rpc', 'data', 'L', '_', 'E', fs.readFileSync(process.argv[2], 'utf8'))(
++	{ extend: (o) => o }, {}, ui, rpc, {}, { resolveDefault: (p) => p }, (s) => s, E);
++
++let failed = 0;
++const has = (what, wanted, not) => {
++	if (shown.includes(wanted) && !shown.includes(not)) return console.log(`ok   ${what}`);
++	failed++;
++	console.log(`FAIL ${what}: ${shown}`);
++};
++const dialog = async (st) => { reply = { available: true, state: 'committed', ...st }; await slot.status(); await slot.revert(); };
++
++(async () => {
++	await dialog({});
++	has('the Nokia: its slot', 'OpenWrt stays in slot B.', 'bank');
++	has('the Nokia: the installer', 'run the installer again', 'has no installer');
++	await dialog({ slot_names: { A: 'bank 2', B: 'bank 1' }, installer: false });
++	has('other words: its bank', 'OpenWrt stays in bank 1.', 'slot');
++	has('no installer: nobody is sent to it', 'This router has no installer', 'run the installer');
++	await dialog({ installer: true });
++	has('an installer again: said so', 'run the installer again', 'has no installer');
++	process.exit(failed ? 1 : 0);
++})();
 diff --git a/packages/luci-theme-cortex/Makefile b/packages/luci-theme-cortex/Makefile
 index aadb4af..3c35f88 100644
 --- a/packages/luci-theme-cortex/Makefile
