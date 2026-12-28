@@ -1,0 +1,121 @@
+diff --git a/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/setup.js b/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/setup.js
+index 96bd34d..bce2d7b 100644
+--- a/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/setup.js
++++ b/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/setup.js
+@@ -165,7 +165,8 @@ return view.extend({
+ 		const langs = uci.get('luci', 'languages') || {};
+ 		const ping = uci.sections('firewall', 'rule').filter((r) => r.name == 'Allow-Ping')[0];
+ 		const db = uci.sections('dropbear', 'dropbear')[0];
+-		const w = wan.wans().filter((s) => set.EDITABLE_PROTO.indexOf(s.proto) >= 0)[0] || null;
++		const w = this.mainWan((n) => (ifaces || []).some((i) => i.interface == n && i.up),
++			wan.wans().filter((s) => set.EDITABLE_PROTO.indexOf(s.proto) >= 0));
+ 
+ 		this.st = st || null;
+ 		this.first = st ? !st.done : false;
+@@ -280,6 +281,17 @@ return view.extend({
+ 		this.tasks = [];
+ 	},
+ 
++	/* The USB WAN: every router has one (cortex-multiwan), for a phone or a
++	   4G/5G stick, and most often it is down. */
++	isUsbWan: (s) => /^usbwan/.test(s?.device || ''),
++
++	/* The connection this guide is about: the first WAN, but the USB WAN
++	   only while it is the one in use. A router without a WAN port of its
++	   own would have its USB WAN moved to a LAN port otherwise. */
++	mainWan(up, l = wan.wans()) {
++		return l.filter((s) => !this.isUsbWan(s))[0] || l.filter((s) => up(s['.name']))[0] || null;
++	},
++
+ 	/* the first access point (wifi-iface) on a radio */
+ 	apOf(radio) {
+ 		return uci.sections('wireless', 'wifi-iface').filter((s) => s.device == radio && (s.mode || 'ap') == 'ap')[0] || null;
+@@ -637,16 +649,18 @@ return view.extend({
+ 					return;
+ 				}
+ 				if (v.mode == 'port' || v.mode == 'fibre') {
+-					const n = c.wan?.['.name'] || null;
+ 					const fib = v.mode == 'fibre';
++					/* another port than USB is a connection of its own */
++					const w = this.isUsbWan(c.wan) && (fib || v.port != c.wport) ? null : c.wan;
++					const n = w?.['.name'] || null;
+ 					const name = n || wan.freeName();
+ 
+ 					wan.save(n, {
+ 						port: fib ? pon : v.port, tagged: fib ? v.ftagged : v.tagged, vlan: fib ? v.fvlan : v.vlan, proto: v.proto,
+ 						address: v.address, netmask: v.netmask, gateway: v.gateway, user: v.user, pass: v.pass,
+-						dnsmode: v.proto == 'static' ? 'auto' : (c.wdns || c.wan?.peerdns == '0' ? 'manual' : 'auto'),
++						dnsmode: v.proto == 'static' ? 'auto' : (c.wdns || w?.peerdns == '0' ? 'manual' : 'auto'),
+ 						dns: v.proto == 'static' ? v.dns : c.wdns,
+-						v6: c.wv6, mtu: c.wan?.mtu || '', name: name,
++						v6: c.wv6, mtu: w?.mtu || '', name: name,
+ 						/* JioFiber: the old box's MAC and DHCP options */
+ 						...(j ? j.wan : {})
+ 					}, this.portList);
+@@ -1058,7 +1072,7 @@ return view.extend({
+ 		const updates = {
+ 			id: 'updates', icon: 'download', label: _('Updates'),
+ 			title: _('Updates and maintenance'),
+-			intro: _('New firmware brings fixes and security updates. The router can look for them every day and install them for you; settings are kept, and a new firmware that does not start properly falls back to the previous one by itself.'),
++			intro: _('New firmware brings fixes and security updates. The router can look for them every day and install them for you; settings are kept, and a new firmware that does not start properly falls back by itself.'),
+ 			when: () => !!this.us || !!this.sched,
+ 			defaults: () => ({
+ 				upd: this.first ? true : c.updOn, auto: c.updAuto, utime: c.updTime,
+@@ -1492,7 +1506,7 @@ return view.extend({
+ 
+ 			return ap && !on(ap.disabled) && !on(uci.get('wireless', d['.name'], 'disabled')) ? `${ap.ssid} (${BAND[d.band] || d.band})` : null;
+ 		}).filter(Boolean);
+-		const w = wan.wans()[0];
++		const w = this.mainWan((n) => this.live[n]?.up);
+ 		const live = w ? this.live[w['.name']] : null;
+ 		const gw = this.snap?.uplink;
+ 		const inet = newIp ? null : live?.up ? _('Connected (%s, %s)').format(data.netLabel(w['.name']), (live['ipv4-address'] || [])[0]?.address || '-') :
+diff --git a/packages/luci-app-cortex/tests/setup/smoke.js b/packages/luci-app-cortex/tests/setup/smoke.js
+index 08e2b90..8c4b160 100644
+--- a/packages/luci-app-cortex/tests/setup/smoke.js
++++ b/packages/luci-app-cortex/tests/setup/smoke.js
+@@ -384,6 +384,44 @@ const sec = (conf, sid) => uci.get(conf, sid);
+ 	check(sec('dhcp', 'lan').start == '50' && sec('dhcp', 'lan').limit == '50', `DHCP range on 192.168.1.0/24 (${sec('dhcp', 'lan').start}+${sec('dhcp', 'lan').limit})`);
+ }
+ 
++/* ---- 3a1. the USB WAN of cortex-multiwan is not the connection to set up ---- */
++{
++	const USB = [
++		{ '.name': 'usb', '.type': 'interface', proto: 'dhcp', device: 'usbwan', metric: '20' },
++		{ '.name': 'usb6', '.type': 'interface', proto: 'dhcpv6', device: '@usb', reqprefix: 'no', metric: '20' }
++	];
++	const at = (up) => {
++		uci = new Uci(FRESH);
++		uci.d.network.push(...JSON.parse(JSON.stringify(USB)));
++		sec('firewall', 'zw').network.push('usb', 'usb6');
++		const w = wizard();
++		const r = loadResults({ done: false, password_set: true, flavour: 'release', ppe: PPE });
++		if (up) r[6] = [ { interface: 'usb', up: true, 'ipv4-address': [ { address: '192.0.2.7' } ] } ];
++		w.prepare(r);
++		return w;
++	};
++	const d = (w) => w.steps.find((s) => s.id == 'internet').defaults();
++
++	let w = at(false);
++	check(w.cur.wan == null && d(w).mode == 'none' && d(w).port == 'lan4', `USB WAN down: no connection yet, lan4 suggested (${d(w).mode}, ${d(w).port})`);
++	confirm(w, 'internet', { mode: 'port', port: 'lan4', proto: 'dhcp' });
++	w.stageAll();
++	check(sec('network', 'wan')?.device == 'lan4' && sec('network', 'wan').metric == null, 'a WAN of its own on lan4');
++	check(sec('network', 'usb').device == 'usbwan' && sec('network', 'usb6').reqprefix == 'no', 'the USB WAN stays');
++	check(w.mainWan(() => true)?.['.name'] == 'wan', 'the last page speaks of the new WAN');
++
++	w = at(true);
++	check(w.cur.wan?.['.name'] == 'usb' && d(w).port == 'usbwan', 'USB WAN in use: it is the present connection');
++	confirm(w, 'internet', { mode: 'port', port: 'lan4', proto: 'dhcp' });
++	w.stageAll();
++	check(sec('network', 'wan')?.device == 'lan4' && sec('network', 'usb').device == 'usbwan', 'USB WAN in use: another port is a WAN of its own');
++
++	w = at(true);
++	confirm(w, 'internet', { mode: 'port', port: 'usbwan', proto: 'dhcp' });
++	w.stageAll();
++	check(sec('network', 'wan') == null && sec('network', 'usb').device == 'usbwan', 'USB WAN in use and kept: no second one');
++}
++
+ /* ---- 3a2. behind a router on another network, and DHCP's default gateway ---- */
+ {
+ 	const at = (dhcp) => {
