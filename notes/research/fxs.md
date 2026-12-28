@@ -4,6 +4,8 @@ Date: 2026-12-01. Desk research only. Nothing was written to the box; no
 module, SPI, GPIO or register access. The only box access was read-only:
 `/proc/interrupts`, `/proc/iomem`, `/proc/mtd` and dmesg.
 
+The Airoha EN7523 (ARM) with a chip of the same family: `fxs-en7523.md`.
+
 Sources used:
 - the stock rootfs (extracted read-only from `backups/mtd-2026-12-01/mtd3_rootfs.bin`);
 - disassembly of `spi.ko`, `pcm1.ko`, `fxs3.ko`, `DSPCore.ko`, `lantiq/drv_dxs.ko`, `lantiq/drv_tapi.ko` and `/sbin/cvp_sip`, using the OpenWrt cross objdump;
