@@ -1,4 +1,4 @@
-From cadbf880392d650da07bfc060dd7bf14152430d8 Mon Sep 17 00:00:00 2001
+From a5fc4fe24187427527edb691dcea6b0c0abcde59 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Tue, 1 Dec 2026 08:24:36 +0530
 Subject: [PATCH 08/59] kernel: bump 6.18 to 6.18.66

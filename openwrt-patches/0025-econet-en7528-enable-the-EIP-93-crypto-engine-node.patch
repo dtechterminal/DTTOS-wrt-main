@@ -1,4 +1,4 @@
-From d95ee4f7cd7c5c4e3fb87517552cd27812435a76 Mon Sep 17 00:00:00 2001
+From 48fc6d7f8d387e6fe3139c8e7f8d254be512cdce Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Tue, 1 Dec 2026 20:10:15 +0530
 Subject: [PATCH 25/59] econet: en7528: enable the EIP-93 crypto engine node

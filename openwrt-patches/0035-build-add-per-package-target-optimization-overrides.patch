@@ -1,4 +1,4 @@
-From 8ffb0bfcd6d21a6b57a08699d6ad1020daf59430 Mon Sep 17 00:00:00 2001
+From 653e43aabf99f494dcb8f8d38ea514cbd35725be Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Wed, 2 Dec 2026 12:32:22 +0530
 Subject: [PATCH 35/59] build: add per-package target optimization overrides

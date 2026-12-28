@@ -1,4 +1,4 @@
-From c0ffb684a0a02dfaacc7d5f68c2725ca058ab76d Mon Sep 17 00:00:00 2001
+From d24a1ec29fa1f6e4aafbee22d06ee217dba2bddd Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Tue, 1 Dec 2026 19:53:59 +0530
 Subject: [PATCH 17/59] econet: route the 1004K perf counter interrupt through

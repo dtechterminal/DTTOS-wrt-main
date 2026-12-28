@@ -1,4 +1,4 @@
-From 266318e0dd37b9e1a093fa4bc6cf8f581fda103c Mon Sep 17 00:00:00 2001
+From fdc263e98c8192dd1e72c92b698c3cbbf06492dc Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Thu, 3 Dec 2026 06:18:41 +0530
 Subject: [PATCH 41/59] econet-eth: default RX interrupt moderation to 180 us /

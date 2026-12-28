@@ -1,4 +1,4 @@
-From 3fbf40c497cd8fd8574dcedbc662310c3c343001 Mon Sep 17 00:00:00 2001
+From fd594f41c37dadf032eea0e70054202072c9cff9 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Wed, 2 Dec 2026 15:11:40 +0530
 Subject: [PATCH 38/59] kernel: install the CBC template with EIP-93

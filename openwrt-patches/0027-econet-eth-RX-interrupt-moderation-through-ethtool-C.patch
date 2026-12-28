@@ -1,4 +1,4 @@
-From 3033ae0e71c9189989e28ea254808c52e1b10a08 Mon Sep 17 00:00:00 2001
+From 05dbf6829cd136edcd08d541d11fd3c245a9400c Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Tue, 1 Dec 2026 21:20:52 +0530
 Subject: [PATCH 27/59] econet-eth: RX interrupt moderation through ethtool -C

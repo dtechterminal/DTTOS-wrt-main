@@ -1,4 +1,4 @@
-From f23005317363cca9484b21c39da6d081b54fb6b3 Mon Sep 17 00:00:00 2001
+From 4d86a73effeb2720e9708d8b32770b82321d8805 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Tue, 1 Dec 2026 02:55:22 +0530
 Subject: [PATCH 02/59] econet: en7528: add Nokia G-2425G slot-B test image

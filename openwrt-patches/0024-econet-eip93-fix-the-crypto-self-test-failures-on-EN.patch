@@ -1,4 +1,4 @@
-From 56392020c9a9b892c1cf76cd462b0a618862dec4 Mon Sep 17 00:00:00 2001
+From 893d1b67a2ab4175da5ca9aaf75f6e3e134a47dc Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Tue, 1 Dec 2026 20:10:15 +0530
 Subject: [PATCH 24/59] econet: eip93: fix the crypto self-test failures on
