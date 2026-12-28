@@ -1,4 +1,4 @@
-From 4445f99881c682fb7946331b0d6f715c681366a6 Mon Sep 17 00:00:00 2001
+From 5a65511d92c9190a0ef6fe7e97bfe917f9121b24 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Tue, 1 Dec 2026 20:09:07 +0530
 Subject: [PATCH 22/59] econet-eth: offload flows that leave through GDM2

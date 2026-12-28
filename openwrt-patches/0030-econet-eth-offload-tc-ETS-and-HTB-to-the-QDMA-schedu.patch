@@ -1,4 +1,4 @@
-From 2812c965f98a35459c02b5d4401f4a894370e7f6 Mon Sep 17 00:00:00 2001
+From 685ac54006cda6fb6267a320ac333c5887e6735c Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Tue, 1 Dec 2026 22:13:32 +0530
 Subject: [PATCH 30/59] econet-eth: offload tc ETS and HTB to the QDMA

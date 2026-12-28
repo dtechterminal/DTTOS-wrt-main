@@ -1,4 +1,4 @@
-From e2d5d72c6205ba3c5aacb43decd77506fcd136b9 Mon Sep 17 00:00:00 2001
+From f2ed753d6b4e09c3f81597e7dca6f0fb6e7b6d55 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Thu, 3 Dec 2026 08:19:18 +0530
 Subject: [PATCH 45/59] mt76: mt7615: allow scans on an AP interface without

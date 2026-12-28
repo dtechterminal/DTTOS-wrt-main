@@ -1,4 +1,4 @@
-From 87dce20644356768e892ea1b9aa9c99a3473a66b Mon Sep 17 00:00:00 2001
+From 53fec0bcf80d770067be2cd234b2d9a227286312 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Tue, 1 Dec 2026 22:49:58 +0530
 Subject: [PATCH 31/59] econet-eth: QDMA QoS: aliased mode words, per-queue
