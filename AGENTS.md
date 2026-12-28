@@ -19,6 +19,7 @@ repository (`ci/children.tsv`) with its `device/` directory and `parent.lock`.
   and its board (`openwrt-patches/`, on top of ours) when OpenWrt has none.
   A router with another chip names its OpenWrt target, its image files and its
   own image check in `device.sh` (`TARGET`, `IMAGES`, `device_check_images`).
+  More files for its release come from `device_bundle` there.
 - `.github/workflows/build-child.yml` (with `build-image.yml`) is the one release workflow. Children
   call it at `main`, so a mistake in it stops every router's releases.
 - `gh workflow run image.yml --ref <branch>` builds the Nokia image from a
