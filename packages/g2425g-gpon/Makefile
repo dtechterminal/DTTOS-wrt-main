@@ -6,8 +6,8 @@
 #   optical_frontend optical frontend class + hwmon bridge
 #   ux3320           UX3320 optics controller @0x51 (UX3320S0 on the G-2425G), read-only
 #   phy-airoha-xpon, phy-airoha-xpon-en7528   EN7528 PON PHY
-#   phy-airoha-xpon-en7523   the same for the EN7523 (GX Group MT41P), never
-#                    run on a router; replaces the en7528 and ux3320 modules
+#   phy-airoha-xpon-en7523   the same for the EN7523 (GX Group MT41P), has never
+#                    received anything; replaces the en7528 and ux3320 modules
 #   gpon-rxmon       downstream-only GPON MAC monitor, held at O2
 # plus /usr/sbin/g2425g-gpon (manual load/unload/status), the rpcd
 # ucode object cortex.gpon (status, read-only) and /etc/config/g2425g-gpon
@@ -30,7 +30,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=g2425g-gpon
 PKG_VERSION:=0.1
-PKG_RELEASE:=11
+PKG_RELEASE:=12
 PKG_LICENSE:=GPL-2.0-only GPL-2.0
 PKG_MAINTAINER:=Ankur Pandey <ankurpandeyvns@gmail.com>
 

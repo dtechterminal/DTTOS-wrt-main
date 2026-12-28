@@ -20,7 +20,7 @@ find "$src" -name '*.[ch]' -exec sed -n 's/^#include <\(linux\/.*\)>$/\1/p' {} +
 done
 ${CC:-cc} -std=gnu11 -O1 -g -Wall -Wextra -Werror -Wno-unused-parameter -Wno-unused-variable \
 	-Wno-sign-compare -Wno-missing-field-initializers \
-	-fsanitize=address,undefined -fno-sanitize-recover=undefined \
+	-fsanitize=address,undefined -fno-sanitize-recover=undefined -pthread \
 	-I"$tmp/inc" -I"$here" -I"$src/include" -o "$tmp/test-en7523" "$here/test_en7523.c"
 "$tmp/test-en7523" "$here"
 # recorded with the sources from before the EN7523 came, with the MAC and without
