@@ -1,0 +1,52 @@
+diff --git a/packages/cortex-report/Makefile b/packages/cortex-report/Makefile
+index beff037..9265ea5 100644
+--- a/packages/cortex-report/Makefile
++++ b/packages/cortex-report/Makefile
+@@ -15,7 +15,7 @@ include $(TOPDIR)/rules.mk
+ 
+ PKG_NAME:=cortex-report
+ PKG_VERSION:=1.0
+-PKG_RELEASE:=7
++PKG_RELEASE:=8
+ PKG_LICENSE:=GPL-2.0-only
+ PKG_MAINTAINER:=Ankur Pandey <ankurpandeyvns@gmail.com>
+ 
+diff --git a/packages/cortex-report/files/cortex-report.uc b/packages/cortex-report/files/cortex-report.uc
+index 5907188..fda0d39 100644
+--- a/packages/cortex-report/files/cortex-report.uc
++++ b/packages/cortex-report/files/cortex-report.uc
+@@ -212,9 +212,10 @@ echo "dropbear log (newest 60 lines):"; logread -e dropbear 2>/dev/null | tail -
+ 	section('channel AI', call('cortex.chanai', 'status'));
+ 
+ 	phase('offload');
+-	section('hardware NAT (econet-eth parameters)', run('cd /sys/module/econet_eth/parameters 2>/dev/null && for f in *; do printf "%s=%s\\n" "$f" "$(cat $f 2>/dev/null)"; done'));
++	/* the EN7528's Ethernet driver, the EN7523's */
++	section('hardware NAT (driver parameters)', run('for d in econet_eth airoha_eth; do cd /sys/module/$d/parameters 2>/dev/null && for f in *; do printf "%s.%s=%s\\n" "$d" "$f" "$(cat $f 2>/dev/null)"; done; done'));
+ 	section('hardware NAT (state)', call('cortex.hw', 'offload') + '\n' +
+-		run('for f in /etc/econet-ppe /etc/econet-eth.opts /tmp/g2425g-eth.loaded; do [ -e $f ] && { echo "--- $f"; cat $f; }; done'));
++		run('for f in /etc/econet-ppe /etc/econet-ppe-recovery.log /etc/econet-eth.opts /tmp/g2425g-eth.loaded; do [ -e $f ] && { echo "--- $f"; cat $f; }; done'));
+ 
+ 	phase('fibre');
+ 	section('fibre (cortex.gpon)', call('cortex.gpon', 'status'));
+diff --git a/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/report.js b/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/report.js
+index f583e52..dbce83b 100644
+--- a/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/report.js
++++ b/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/report.js
+@@ -58,7 +58,7 @@ function issueUrl(st) {
+ 		'',
+ 		'',
+ 		'**Report from the router**',
+-		'<!-- Drag the downloaded file (g2425g-report-….txt) into this box. The router hid addresses, phone numbers,',
++		'<!-- Drag the downloaded file (router-report-….txt) into this box. The router hid addresses, phone numbers,',
+ 		'     user names, passwords and WiFi names in it, but please read it before you post: this issue is public. -->',
+ 		'',
+ 		'',
+@@ -170,7 +170,7 @@ return baseclass.extend({
+ 	download(st) {
+ 		return fs.read_direct(st.file, 'blob').then((blob) => {
+ 			const url = URL.createObjectURL(blob);
+-			const a = E('a', { 'href': url, 'download': `g2425g-report-${stamp(st.time)}.txt` });
++			const a = E('a', { 'href': url, 'download': `router-report-${stamp(st.time)}.txt` });
+ 
+ 			document.body.appendChild(a);
+ 			a.click();
