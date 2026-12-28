@@ -9,7 +9,8 @@
  *  - that the monitor does not start, or stops, when the pin that holds the
  *    laser off is not held, each condition on its own, or a burst is counted;
  *  - that it reads the state, the signal and the messages right, and when the
- *    PHY gets another try: on the EN7523 only with light;
+ *    PHY gets another try: on the EN7523 only with light, and with the test's switch
+ *    (test_dark_pulse_ms) only without;
  *  - that no register is touched while a reset is on, whatever a second core does;
  *  - that the EN7528 writes are what they were (expected/en7528-*.trace).
  * usage: test-en7523 DIR | test-en7523 --en7528 | --en7528-phy (print those
@@ -457,6 +458,7 @@ static void boot(const char *name, bool airoha, int start)
 	fe_sure = true;
 	jiffies = 1000;
 	mac = true;
+	test_dark_pulse_ms = 0;
 	rx_sd_inv = -1;
 	last_log[0] = 0;
 	phy_np.props = airoha ? mt41p_phy_props : nokia_phy_props;
@@ -929,6 +931,92 @@ static void mon_status(void) { status("sync"); }
 static void mon_regs(void) { rxmon_regs_show(&(struct seq_file){ platform_get_drvdata(&mon_dev) }, NULL); }
 
 /*
+ * The test's switch: the reset comes in the dark, as often as it says, from the same
+ * place as always, and never with light. 1 = dark, 2 and 3 = the optics chip cannot tell, 4 = light
+ */
+static void dark_pulses(void)
+{
+	static const unsigned int every[] = { 1000, 5000 };
+	int with_mac, light, los, i, k, n, want;
+	u32 s;
+
+	for (i = 0; i < 2; i++)
+		for (with_mac = 0; with_mac < 2; with_mac++) {
+			boot("pulses in the dark", true, 0);
+			test_dark_pulse_ms = every[i];
+			mac = with_mac;
+			CHECK(!start_monitor());
+			CHECK(!strcmp(status("test_dark_pulses"), "0"));
+			want = 0;
+			for (light = 1; light < 5; light++)
+				for (los = 0; los < 2; los++)
+					for (s = 0; s < 8; s++) {
+						fe_light = true;
+						fe_sure = true;
+						poll(2);
+						fe_light = light > 2;
+						fe_sure = light == 1 || light == 4;
+						phy_says(s, los, 0);
+						*cell(PHY + 0x108) = 0x1234;
+						nev = 0;
+						poll(20);		/* 12 seconds */
+						/* a poll is every 0.6 s, so 1 s is two of them */
+						n = light != 1 || los || s == 6 ? 0 : every[i] == 1000 ? 10 : 2;
+						CHECK(writes(PHY + 0x108, PHY + 0x10c) == 2 * n);
+						CHECK(*cell(PHY + 0x108) == 0x1234);
+						want += n;
+						CHECK(atoi(status("test_dark_pulses")) == want);
+						/* what is sent was counted right before each */
+						for (k = 0; k < nev; k++)
+							CHECK(ev[k].kind != 'W' || ev[k].a != PHY + 0x108 ||
+							      ev[k].v == 0x1234 || (k && ev[k - 1].a == PHY + 0x424));
+					}
+			CHECK(!strcmp(status("halted"), "0"));
+			no_transmit();
+		}
+
+	/* it stops with the monitor, and that stops as always */
+	for (i = 0; i < 2; i++) {
+		boot(i ? "pulses in the dark, a burst" : "pulses in the dark, the pin goes low", true, 0);
+		test_dark_pulse_ms = 1000;
+		CHECK(!start_monitor());
+		phy_says(2, false, 0);
+		poll(10);
+		CHECK(atoi(status("test_dark_pulses")) > 2);
+		if (i)
+			++*cell(PHY + 0x438);
+		else
+			pin(16, true, false);
+		nev = 0;
+		poll(10);
+		CHECK(!strcmp(status("halted"), "1") && !writes(PHY + 0x108, PHY + 0x10c));
+	}
+
+	/* a register that does not answer: no reset, and none is counted */
+	boot("pulses in the dark, 0x108 is dead", true, 0);
+	test_dark_pulse_ms = 1000;
+	CHECK(!start_monitor());
+	phy_says(2, false, 0);
+	dying = PHY + 0x108;
+	reads_left = 0;
+	nev = 0;
+	poll(10);
+	CHECK(!writes(PHY + 0x108, PHY + 0x10c) && !strcmp(status("test_dark_pulses"), "0"));
+
+	/* too fast, or not for this chip: it does not start */
+	for (i = 0; i < 2; i++) {
+		boot("pulses in the dark, refused", i, 0);
+		test_dark_pulse_ms = i ? 999 : 5000;
+		CHECK(start_monitor() == -EINVAL && !nev && strstr(last_log, "refusing"));
+	}
+
+	/* and off, as it is without the parameter: not a word of it */
+	boot("no pulses in the dark", true, 0);
+	CHECK(!start_monitor());
+	CHECK(!strcmp(status("test_dark_pulses"), "(none)"));
+}
+
+/*
  * The likely cause of the MT41P's freeze on 2026-12-28: one core reads while the
  * other one has the PHY in reset. bus() complains about it.
  */
@@ -939,14 +1027,18 @@ static void two_cores(void)
 		link_state, tx_counters, rx_counters, fec_status, one_read, one_write, one_rmw, own_work,
 		its_file, mon_status, mon_regs,
 	};
+	/* the third time with the test's switch, and no light */
+	static const char *const names[] = { "a pulse and the other core, EN7528", "a pulse and the other core",
+					     "a pulse in the dark and the other core" };
 	int chip, i;
 
-	for (chip = 0; chip < 2; chip++)
+	for (chip = 0; chip < 3; chip++)
 		for (i = 0; i < (chip ? 11 : 8); i++) {
-			boot(chip ? "a pulse and the other core" : "a pulse and the other core, EN7528", chip, 0);
+			boot(names[chip], chip, 0);
+			test_dark_pulse_ms = chip == 2 ? 5000 : 0;
 			CHECK(!start_monitor());
 			phy_says(2, false, 0);
-			fe_light = true;
+			fe_light = chip != 2;
 			second_ran = second_waited = 0;
 			second = looks[i];
 			if (chip)
@@ -1152,12 +1244,14 @@ int main(int argc, char **argv)
 		print_en7528(strcmp(argv[1], "--en7528-phy"));
 		return failures != 0;
 	}
+	CHECK(!test_dark_pulse_ms);		/* off by itself */
 	read_stock(argc > 1 ? argv[1] : ".");
 	lists();
 	for (start = 0; start < 3; start++)
 		phy_only(start);
 	monitor();
 	receiving();
+	dark_pulses();
 	two_cores();
 	file();
 	nothing_answers();

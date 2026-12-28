@@ -165,18 +165,20 @@ EXPORT_SYMBOL_GPL(airoha_xpon_phy_rmw);
 
 /*
  * Pulse the RX PLL/counter reset. Everybody else waits for its end, with
- * interrupts off, as in stock's phy_ready_recover_expires().
+ * interrupts off, as in stock's phy_ready_recover_expires(). False: there was none.
  */
-void airoha_xpon_phy_pulse_rx(struct airoha_xpon_phy *priv)
+bool airoha_xpon_phy_pulse_rx(struct airoha_xpon_phy *priv)
 {
 	void __iomem *set3 = airoha_xpon_phy_reg(priv, XPON_PHYSET3);
 	unsigned long flags;
+	bool given;
 	u32 val = 0;
 
 	spin_lock_irqsave(&priv->reg_lock, flags);
 	if (priv->out_of_reset)
 		val = readl(set3);
-	if (priv->out_of_reset && val != XPON_NO_ANSWER) {
+	given = priv->out_of_reset && val != XPON_NO_ANSWER;
+	if (given) {
 		writel(val | XPON_PHYSET3_PLL_RST | XPON_PHYSET3_COUNTER_RST, set3);
 		mdelay(1);
 		writel(val, set3);
@@ -186,6 +188,7 @@ void airoha_xpon_phy_pulse_rx(struct airoha_xpon_phy *priv)
 	spin_unlock_irqrestore(&priv->reg_lock, flags);
 	if (val == XPON_NO_ANSWER)
 		dev_err_ratelimited(priv->dev, "register 0x108 does not answer: no reset\n");
+	return given;
 }
 EXPORT_SYMBOL_GPL(airoha_xpon_phy_pulse_rx);
 
@@ -310,7 +313,7 @@ int airoha_xpon_phy_retry_rx(struct phy *phy)
 	if (ret)
 		return ret;
 	if (!airoha_xpon_phy_ready(priv) && !airoha_xpon_phy_los(priv))
-		airoha_xpon_phy_pulse_rx(priv);
+		return airoha_xpon_phy_pulse_rx(priv);
 	return 0;
 }
 EXPORT_SYMBOL_GPL(airoha_xpon_phy_retry_rx);

@@ -45,6 +45,7 @@ int airoha_xpon_phy_get_link_state(struct phy *phy, bool *ready, bool *los);
 /*
  * EN7523: another try for a receiver that is not ready, for a caller who knows that
  * there is light. Up to it: once in 5 s, and to keep the MAC's registers alone meanwhile.
+ * Returns 1 when the receiver was reset, 0 when the PHY is ready or says LOS.
  */
 int airoha_xpon_phy_retry_rx(struct phy *phy);
 /* EN751221: latch, read and clear the BIP error counter; atomic-safe. */

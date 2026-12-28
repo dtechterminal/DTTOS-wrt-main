@@ -247,7 +247,7 @@ struct airoha_xpon_phy_step {
 u32 airoha_xpon_phy_read(struct airoha_xpon_phy *priv, u32 reg);
 void airoha_xpon_phy_write(struct airoha_xpon_phy *priv, u32 reg, u32 val);
 void airoha_xpon_phy_rmw(struct airoha_xpon_phy *priv, u32 reg, u32 mask, u32 val);
-void airoha_xpon_phy_pulse_rx(struct airoha_xpon_phy *priv);
+bool airoha_xpon_phy_pulse_rx(struct airoha_xpon_phy *priv);
 void airoha_xpon_phy_run(struct airoha_xpon_phy *priv,
 			 const struct airoha_xpon_phy_step *seq, size_t count);
 void airoha_xpon_phy_set_tx_gpio(struct airoha_xpon_phy *priv, bool enable);
