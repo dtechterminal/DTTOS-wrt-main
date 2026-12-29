@@ -526,7 +526,11 @@ static void do_get(struct omci_ctx *ctx, const uint8_t *q, uint8_t *r)
 		done |= bit;
 	}
 	put16(r + 9, done);
-	if (unsupported || failed) {
+	if (cls == 7 && unsupported && !done && ctx->cfg.mib == MIB_G2425G) {
+		/* the stock Nokia's answer to a Get of the image product code:
+		 * result 1 and no masks (capture in #129) */
+		r[8] = RC_PROC_ERR;
+	} else if (unsupported || failed) {
 		r[8] = RC_ATTR_FAILED;
 		put16(r + 8 + 28, unsupported);
 		put16(r + 8 + 30, failed);
