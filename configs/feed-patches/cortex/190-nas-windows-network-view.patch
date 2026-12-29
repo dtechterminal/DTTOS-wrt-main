@@ -12,10 +12,10 @@ index d6e1f64..8a7f1de 100644
  PKG_MAINTAINER:=Ankur Pandey <ankurpandeyvns@gmail.com>
  
 diff --git a/packages/cortex-nas/files/cortex-nas.uc b/packages/cortex-nas/files/cortex-nas.uc
-index 35f3b57..4126236 100644
+index 35f3b57..1137a12 100644
 --- a/packages/cortex-nas/files/cortex-nas.uc
 +++ b/packages/cortex-nas/files/cortex-nas.uc
-@@ -38,6 +38,14 @@ function log(msg) {
+@@ -38,6 +38,16 @@ function log(msg) {
  	run('logger -t cortex-nas ' + q(msg));
  }
  
@@ -24,13 +24,15 @@ index 35f3b57..4126236 100644
 +   often not there yet; it also sleeps for 5 seconds, so nobody waits for it. */
 +function smb(what) {
 +	run(`/etc/init.d/ksmbd ${what}`);
-+	system(`[ ! -x /etc/init.d/wsdd2 ] || /etc/init.d/wsdd2 ${what} </dev/null >/dev/null 2>&1 &`);
++	/* a wsdd2 that the owner has switched off stays off */
++	const on = (what == 'restart') ? '/etc/init.d/wsdd2 enabled && ' : '';
++	system(`[ ! -x /etc/init.d/wsdd2 ] || { ${on}/etc/init.d/wsdd2 ${what}; } </dev/null >/dev/null 2>&1 &`);
 +}
 +
  function settings() {
  	const c = cursor();
  
-@@ -80,7 +88,7 @@ function sync() {
+@@ -80,7 +90,7 @@ function sync() {
  		if (have != '')
  			fs.writefile(RUNCONF, '');
  		if (fs.access('/sys/module/ksmbd')) {
@@ -39,7 +41,7 @@ index 35f3b57..4126236 100644
  			log(cfg.enabled ? 'no USB disk mounted: file sharing stopped' : 'file sharing is off');
  		}
  		return;
-@@ -92,7 +100,7 @@ function sync() {
+@@ -92,7 +102,7 @@ function sync() {
  
  	if (want != have || !running()) {
  		fs.writefile(RUNCONF, want);
@@ -48,7 +50,7 @@ index 35f3b57..4126236 100644
  		log(`sharing ${join(', ', map(list, (s) => `${s.name} (${s.device})`))} (${cfg.access}${cfg.readonly ? ', read-only' : ''})`);
  	}
  }
-@@ -112,10 +120,10 @@ function eject(dev) {
+@@ -112,10 +122,10 @@ function eject(dev) {
  
  	if (length(keep) && cfg.enabled) {
  		fs.writefile(RUNCONF, nas.ksmbd_uci(cfg, nas.shares(keep, nas.parse_block_info(run('block info').out))));
