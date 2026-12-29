@@ -1,7 +1,7 @@
-From 74342669130bb1f18b38bbb6ad0d46e14855cd15 Mon Sep 17 00:00:00 2001
+From 90b2e0c9d2a44a25034ca5878b1e38e66566c487 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Sat, 5 Dec 2026 22:10:53 +0530
-Subject: [PATCH 49/59] econet-eth: PON client API for QDMA1 (GPON ONU data
+Subject: [PATCH 49/61] econet-eth: PON client API for QDMA1 (GPON ONU data
  path)
 
 QDMA1 serves GDM2, which on the Nokia G-2425G carries the GPON MAC.

@@ -1,7 +1,7 @@
-From 4d86a73effeb2720e9708d8b32770b82321d8805 Mon Sep 17 00:00:00 2001
+From 1fc29d86a20e77039b8afa5a24f7e1a0b3168da8 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Tue, 1 Dec 2026 02:55:22 +0530
-Subject: [PATCH 02/59] econet: en7528: add Nokia G-2425G slot-B test image
+Subject: [PATCH 02/61] econet: en7528: add Nokia G-2425G slot-B test image
 
 Add an initramfs-only test device for the Nokia G-2425G (EN7528,
 256 MiB SPI-NAND, MT7603E + MT7663E):

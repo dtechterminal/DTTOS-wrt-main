@@ -1,7 +1,7 @@
-From 190d4f2ed92a037076747a1a9cea2d977aebcc01 Mon Sep 17 00:00:00 2001
+From 06b342da1b574b43275598865724b036ae259363 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Tue, 1 Dec 2026 20:09:07 +0530
-Subject: [PATCH 23/59] netifd: find the interrupts of devices behind a MIPS
+Subject: [PATCH 23/61] netifd: find the interrupts of devices behind a MIPS
  GIC
 
 Steering receive work away from the interrupt CPUs needs the interrupts

@@ -1,7 +1,7 @@
-From a5fc4fe24187427527edb691dcea6b0c0abcde59 Mon Sep 17 00:00:00 2001
+From b38ec3456531fe13d2c25a2bf106e4ce82d340ff Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Tue, 1 Dec 2026 08:24:36 +0530
-Subject: [PATCH 08/59] kernel: bump 6.18 to 6.18.66
+Subject: [PATCH 08/61] kernel: bump 6.18 to 6.18.66
 
 Drop backports already in 6.18.65/66 (ksmbd accept-loop and listener
 lifetime, mtk_wed ring fixes, flowtable vlan id, leds-st1202 blink).

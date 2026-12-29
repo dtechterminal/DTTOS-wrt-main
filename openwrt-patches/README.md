@@ -3,13 +3,13 @@
 The port's OpenWrt changes, exported from the local `nokia-g2425g` branch with
 `git format-patch`. They apply on top of upstream openwrt/openwrt `main` at:
 
-    1a0bec5ae6a5494cb678d5aa90a9f7e89bcb1670  (2026-12-28 realtek: dsa: honour the precedence of tc flower rules in the PIE)
+    218fac3ebf7d68c9277de724252215edafa3085f  (2026-12-29 wifi-scripts: add iwregget ucode utility to inspect regulatory domain)
 
 To rebuild the tree:
 
     git clone https://github.com/openwrt/openwrt.git openwrt
     cd openwrt
-    git checkout -b nokia-g2425g 1a0bec5ae6a5494cb678d5aa90a9f7e89bcb1670
+    git checkout -b nokia-g2425g 218fac3ebf7d68c9277de724252215edafa3085f
     git am ../openwrt-patches/*.patch
     ln -s ../configs/files files          # test overlay: early SSH, bootcount
     cp ../configs/feeds.conf feeds.conf   # feeds pinned to the tested revisions
@@ -29,7 +29,7 @@ are ordinary OpenWrt packages; the symlinks above put them in the build.
 Cortex is the default theme: its uci-defaults script registers it and sets
 luci.main.mediaurlbase on first registration, so it wins over bootstrap's
 script, which only sets the theme when none is set. Bootstrap stays installed
-as the fallback (System > System > Language and Style). Some
+as the fallback (System > Language and Style). Some
 of the selected apps (SQM, nlbwmon, WireGuard) need kernel modules, so they
 only work from a full image build, not from packages installed on an older
 image.

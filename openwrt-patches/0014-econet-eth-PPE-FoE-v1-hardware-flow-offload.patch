@@ -1,7 +1,7 @@
-From 079885e32b850dc7874ef34e1a43b6e7a9604bac Mon Sep 17 00:00:00 2001
+From e71d679127a3849a3bb3b27fed09416546adb046 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Tue, 1 Dec 2026 17:28:27 +0530
-Subject: [PATCH 14/59] econet-eth: PPE (FoE v1) hardware flow offload
+Subject: [PATCH 14/61] econet-eth: PPE (FoE v1) hardware flow offload
 
 Add the EN7528 PPE flowtable offload from econet_eth pull request #18
 (https://github.com/cjdelisle/econet_eth/pull/18, head 36ad1d6a00df,

@@ -1,7 +1,7 @@
-From 48fc6d7f8d387e6fe3139c8e7f8d254be512cdce Mon Sep 17 00:00:00 2001
+From d8c1066e5e2930af377215239784e4073a1c3bad Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Tue, 1 Dec 2026 20:10:15 +0530
-Subject: [PATCH 25/59] econet: en7528: enable the EIP-93 crypto engine node
+Subject: [PATCH 25/61] econet: en7528: enable the EIP-93 crypto engine node
 
 With the driver fixes (patches 322-326) every algorithm the EIP-93
 driver registers passes the full crypto self-tests on the G-2425G, and

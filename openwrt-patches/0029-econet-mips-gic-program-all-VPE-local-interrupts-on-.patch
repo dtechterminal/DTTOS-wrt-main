@@ -1,7 +1,7 @@
-From b19580af6c5c48820536500ba029378bd1e685e2 Mon Sep 17 00:00:00 2001
+From 2c9ebfb7daed53484b831b5b7c55f2a542d4fed1 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Tue, 1 Dec 2026 21:21:42 +0530
-Subject: [PATCH 29/59] econet: mips-gic: program all-VPE local interrupts on a
+Subject: [PATCH 29/61] econet: mips-gic: program all-VPE local interrupts on a
  single cluster
 
 Patch 130 alone does not deliver the 1004K perf counter interrupt. Since
