@@ -1,7 +1,7 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From 8e3baedb77ae0b1c857c037e988a7f543a41f91b Mon Sep 17 00:00:00 2001
 From: dttos <dttos@localhost>
 Date: Sun, 27 Dec 2026 01:33:43 +0530
-Subject: [PATCH] fstools: leave UBI volumes out of anonymous mounts
+Subject: [PATCH 59/61] fstools: leave UBI volumes out of anonymous mounts
 
 DTTOS switches anon_mount on for USB disks. block then also tried to mount
 the UBIFS volumes in the router's flash read-write: on the MT41P those of the
@@ -15,7 +15,7 @@ Co-Authored-By: Claude Code <noreply@anthropic.com>
  create mode 100644 package/system/fstools/patches/100-block-no-anonymous-mount-of-UBI-volumes.patch
 
 diff --git a/package/system/fstools/Makefile b/package/system/fstools/Makefile
-index e06d115..3276808 100644
+index e06d1154..32768080 100644
 --- a/package/system/fstools/Makefile
 +++ b/package/system/fstools/Makefile
 @@ -8,7 +8,7 @@
@@ -29,7 +29,7 @@ index e06d115..3276808 100644
  PKG_SOURCE_URL=$(PROJECT_GIT)/project/fstools.git
 diff --git a/package/system/fstools/patches/100-block-no-anonymous-mount-of-UBI-volumes.patch b/package/system/fstools/patches/100-block-no-anonymous-mount-of-UBI-volumes.patch
 new file mode 100644
-index 0000000..9bbd29a
+index 00000000..9bbd29ae
 --- /dev/null
 +++ b/package/system/fstools/patches/100-block-no-anonymous-mount-of-UBI-volumes.patch
 @@ -0,0 +1,19 @@
@@ -53,5 +53,5 @@ index 0000000..9bbd29a
 + 			exit(ENOMEM);
 + 
 -- 
-2.56.1
+2.47.3
 

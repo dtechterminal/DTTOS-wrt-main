@@ -1,7 +1,7 @@
-From 5a65511d92c9190a0ef6fe7e97bfe917f9121b24 Mon Sep 17 00:00:00 2001
+From e5455ed3952b261cbc521838b48956d4041f3823 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Tue, 1 Dec 2026 20:09:07 +0530
-Subject: [PATCH 22/59] econet-eth: offload flows that leave through GDM2
+Subject: [PATCH 22/61] econet-eth: offload flows that leave through GDM2
  (WAN/PON)
 
 The PPE could only bind flows whose output device was GDM1, the conduit

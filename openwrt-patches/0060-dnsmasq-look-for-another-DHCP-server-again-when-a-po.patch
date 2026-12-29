@@ -1,8 +1,8 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From 87b2a70163f3bd776eafca61003697f29c6a9218 Mon Sep 17 00:00:00 2001
 From: dttos <dttos@localhost>
 Date: Mon, 28 Dec 2026 20:45:00 +0530
-Subject: [PATCH] dnsmasq: look for another DHCP server again when a port has
- left the bridge
+Subject: [PATCH 60/61] dnsmasq: look for another DHCP server again when a port
+ has left the bridge
 
 The init script hands out no addresses on a network where another DHCP server
 answers. It asks once and keeps the answer until the service stops. On a router
@@ -12,12 +12,12 @@ router handed out no addresses until its next start.
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 ---
- package/network/services/dnsmasq/Makefile           |  2 +-
- package/network/services/dnsmasq/files/dnsmasq.init | 21 +++++++++++++++++----
+ package/network/services/dnsmasq/Makefile     |  2 +-
+ .../services/dnsmasq/files/dnsmasq.init       | 21 +++++++++++++++----
  2 files changed, 18 insertions(+), 5 deletions(-)
 
 diff --git a/package/network/services/dnsmasq/Makefile b/package/network/services/dnsmasq/Makefile
-index ced5ba4..5dfda2b 100644
+index ced5ba4c..5dfda2b6 100644
 --- a/package/network/services/dnsmasq/Makefile
 +++ b/package/network/services/dnsmasq/Makefile
 @@ -10,7 +10,7 @@ include $(TOPDIR)/rules.mk
@@ -30,7 +30,7 @@ index ced5ba4..5dfda2b 100644
  PKG_SOURCE:=$(PKG_NAME)-$(PKG_UPSTREAM_VERSION).tar.xz
  PKG_SOURCE_URL:=https://thekelleys.org.uk/dnsmasq/
 diff --git a/package/network/services/dnsmasq/files/dnsmasq.init b/package/network/services/dnsmasq/files/dnsmasq.init
-index eaa2f2c..53c3a10 100755
+index eaa2f2c8..53c3a10f 100755
 --- a/package/network/services/dnsmasq/files/dnsmasq.init
 +++ b/package/network/services/dnsmasq/files/dnsmasq.init
 @@ -115,6 +115,7 @@ dhcp_calc() {
@@ -94,5 +94,5 @@ index eaa2f2c..53c3a10 100755
  }
  
 -- 
-2.55.0
+2.47.3
 

@@ -1,7 +1,7 @@
-From e10edadbb62f476b1f3670f903319fa73afa83a3 Mon Sep 17 00:00:00 2001
+From bd089af00d6306afc45f8a26523cdd38e0bff43c Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Tue, 1 Dec 2026 08:48:17 +0530
-Subject: [PATCH 09/59] econet: en7528: nokia g-2425g: describe the FXS port,
+Subject: [PATCH 09/61] econet: en7528: nokia g-2425g: describe the FXS port,
  disabled
 
 Add the PCM1 TDM engine, the CSI serial wrapper with the PEF32001

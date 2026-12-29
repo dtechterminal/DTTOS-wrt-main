@@ -1,7 +1,7 @@
-From a4a4a7149ec95d37fcf1d34a71fa5e1636d70026 Mon Sep 17 00:00:00 2001
+From f94ffe75bf7dcf561a1f312b46e16d4f9ec99793 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Tue, 1 Dec 2026 13:28:49 +0530
-Subject: [PATCH 10/59] econet: en7528: nokia g-2425g: build-time switch for
+Subject: [PATCH 10/61] econet: en7528: nokia g-2425g: build-time switch for
  the FXS DT nodes
 
 The FXS nodes (pcm0, csi0 with the DXS, dxs_fxs) stay disabled by

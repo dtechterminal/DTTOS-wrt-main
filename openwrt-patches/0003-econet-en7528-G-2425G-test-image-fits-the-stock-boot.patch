@@ -1,7 +1,7 @@
-From 292a1f5147dfe16c4f29872376cf3b33477a5160 Mon Sep 17 00:00:00 2001
+From cfdf525eb64b4660eccb3b2bb8dbb6bc20d20931 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Tue, 1 Dec 2026 03:20:16 +0530
-Subject: [PATCH 03/59] econet: en7528: G-2425G test image fits the stock
+Subject: [PATCH 03/61] econet: en7528: G-2425G test image fits the stock
  bootram
 
 The stock bootram copies the LZMA kernel to 0x80002000 + 4*len before
