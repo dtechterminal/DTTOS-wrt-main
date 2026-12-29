@@ -80,7 +80,7 @@ ports) are reproduced as-is.
 |---|---|---|---|---|
 | 2 | ONU data | 1 | 8000 | MIB data sync |
 | 5 / 6 | cardholder / circuit pack | 9 / 14 | f000,0f80 / f000,0f00,00f8,0004 | slots 0x0101 (Eth), 0x0180 (GPON), 0x010e (VEIP) [I] |
-| 7 | software image | 4 | f000 | §6. The optional attributes 5 (product code) and 6 (image hash) are not in the stock upload, so a Get of them is answered with result 9 and the unsupported mask [I]. An OLT in #129 Gets attribute 5 of instance 2 last, before it deactivates the ONU |
+| 7 | software image | 4 | f000 | §6. The optional attributes 5 (product code) and 6 (image hash) are not in the stock upload, so a Get of them is refused. An OLT in #129 Gets attribute 5 of instance 2 last, before it deactivates the ONU; a Nokia on stock (image 3TN00795HJLI94) answers that Get with result 1 and no masks [V], and so does omcid with the Nokia's MIB (result 9 and the unsupported mask with another MIB) |
 | 11 | PPTP Ethernet UNI | 15 | fff0 (attrs 1-12 only) | stock does not upload 13-15 |
 | 45, 47, 84, 130, 171, 266, 268, 272, 273, 274, 281, 309, 310, 311 | OLT-created service MEs | G.988 | — | Create SBC layout per G.988 |
 | 131 | OLT-G | 4 | c000,2000,1000 | Set by the OLT (vendor + version) |
