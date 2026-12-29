@@ -1,0 +1,323 @@
+From 7301431e401e98a551658f0287ee7d78e3d4e9a8 Mon Sep 17 00:00:00 2001
+From: Abhinav <look4abhinav@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 17:19:19 +0530
+Subject: [PATCH] mt76: mt7603: fix a TX status race in tx_prepare_skb
+
+mt7603_tx_prepare_skb() adds the skb to the wcid's status IDR before it
+builds the TXWI. Once the skb is there, a matching TX status makes
+mt76_tx_status_skb_get() call mt76_tx_status_clear(), whose memset covers
+info->status through status_driver_data and so clears the shared
+control.vif and control.hw_key. mt7603_fill_txs() then writes ampdu_len
+and ampdu_ack_len = 1 into the low bytes of control.vif, which becomes
+0x00000101 while mt7603_mac_write_txwi() still reads it: on the G-2425G
+(Linux 6.18.71, little-endian MIPS, oops=panic) the dereference of
+mvif->idx oopses at BadVA 0xcd2 (mt7603_tx_prepare_skb+0xf4), 40-54
+minutes apart under 2.4 GHz client churn.
+
+Packages two mt76 patches:
+
+  109-wifi-mt76-mt7603-build-TXWI-before-tx-status.patch
+      Build the TXWI first, then add the skb to the status list and put
+      the returned packet ID into TXD5. Packet IDs come from idr_alloc(),
+      so a late status can also match a newer frame within one
+      association; this is the primary fix.
+
+  110-wifi-mt76-mt7603-quarantine-removed-WCIDs.patch
+      Keep a removed station's WCID out of allocation for five seconds,
+      so a status from the previous association cannot match a frame of
+      the new one. Falls back to the full pool when needed.
+
+The same order is in mt7615_tx_prepare_skb(); that is left for upstream,
+where no crash from it is known here.
+
+Co-Authored-By: deepseek-v4.1-flash <noreply@deepseek.com>
+Signed-off-by: Abhinav <look4abhinav@users.noreply.github.com>
+---
+ msg.txt                                       |  31 ++++
+ ...6-mt7603-build-TXWI-before-tx-status.patch |  74 +++++++++
+ ...mt76-mt7603-quarantine-removed-WCIDs.patch | 154 ++++++++++++++++++
+ 3 files changed, 259 insertions(+)
+ create mode 100644 msg.txt
+ create mode 100644 package/kernel/mt76/patches/109-wifi-mt76-mt7603-build-TXWI-before-tx-status.patch
+ create mode 100644 package/kernel/mt76/patches/110-wifi-mt76-mt7603-quarantine-removed-WCIDs.patch
+
+diff --git a/msg.txt b/msg.txt
+new file mode 100644
+index 0000000..b5bf9ef
+--- /dev/null
++++ b/msg.txt
+@@ -0,0 +1,31 @@
++mt76: mt7603: fix a TX status race in tx_prepare_skb
++
++mt7603_tx_prepare_skb() adds the skb to the wcid's status IDR before it
++builds the TXWI. Once the skb is there, a matching TX status makes
++mt76_tx_status_skb_get() call mt76_tx_status_clear(), whose memset covers
++info->status through status_driver_data and so clears the shared
++control.vif and control.hw_key. mt7603_fill_txs() then writes ampdu_len
++and ampdu_ack_len = 1 into the low bytes of control.vif, which becomes
++0x00000101 while mt7603_mac_write_txwi() still reads it: on the G-2425G
++(Linux 6.18.71, little-endian MIPS, oops=panic) the dereference of
++mvif->idx oopses at BadVA 0xcd2 (mt7603_tx_prepare_skb+0xf4), 40-54
++minutes apart under 2.4 GHz client churn.
++
++Packages two mt76 patches:
++
++  109-wifi-mt76-mt7603-build-TXWI-before-tx-status.patch
++      Build the TXWI first, then add the skb to the status list and put
++      the returned packet ID into TXD5. Packet IDs come from idr_alloc(),
++      so a late status can also match a newer frame within one
++      association; this is the primary fix.
++
++  110-wifi-mt76-mt7603-quarantine-removed-WCIDs.patch
++      Keep a removed station's WCID out of allocation for five seconds,
++      so a status from the previous association cannot match a frame of
++      the new one. Falls back to the full pool when needed.
++
++The same order is in mt7615_tx_prepare_skb(); that is left for upstream,
++where no crash from it is known here.
++
++Co-Authored-By: deepseek-v4.1-flash <noreply@deepseek.com>
++Signed-off-by: Abhinav <look4abhinav@users.noreply.github.com>
+diff --git a/package/kernel/mt76/patches/109-wifi-mt76-mt7603-build-TXWI-before-tx-status.patch b/package/kernel/mt76/patches/109-wifi-mt76-mt7603-build-TXWI-before-tx-status.patch
+new file mode 100644
+index 0000000..2f38667
+--- /dev/null
++++ b/package/kernel/mt76/patches/109-wifi-mt76-mt7603-build-TXWI-before-tx-status.patch
+@@ -0,0 +1,74 @@
++From eab207e10548fa849c48c216607838114471160d Mon Sep 17 00:00:00 2001
++From: Abhinav <look4abhinav@users.noreply.github.com>
++Date: Tue, 29 Dec 2026 17:18:21 +0530
++Subject: [PATCH] wifi: mt76: mt7603: build the TXWI before adding the skb to
++ TX status
++
++mt7603_tx_prepare_skb() calls mt76_tx_status_skb_add() before
++mt7603_mac_write_txwi(), so the skb is in the wcid's status IDR while
++mac_write_txwi() still reads info->control. A TX status that matches it
++runs mt76_tx_status_clear(), whose memset covers info->status through
++status_driver_data and so clears the shared control.vif and
++control.hw_key. mt7603_fill_txs() then writes ampdu_len and
++ampdu_ack_len = 1 into the low bytes of control.vif, which becomes
++0x00000101; mt7603_mac_write_txwi() reads vif through that value and
++oopses in interrupt context.
++
++Build the TXWI first with a zero packet ID, then add the skb to the
++status IDR and put the returned packet ID into TXD5. Nothing in the
++function reads the control union after the skb becomes visible to TX
++status lookup. Reused packet IDs can match within one association as
++well as after a station reconnects, so this is the primary fix.
++
++Signed-off-by: Abhinav <look4abhinav@users.noreply.github.com>
++---
++ mt7603/mac.c | 19 +++++++++++++------
++ 1 file changed, 13 insertions(+), 6 deletions(-)
++
++diff --git a/mt7603/mac.c b/mt7603/mac.c
++index a1a2aa5..7500825 100644
++--- a/mt7603/mac.c
+++++ b/mt7603/mac.c
++@@ -1072,6 +1072,7 @@ int mt7603_tx_prepare_skb(struct mt76_dev *mdev, void *txwi_ptr,
++ 	struct mt7603_sta *msta = container_of(wcid, struct mt7603_sta, wcid);
++ 	struct ieee80211_tx_info *info = IEEE80211_SKB_CB(tx_info->skb);
++ 	struct ieee80211_key_conf *key = info->control.hw_key;
+++	__le32 *txwi = txwi_ptr;
++ 	int pid;
++ 
++ 	if (!wcid)
++@@ -1088,10 +1089,6 @@ int mt7603_tx_prepare_skb(struct mt76_dev *mdev, void *txwi_ptr,
++ 		mt76_tx_check_agg_ssn(sta, tx_info->skb);
++ 	}
++ 
++-	pid = mt76_tx_status_skb_add(mdev, wcid, tx_info->skb);
++-	if (qid >= MT_TXQ_BEACON)
++-		pid = MT7603_PACKET_ID_BCAST;
++-
++ 	if (info->flags & IEEE80211_TX_CTL_RATE_CTRL_PROBE) {
++ 		spin_lock_bh(&dev->mt76.lock);
++ 		mt7603_wtbl_set_rates(dev, msta, &info->control.rates[0],
++@@ -1100,8 +1097,18 @@ int mt7603_tx_prepare_skb(struct mt76_dev *mdev, void *txwi_ptr,
++ 		spin_unlock_bh(&dev->mt76.lock);
++ 	}
++ 
++-	mt7603_mac_write_txwi(dev, txwi_ptr, tx_info->skb, qid, wcid,
++-			      sta, pid, key);
+++	/* Build the descriptor before the skb is visible to TX status lookups:
+++	 * a matching status writes info->status over info->control.
+++	 */
+++	mt7603_mac_write_txwi(dev, txwi, tx_info->skb, qid, wcid,
+++			      sta, 0, key);
+++
+++	pid = mt76_tx_status_skb_add(mdev, wcid, tx_info->skb);
+++	if (qid >= MT_TXQ_BEACON)
+++		pid = MT7603_PACKET_ID_BCAST;
+++
+++	txwi[5] &= ~cpu_to_le32(MT_TXD5_PID);
+++	txwi[5] |= cpu_to_le32(FIELD_PREP(MT_TXD5_PID, pid));
++ 
++ 	return 0;
++ }
++-- 
++2.43.0
++
+diff --git a/package/kernel/mt76/patches/110-wifi-mt76-mt7603-quarantine-removed-WCIDs.patch b/package/kernel/mt76/patches/110-wifi-mt76-mt7603-quarantine-removed-WCIDs.patch
+new file mode 100644
+index 0000000..8f3f1d0
+--- /dev/null
++++ b/package/kernel/mt76/patches/110-wifi-mt76-mt7603-quarantine-removed-WCIDs.patch
+@@ -0,0 +1,154 @@
++From e26646f8b291692439779273b054aa74b86aed99 Mon Sep 17 00:00:00 2001
++From: Abhinav <look4abhinav@users.noreply.github.com>
++Date: Tue, 29 Dec 2026 17:18:36 +0530
++Subject: [PATCH] wifi: mt76: mt7603: quarantine removed WCIDs for five seconds
++
++A station that reconnects gets its WCID index back as soon as the old
++one is freed, so a delayed TX status for the previous association can
++match a frame of the new one. Keep a removed WCID index out of
++allocation for five seconds so the stale status ages out. Fall back to
++the full pool when every other slot is busy or quarantined, so an
++association never fails with -ENOSPC.
++
++Clear the expiry time once it has passed; at 100 Hz an old jiffies
++value would look like the future again after about 248 days, which is
++harmless with the fallback but easy to avoid.
++
++Signed-off-by: Abhinav <look4abhinav@users.noreply.github.com>
++---
++ mt7603/init.c   |  2 ++
++ mt7603/main.c   | 54 ++++++++++++++++++++++++++++++++++++++++++++++++-
++ mt7603/mt7603.h |  4 ++++
++ 3 files changed, 59 insertions(+), 1 deletion(-)
++
++diff --git a/mt7603/init.c b/mt7603/init.c
++index 218ec40..b0e9b62 100644
++--- a/mt7603/init.c
+++++ b/mt7603/init.c
++@@ -512,6 +512,8 @@ int mt7603_register_device(struct mt7603_dev *dev)
++ 	dev->mt76.bus = bus_ops;
++ 
++ 	spin_lock_init(&dev->ps_lock);
+++	memset(dev->wcid_quarantine_until, 0,
+++	       sizeof(dev->wcid_quarantine_until));
++ 
++ 	INIT_DELAYED_WORK(&dev->mphy.mac_work, mt7603_mac_work);
++ 	tasklet_setup(&dev->mt76.pre_tbtt_tasklet, mt7603_pre_tbtt_tasklet);
++diff --git a/mt7603/main.c b/mt7603/main.c
++index c8f77ac..0295bd5 100644
++--- a/mt7603/main.c
+++++ b/mt7603/main.c
++@@ -4,6 +4,7 @@
++ #include <linux/platform_device.h>
++ #include <linux/pci.h>
++ #include <linux/module.h>
+++#include <linux/string.h>
++ #include "mt7603.h"
++ #include "mac.h"
++ #include "eeprom.h"
++@@ -320,6 +321,44 @@ mt7603_bss_info_changed(struct ieee80211_hw *hw, struct ieee80211_vif *vif,
++ 	mutex_unlock(&dev->mt76.mutex);
++ }
++ 
+++static bool
+++mt7603_wcid_quarantined(struct mt7603_dev *dev, int idx)
+++{
+++	unsigned long until = dev->wcid_quarantine_until[idx];
+++
+++	if (!until)
+++		return false;
+++	if (time_before(jiffies, until))
+++		return true;
+++
+++	dev->wcid_quarantine_until[idx] = 0;
+++	return false;
+++}
+++
+++static int
+++mt7603_wcid_alloc(struct mt7603_dev *dev)
+++{
+++	u32 mask[ARRAY_SIZE(dev->mt76.wcid_mask)];
+++	int i, idx;
+++
+++	memcpy(mask, dev->mt76.wcid_mask, sizeof(mask));
+++	for (i = 0; i < MT7603_WTBL_STA - 1; i++) {
+++		if (mt7603_wcid_quarantined(dev, i))
+++			mt76_wcid_mask_set(mask, i);
+++	}
+++
+++	idx = mt76_wcid_alloc(mask, MT7603_WTBL_STA - 1);
+++	if (idx >= 0) {
+++		mt76_wcid_mask_set(dev->mt76.wcid_mask, idx);
+++		return idx;
+++	}
+++
+++	/* Never fail an association because of quarantine: only a fully
+++	 * occupied WCID pool may return -ENOSPC.
+++	 */
+++	return mt76_wcid_alloc(dev->mt76.wcid_mask, MT7603_WTBL_STA - 1);
+++}
+++
++ int
++ mt7603_sta_add(struct mt76_dev *mdev, struct ieee80211_vif *vif,
++ 	       struct ieee80211_sta *sta)
++@@ -330,7 +369,7 @@ mt7603_sta_add(struct mt76_dev *mdev, struct ieee80211_vif *vif,
++ 	int idx;
++ 	int ret = 0;
++ 
++-	idx = mt76_wcid_alloc(dev->mt76.wcid_mask, MT7603_WTBL_STA - 1);
+++	idx = mt7603_wcid_alloc(dev);
++ 	if (idx < 0)
++ 		return -ENOSPC;
++ 
++@@ -385,6 +424,19 @@ mt7603_sta_remove(struct mt76_dev *mdev, struct ieee80211_vif *vif,
++ 	spin_unlock_bh(&mdev->sta_poll_lock);
++ 
++ 	mt7603_wtbl_clear(dev, wcid->idx);
+++
+++	/* Hardware may report TX status for a removed station after its WCID
+++	 * has been freed. Keep the index out of circulation briefly so a late
+++	 * TXS cannot match a new station's packet.
+++	 */
+++	if (wcid->idx < MT7603_WTBL_STA) {
+++		unsigned long until = jiffies +
+++			msecs_to_jiffies(MT7603_WCID_QUARANTINE_MS);
+++
+++		if (!until)
+++			until = 1;
+++		dev->wcid_quarantine_until[wcid->idx] = until;
+++	}
++ }
++ 
++ static void
++diff --git a/mt7603/mt7603.h b/mt7603/mt7603.h
++index 3136c9b..6f9c16b 100644
++--- a/mt7603/mt7603.h
+++++ b/mt7603/mt7603.h
++@@ -4,6 +4,7 @@
++ #define __MT7603_H
++ 
++ #include <linux/interrupt.h>
+++#include <linux/jiffies.h>
++ #include <linux/ktime.h>
++ #include "../mt76.h"
++ #include "regs.h"
++@@ -34,6 +35,7 @@
++ #define MT7603_WATCHDOG_TIME		100 /* ms */
++ #define MT7603_WATCHDOG_TIMEOUT		10 /* number of checks */
++ #define MT7603_WATCHDOG_BCAST_TIMEOUT	100 /* number of beacon intervals */
+++#define MT7603_WCID_QUARANTINE_MS	5000 /* keep removed WCIDs out of reuse */
++ 
++ /* mt76_tx_status_skb_add() never returns MT_PACKET_ID_MASK */
++ #define MT7603_PACKET_ID_BCAST		MT_PACKET_ID_MASK
++@@ -118,6 +120,8 @@ struct mt7603_dev {
++ 
++ 	struct mt7603_sta global_sta;
++ 
+++	unsigned long wcid_quarantine_until[MT7603_WTBL_SIZE];
+++
++ 	u32 agc0, agc3;
++ 	u32 false_cca_ofdm, false_cca_cck;
++ 	unsigned long last_cca_adj;
++-- 
++2.43.0
++
+-- 
+2.43.0
+
