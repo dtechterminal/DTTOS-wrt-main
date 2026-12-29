@@ -1,5 +1,5 @@
 diff --git a/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/setup.js b/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/setup.js
-index 96bd34d..bce2d7b 100644
+index 96bd34d..407cf03 100644
 --- a/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/setup.js
 +++ b/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/setup.js
 @@ -165,7 +165,8 @@ return view.extend({
@@ -30,6 +30,15 @@ index 96bd34d..bce2d7b 100644
  	/* the first access point (wifi-iface) on a radio */
  	apOf(radio) {
  		return uci.sections('wireless', 'wifi-iface').filter((s) => s.device == radio && (s.mode || 'ap') == 'ap')[0] || null;
+@@ -521,7 +533,7 @@ return view.extend({
+ 				: _('Tell the router how it reaches the Internet. Your provider tells you which type of connection to use; most modems and fibre boxes (ONTs) hand out an address automatically. On the fibre, providers that send their settings over it set the router up by themselves.'),
+ 			defaults: () => ({
+ 				/* a fresh fibre box: the fibre is the likely Internet */
+-				mode: isPon(c.wport) && this.fibreOk ? 'fibre' : c.wan ? 'port' : (c.lanGw ? 'gw' : (this.fibreOk ? 'fibre' : 'none')),
++				mode: isPon(c.wport) && this.fibreOk ? 'fibre' : c.wan ? 'port' : (c.lanGw ? 'gw' : (this.fibreOk && this.first ? 'fibre' : 'none')),
+ 				port: suggestPort, override: false, proto: c.wan ? c.wproto : (this.fibreOk && pw?.proto) || c.wproto,
+ 				address: c.waddr, netmask: c.wmask || '255.255.255.0', gateway: c.wgw, dns: c.wdns,
+ 				/* waiting: the login on the router is the provider's
 @@ -637,16 +649,18 @@ return view.extend({
  					return;
  				}
@@ -71,10 +80,10 @@ index 96bd34d..bce2d7b 100644
  		const gw = this.snap?.uplink;
  		const inet = newIp ? null : live?.up ? _('Connected (%s, %s)').format(data.netLabel(w['.name']), (live['ipv4-address'] || [])[0]?.address || '-') :
 diff --git a/packages/luci-app-cortex/tests/setup/smoke.js b/packages/luci-app-cortex/tests/setup/smoke.js
-index 08e2b90..8c4b160 100644
+index 08e2b90..137fa72 100644
 --- a/packages/luci-app-cortex/tests/setup/smoke.js
 +++ b/packages/luci-app-cortex/tests/setup/smoke.js
-@@ -384,6 +384,44 @@ const sec = (conf, sid) => uci.get(conf, sid);
+@@ -384,6 +384,54 @@ const sec = (conf, sid) => uci.get(conf, sid);
  	check(sec('dhcp', 'lan').start == '50' && sec('dhcp', 'lan').limit == '50', `DHCP range on 192.168.1.0/24 (${sec('dhcp', 'lan').start}+${sec('dhcp', 'lan').limit})`);
  }
  
@@ -114,6 +123,16 @@ index 08e2b90..8c4b160 100644
 +	confirm(w, 'internet', { mode: 'port', port: 'usbwan', proto: 'dhcp' });
 +	w.stageAll();
 +	check(sec('network', 'wan') == null && sec('network', 'usb').device == 'usbwan', 'USB WAN in use and kept: no second one');
++
++	/* a router with fibre support but no WAN, an access point for example:
++	   fibre is suggested the first time only, a rerun changes nothing */
++	for (const done of [ false, true ]) {
++		uci = new Uci(Object.assign(JSON.parse(JSON.stringify(FRESH)), { 'g2425g-fibre': [ { '.name': 'main', '.type': 'fibre', enabled: '0' } ] }));
++		uci.d.network.push(...JSON.parse(JSON.stringify(USB)));
++		w = wizard();
++		w.prepare(loadResults({ done, password_set: true, flavour: 'release', ppe: PPE }));
++		check(d(w).mode == (done ? 'none' : 'fibre'), `no WAN, fibre support, ${done ? 'a rerun' : 'the first run'}: ${d(w).mode}`);
++	}
 +}
 +
  /* ---- 3a2. behind a router on another network, and DHCP's default gateway ---- */
