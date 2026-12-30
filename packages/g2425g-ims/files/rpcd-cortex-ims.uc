@@ -79,4 +79,7 @@ const methods = {
 	}
 };
 
+// nothing here has to outlive a call: rpcd may free this plugin while idle
+global.rpcd_idle_unload = true;
+
 return { 'cortex.ims': methods };

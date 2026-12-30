@@ -30,7 +30,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=g2425g-gpon
 PKG_VERSION:=0.1
-PKG_RELEASE:=14
+PKG_RELEASE:=15
 PKG_LICENSE:=GPL-2.0-only GPL-2.0
 PKG_MAINTAINER:=Ankur Pandey <ankurpandeyvns@gmail.com>
 

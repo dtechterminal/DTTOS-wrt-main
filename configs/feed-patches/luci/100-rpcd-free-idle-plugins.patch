@@ -1,0 +1,60 @@
+diff --git a/applications/luci-app-adblock-fast/root/usr/share/rpcd/ucode/luci.adblock-fast b/applications/luci-app-adblock-fast/root/usr/share/rpcd/ucode/luci.adblock-fast
+index f706281..3334e90 100644
+--- a/applications/luci-app-adblock-fast/root/usr/share/rpcd/ucode/luci.adblock-fast
++++ b/applications/luci-app-adblock-fast/root/usr/share/rpcd/ucode/luci.adblock-fast
+@@ -670,4 +670,7 @@ const methods = {
+ 	},
+ };
+ 
++// nothing here has to outlive a call: rpcd may free this plugin while idle
++global.rpcd_idle_unload = true;
++
+ return { 'luci.adblock-fast': methods };
+diff --git a/applications/luci-app-ddns/root/usr/share/rpcd/ucode/ddns.uc b/applications/luci-app-ddns/root/usr/share/rpcd/ucode/ddns.uc
+index 6b08896..4f5fabb 100644
+--- a/applications/luci-app-ddns/root/usr/share/rpcd/ucode/ddns.uc
++++ b/applications/luci-app-ddns/root/usr/share/rpcd/ucode/ddns.uc
+@@ -340,4 +340,7 @@ const methods = {
+ 	}
+ };
+ 
++// nothing here has to outlive a call: rpcd may free this plugin while idle
++global.rpcd_idle_unload = true;
++
+ return { 'luci.ddns': methods };
+diff --git a/applications/luci-app-upnp/root/usr/share/rpcd/ucode/luci.upnp b/applications/luci-app-upnp/root/usr/share/rpcd/ucode/luci.upnp
+index 49d5247..6988c0e 100644
+--- a/applications/luci-app-upnp/root/usr/share/rpcd/ucode/luci.upnp
++++ b/applications/luci-app-upnp/root/usr/share/rpcd/ucode/luci.upnp
+@@ -135,4 +135,7 @@ const methods = {
+ 	}
+ };
+ 
++// nothing here has to outlive a call: rpcd may free this plugin while idle
++global.rpcd_idle_unload = true;
++
+ return { 'luci.upnp': methods };
+diff --git a/modules/luci-base/root/usr/share/rpcd/ucode/luci b/modules/luci-base/root/usr/share/rpcd/ucode/luci
+index 8164de9..678976c 100644
+--- a/modules/luci-base/root/usr/share/rpcd/ucode/luci
++++ b/modules/luci-base/root/usr/share/rpcd/ucode/luci
+@@ -741,4 +741,7 @@ const methods = {
+ 	}
+ };
+ 
++// nothing here has to outlive a call: rpcd may free this plugin while idle
++global.rpcd_idle_unload = true;
++
+ return { luci: methods };
+diff --git a/protocols/luci-proto-wireguard/root/usr/share/rpcd/ucode/luci.wireguard b/protocols/luci-proto-wireguard/root/usr/share/rpcd/ucode/luci.wireguard
+index b8e20da..819812b 100644
+--- a/protocols/luci-proto-wireguard/root/usr/share/rpcd/ucode/luci.wireguard
++++ b/protocols/luci-proto-wireguard/root/usr/share/rpcd/ucode/luci.wireguard
+@@ -124,4 +124,7 @@ const methods = {
+ 	}
+ };
+ 
++// nothing here has to outlive a call: rpcd may free this plugin while idle
++global.rpcd_idle_unload = true;
++
+ return { 'luci.wireguard': methods };
