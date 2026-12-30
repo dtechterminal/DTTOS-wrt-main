@@ -1,7 +1,7 @@
 #!/bin/sh
 # IGMP/MLD snooping on the LAN bridge, with the router as the querier.
 #
-# The kernel carries patch 730 (OpenWrt patches 0026 and 0060) to keep the CPU
+# The kernel carries patch 730 (OpenWrt patches 0026 and 0058) to keep the CPU
 # in offloaded MDB entries. See notes/research/perf-round4.md for the wired
 # gate results on the EN7528.
 #
