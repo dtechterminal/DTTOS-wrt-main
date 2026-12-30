@@ -1,0 +1,90 @@
+From b2ebe27354b13d1b3f3ceb82979127d85f309b67 Mon Sep 17 00:00:00 2001
+From: Ankur Pandey <ankurpandeyvns@gmail.com>
+Date: Tue, 29 Dec 2026 19:27:55 +0530
+Subject: [PATCH 63/79] econet: short qdisc rings on network TX queues that are
+ not in use
+
+The 64 TX queues of eth0 that wait for offloaded QoS each held 12 KB of
+empty rings. They get their full length when they come into use. Frees
+0.75 MB.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ ...ched-short-rings-on-unused-TX-queues.patch | 65 +++++++++++++++++++
+ 1 file changed, 65 insertions(+)
+ create mode 100644 target/linux/econet/patches-6.18/733-net-sched-short-rings-on-unused-TX-queues.patch
+
+diff --git a/target/linux/econet/patches-6.18/733-net-sched-short-rings-on-unused-TX-queues.patch b/target/linux/econet/patches-6.18/733-net-sched-short-rings-on-unused-TX-queues.patch
+new file mode 100644
+index 0000000..05db984
+--- /dev/null
++++ b/target/linux/econet/patches-6.18/733-net-sched-short-rings-on-unused-TX-queues.patch
+@@ -0,0 +1,65 @@
++From: Ankur Pandey <ankurpandeyvns@gmail.com>
++Subject: [PATCH] net: sched: short rings on TX queues that are not in use
++
++mq puts a pfifo_fast on every TX queue a driver allocated but does not use,
++as a placeholder. It has three rings of txqueuelen pointers, 12 KB at the
++usual 1000. econet-eth allocates 72 queues and uses 8 until offloaded QoS
++needs the others, so 64 placeholders took 0.8 MB.
++
++Start them with 32 entries, and give them their full length when the queue
++comes into use.
++---
++--- a/net/sched/sch_generic.c
+++++ b/net/sched/sch_generic.c
++@@ -912,6 +912,9 @@ nla_put_failure:
++ 	return -1;
++ }
++ 
+++/* Ring length on a TX queue that is not in use */
+++#define PFIFO_FAST_UNUSED_QLEN	32U
+++
++ static int pfifo_fast_init(struct Qdisc *qdisc, struct nlattr *opt,
++ 			   struct netlink_ext_ack *extack)
++ {
++@@ -923,6 +926,13 @@ static int pfifo_fast_init(struct Qdisc *qdisc, struct nlattr *opt,
++ 	if (!qlen)
++ 		return -EINVAL;
++ 
+++	/* The placeholder on a TX queue that is not in use. It gets its full
+++	 * length when the queue does, see mq_change_real_num_tx().
+++	 */
+++	if (qdisc->dev_queue - qdisc_dev(qdisc)->_tx >=
+++	    qdisc_dev(qdisc)->real_num_tx_queues)
+++		qlen = min(qlen, PFIFO_FAST_UNUSED_QLEN);
+++
++ 	for (prio = 0; prio < PFIFO_FAST_BANDS; prio++) {
++ 		struct skb_array *q = band2list(priv, prio);
++ 		int err;
++@@ -1459,11 +1469,11 @@ void dev_qdisc_change_real_num_tx(struct net_device *dev,
++ 
++ void mq_change_real_num_tx(struct Qdisc *sch, unsigned int new_real_tx)
++ {
++-#ifdef CONFIG_NET_SCHED
++ 	struct net_device *dev = qdisc_dev(sch);
++ 	struct Qdisc *qdisc;
++ 	unsigned int i;
++ 
+++#ifdef CONFIG_NET_SCHED
++ 	for (i = new_real_tx; i < dev->real_num_tx_queues; i++) {
++ 		qdisc = rtnl_dereference(netdev_get_tx_queue(dev, i)->qdisc_sleeping);
++ 		/* Only update the default qdiscs we created,
++@@ -1478,6 +1488,14 @@ void mq_change_real_num_tx(struct Qdisc *sch, unsigned int new_real_tx)
++ 			qdisc_hash_add(qdisc, false);
++ 	}
++ #endif
+++	/* The queues coming into use had short rings, see pfifo_fast_init().
+++	 * One that cannot grow for lack of memory works with the short ones.
+++	 */
+++	for (i = dev->real_num_tx_queues; i < new_real_tx; i++) {
+++		qdisc = rtnl_dereference(netdev_get_tx_queue(dev, i)->qdisc_sleeping);
+++		if (qdisc->ops == &pfifo_fast_ops)
+++			pfifo_fast_change_tx_queue_len(qdisc, dev->tx_queue_len);
+++	}
++ }
++ EXPORT_SYMBOL(mq_change_real_num_tx);
++ 
+-- 
+2.56.1
+

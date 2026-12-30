@@ -1450,6 +1450,10 @@ The first version also allocated 32 leaf queues; the revision allocates 8.
   attributed.
 - **Boot-time default path.** The new queue allocation (264 TX queues, 256 real) has only been
   exercised through hand-loading, never at boot.
+- **Since OpenWrt patch 0062 there are 72 TX queues, 8 of them real.** The 256 real ones each had an
+  `fq_codel` of 68 KB, about 17 MB in all, and only the first few ever carried traffic. The 64 for the
+  hardware's channels come into use when `hw-tc-offload` is turned on. After it is turned off again
+  their memory stays in use until the next restart.
 - **Forwarded traffic and real multi-client load are not measured:**
   - shaping of flows the CPU forwards (the 600 ms default-pfifo figure is calculated);
   - head-of-line blocking with two LAN clients;
