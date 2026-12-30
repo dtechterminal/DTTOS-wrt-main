@@ -1,4 +1,4 @@
-From 7f814957d05dd5e297d8df56373907542e754186 Mon Sep 17 00:00:00 2001
+From ee9a741e06b6a51564146d3ceb99b21a6d6c6800 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Wed, 2 Dec 2026 12:28:48 +0530
 Subject: [PATCH 34/61] musl: accelerate EN7528 memory copies and fills

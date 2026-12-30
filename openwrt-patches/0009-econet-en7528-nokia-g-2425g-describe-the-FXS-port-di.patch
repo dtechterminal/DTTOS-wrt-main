@@ -1,4 +1,4 @@
-From bd089af00d6306afc45f8a26523cdd38e0bff43c Mon Sep 17 00:00:00 2001
+From dea3531aabf594625c6b33ea2c7b767030c50c12 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Tue, 1 Dec 2026 08:48:17 +0530
 Subject: [PATCH 09/61] econet: en7528: nokia g-2425g: describe the FXS port,

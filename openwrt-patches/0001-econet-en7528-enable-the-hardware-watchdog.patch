@@ -1,4 +1,4 @@
-From 68080cb42fdecb5821b05e91e4c6d82cb1742ce7 Mon Sep 17 00:00:00 2001
+From bd562093a0d5a94ae7326c0f62b0db567074bfae Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Tue, 1 Dec 2026 02:55:22 +0530
 Subject: [PATCH 01/61] econet: en7528: enable the hardware watchdog

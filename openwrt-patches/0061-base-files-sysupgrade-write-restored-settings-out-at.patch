@@ -1,4 +1,4 @@
-From 9fdca11c0f1195f094c579370291a76b7515c684 Mon Sep 17 00:00:00 2001
+From 8527408ce60f6b7ed0d8d1db49d7944374d459a6 Mon Sep 17 00:00:00 2001
 From: dttos <dttos@localhost>
 Date: Mon, 28 Dec 2026 21:08:36 +0530
 Subject: [PATCH 61/61] base-files: sysupgrade: write restored settings out at

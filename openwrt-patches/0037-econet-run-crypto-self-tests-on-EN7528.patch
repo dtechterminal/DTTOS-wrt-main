@@ -1,4 +1,4 @@
-From 7907e506a8cfeb903a0e0ae17ca04d9345cffea3 Mon Sep 17 00:00:00 2001
+From a2748205e2c32161bc13314f8b003fc1508f663f Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Wed, 2 Dec 2026 13:56:18 +0530
 Subject: [PATCH 37/61] econet: run crypto self-tests on EN7528

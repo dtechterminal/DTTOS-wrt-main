@@ -1,4 +1,4 @@
-From f15da5781e1f2a384ab8514cc03c2c7d556fa366 Mon Sep 17 00:00:00 2001
+From b858d3ff1dddf7baadaf21ac26c8310106e1e693 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Fri, 4 Dec 2026 23:57:11 +0530
 Subject: [PATCH 46/61] econet: g-2425g: name the front-panel LEDs after their
