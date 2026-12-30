@@ -73,6 +73,7 @@ if [ "$n" -lt "$CALLS" ]; then echo "1 active calls"; else echo "0 active calls"
         "logger": 'echo "LOGGER $*" >> "$MARK"',
         "reboot": 'echo "REBOOT $*" >> "$MARK"; kill -TERM $PPID',
         "insmod": 'echo "INSMOD $*" >> "$MARK"',
+        "start-stop-daemon": 'echo "SSD $*" | tr "\\n\\t" "  " >> "$MARK"; echo >> "$MARK"',
     }
     (temp / "bin").mkdir()
     for cmd, body in scripts.items():
@@ -84,10 +85,14 @@ if [ "$n" -lt "$CALLS" ]; then echo "1 active calls"; else echo "0 active calls"
 def run_watchdog(temp, seq, persistent=True, calls="", call_wait=4, resolv="", fxs_up=True,
                  arp_from=0, ping_from="", ping_seq=(), ip_from=0, ip_gone=None, noip=False,
                  maxup="", module=True, cuts=False, beyond="",
-                 trial_pid=None, trial_end=""):
+                 trial_pid=None, trial_end="", outage=None, latch=True):
     log, state, rlog = temp / "markers", temp / "econet-ppe", temp / "recovery.log"
     (temp / "cuts").unlink(missing_ok=True)
     (temp / "trial.pid").unlink(missing_ok=True)
+    for name, there in (("outage", outage), ("latch", "" if latch else None)):
+        (temp / name).unlink(missing_ok=True)
+        if there is not None:
+            (temp / name).write_text(there)
     if trial_pid is not None:
         (temp / "trial.pid").write_text(f"{trial_pid}\n")
     if cuts:
@@ -115,6 +120,7 @@ def run_watchdog(temp, seq, persistent=True, calls="", call_wait=4, resolv="", f
                PSEQ=str(temp / "pseq"), IP_FROM=str(ip_from), NOIP="1" if noip else "",
                IP_GONE=str(ip_gone[0]) if ip_gone else "", IP_BACK=str(ip_gone[1]) if ip_gone else "",
                MAXUP=str(maxup), PPE_CUTS=str(temp / "cuts"), PPE_CUTS_OK="50",
+               PPE_OUTAGE=str(temp / "outage"), PPE_OUTAGE_OK="80", PPE_LATCH=str(temp / "latch"),
                PPE_BEYOND=beyond, WDPID=str(temp / "wdpid"),
                PPE_TRIAL_PID=str(temp / "trial.pid"), PPE_TRIAL_WAIT="400", TRIAL_END=str(trial_end))
     subprocess.run(["rm", "-rf", str(temp / "module")], check=True)
@@ -125,7 +131,7 @@ def run_watchdog(temp, seq, persistent=True, calls="", call_wait=4, resolv="", f
     if fxs_up:
         (temp / "fxsdev").write_text("")
     subprocess.run([*SH, str(temp / "wd")], env=env, timeout=10)
-    if "REBOOT -f" in log.read_text():
+    if "REBOOT" in log.read_text():
         assert (temp / "fxs-attempt").exists() != fxs_up, "FXS marker handling"
     assert not (temp / "sysrq").exists(), "sysrq fallback ran although reboot -f was called"
     return log.read_text().splitlines(), state.read_text().strip(), \
@@ -183,8 +189,10 @@ def watchdog_cases(temp):
         ("no-driver", [], dict(module=False, maxup=400), True, "off", "did not load", (20, 30)),
         # gateway gone at L2 (no ARP, no ping) for ~130 s, then back: an outage, not a wedge
         ("outage-then-back", OK + FAIL * 7 + OK * 2, dict(arp_from=NEVER), False, "on", None, (0, 300)),
-        # gateway gone at L2 past OUTAGE_LIMIT (300 s here)
-        ("outage-past-limit", OK + FAIL * 20, dict(arp_from=NEVER), True, "off", "gateway unreachable", (300, 330)),
+        # gateway gone at L2 past OUTAGE_LIMIT (300 s here), after a restart
+        # for the same reason (the first one: outage_cases)
+        ("outage-past-limit", OK + FAIL * 20, dict(arp_from=NEVER, outage="x\n"), True, "off",
+         "again after a restart", (300, 330)),
         # the gateway went away right after a good check; its old REACHABLE
         # entry is no evidence (the watchdog flushes it): an outage, not a wedge
         ("gone-entry-lingers", OK + FAIL * 8, dict(arp_from=NEVER), False, "on", None, (0, 300)),
@@ -201,7 +209,7 @@ def watchdog_cases(temp):
          (50, 70)),
         # two outage checks between wedge checks clear the wedge clock each
         # time; OUTAGE_LIMIT (300 s) still recovers
-        ("flap-two-gaps", OK + FAIL * 25, dict(arp_from=NEVER, ping_seq=[WEDGE, LOST, LOST] * 9), True, "off",
+        ("flap-two-gaps", OK + FAIL * 25, dict(arp_from=NEVER, ping_seq=[WEDGE, LOST, LOST] * 9, outage="x\n"), True, "off",
          "gateway unreachable", (300, 330)),
         # good, then no target for a while (the route is gone from 10 to 100 s),
         # then a failing target: LIMIT (not GRACE) runs from the first failure
@@ -249,6 +257,70 @@ def watchdog_cases(temp):
         assert state == "on" and "REBOOT -f" not in events, (name, events)
         assert (temp / "cuts").exists() != cleared, name
         print("watchdog", name, "pass")
+
+
+def outage_cases(temp):
+    """A gateway that stays away: one clean restart with the PPE on, then the PPE goes off."""
+    GONE = dict(arp_from="")
+    marker, latch = temp / "outage", temp / "latch"
+    why = "gateway unreachable (no TCP, ARP or ping reply) for 300 s"
+    #   name, nc outcomes, options, restart (clean, forced or None), state after, marker after
+    for name, seq, opts, restart, want_state, want_mark in [
+        ("outage-first", OK + FAIL * 20, GONE, "clean", "on", True),
+        # never reachable since the start: the same
+        ("outage-first-from-boot", FAIL * 20, GONE, "clean", "on", True),
+        ("outage-first-flapping", OK + FAIL * 25, dict(arp_from="", ping_seq=["ok", "fail", "fail"] * 9),
+         "clean", "on", True),
+        # the boot after it: still away -> off, and no third restart (the PPE is off then)
+        ("outage-again-from-boot", FAIL * 20, dict(GONE, outage="x\n"), "forced", "off", False),
+        ("outage-again-later", OK * 3 + FAIL * 20, dict(GONE, outage="x\n"), "forced", "off", False),
+        # good past OUTAGE_OK (80 s here): the marker goes, the next outage is a first one
+        ("outage-marker-kept-early", OK * 5, dict(outage="x\n"), None, "on", True),
+        ("outage-marker-cleared", OK * 11, dict(outage="x\n"), None, "on", False),
+        ("outage-after-good-spell", OK * 11 + FAIL * 20, dict(GONE, outage="x\n"), "clean", "on", True),
+        # a wedge turns the PPE off at once, with or without the marker
+        ("wedge-no-marker", OK + FAIL * 2, {}, "forced", "off", False),
+        ("wedge-with-marker", OK + FAIL * 2, dict(outage="x\n"), "forced", "off", False),
+        # the marker can't be saved: not a clean restart, which could loop. The
+        # off switch can't be saved either; the latch turns the PPE off
+        ("outage-ram-overlay", OK + FAIL * 20, dict(GONE, persistent=False), "forced", "on", False),
+        # the restart waits for a call
+        ("outage-call-ends", OK + FAIL * 20, dict(GONE, calls="2"), "clean", "on", True),
+    ]:
+        events, state, rlog, _ = run_watchdog(temp, seq, **opts)
+        reboots = [e.strip() for e in events if e.startswith("REBOOT")]
+        assert reboots == {"clean": ["REBOOT"], "forced": ["REBOOT -f"], None: []}[restart], (name, events)
+        assert state == want_state, (name, state)
+        assert marker.exists() == want_mark, name
+        # the preinit latch: gone only before a clean restart, or the next
+        # boot would take it for a crash
+        assert latch.exists() == (restart != "clean"), name
+        # the recovery log has only what turned the PPE off
+        assert bool(rlog) == (state == "off"), (name, rlog)
+        ssd = [e for e in events if e.startswith("SSD")]
+        if restart == "clean":
+            assert marker.read_text() == why + "\n", (name, marker.read_text())
+            assert any("restarting with the PPE still on" in e for e in events), (name, events)
+            # the forced restart is armed first, outside the service's cgroup
+            assert len(ssd) == 1 and " -m -p /" in ssd[0] and "cgroup.procs" in ssd[0] and "sleep 120" in ssd[0] and "reboot -f" in ssd[0], (name, ssd)
+            assert events.index(ssd[0]) < events.index("REBOOT "), (name, events)
+            assert events.index("SYNC") < events.index("REBOOT "), (name, events)
+        else:
+            assert not ssd, (name, ssd)
+        if name.startswith("outage-again"):
+            assert rlog == f"watchdog: PPE disabled: {why}, again after a restart with the PPE on\n", (name, rlog)
+        if name == "outage-call-ends":
+            i = next(k for k, e in enumerate(events) if "still on" in e)
+            assert events[i + 1:i + 3] == ["SLEEP", "SLEEP"], (name, events[i:])
+        if opts.get("outage"):
+            assert any("restarted with the PPE on after: x" in e for e in events), (name, events)
+        print("watchdog", name, "pass")
+
+    # what the forced restart runs is a valid script, with the number in place
+    out = watchdog_src.split("-x /bin/sh -- -c \"", 1)[1].split('" 2>/dev/null', 1)[0]
+    out = out.replace("\\$", "$").replace("$STOP_WAIT", "120")
+    subprocess.run([*SH, "-n", "-c", out], check=True)
+    print("watchdog forced-restart-script pass")
 
 
 def trial_cases(temp):
@@ -309,12 +381,14 @@ def initd_cases(temp):
     etc = temp / "ietc"
     for action, want in (("stop_service", True), ("shutdown", False)):
         (etc / "econet-ppe.running").write_text("")
+        (etc / "econet-ppe.outage").write_text("x\n")
         (temp / "markers").write_text("")
         src = initd_src.replace("/etc/econet-ppe", f"{etc}/econet-ppe")
         subprocess.run(["sh", "-c", 'stop() { echo STOP >> "$MARK"; }\n' + src + f"\n{action}\n"],
                        env=dict(os.environ, PATH=f"{temp}/bin:{os.environ['PATH']}",
                                 MARK=str(temp / "markers")), check=True)
         assert (etc / "econet-ppe.running").exists() == want, action
+        assert (etc / "econet-ppe.outage").exists(), action
         if action == "shutdown":
             assert "STOP" in (temp / "markers").read_text(), action
         print("initd", action, "latch" if want else "no latch", "pass")
@@ -331,7 +405,8 @@ def names_agree():
     }
     names = {
         # name: files that must spell it exactly so
-        "econet-ppe.running": ("05_wait_lan", "81_g2425g_ppe_latch", "init.d"),
+        "econet-ppe.running": ("05_wait_lan", "81_g2425g_ppe_latch", "init.d", "usr/sbin"),
+        "econet-ppe.outage": ("05_wait_lan", "init.d", "usr/sbin"),
         "econet-ppe-recovery.log": ("05_wait_lan", "usr/sbin"),
         "econet-ppe.cuts": ("05_wait_lan", "init.d", "usr/sbin"),
         "/etc/econet-ppe": ("05_wait_lan", "81_g2425g_ppe_latch", "init.d", "usr/sbin", "96-g2425g-ppe"),
@@ -347,7 +422,7 @@ def names_agree():
     for f, src in files.items():
         for m in re.findall(r"econet[-_]ppe[\w.-]*", src):
             assert m in ("econet-ppe", "econet-ppe.running", "econet-ppe-recovery.log", "econet-ppe.new",
-                         "econet-ppe.cuts"), (f, m)
+                         "econet-ppe.cuts", "econet-ppe.outage"), (f, m)
         for m in re.findall(r"/sys/module/econet_eth[\w/]*", src):
             assert m in ("/sys/module/econet_eth", "/sys/module/econet_eth/parameters/en75_ppe"), (f, m)
     keep = [line for line in (root / "lib/upgrade/keep.d/g2425g-ppe").read_text().splitlines()
@@ -382,14 +457,14 @@ esac''',
 
 def run_preinit(temp, mode="on", latch=False, tgz=None, rom="on", nomount=False, ro=False,
                 failsafe=False, hang=False, lan1=True, hostkey=False, tgzkey=None,
-                pstore="warm", cuts=None):
+                pstore="warm", cuts=None, outage=False):
     # pstore: "warm" (a record of the previous boot), "cold" (empty: power cut), "none" (no pstore)
     vol, tmp, log, ps = temp / "vol", temp / "tmp", temp / "markers", temp / "pstore"
     for d in (vol, tmp, ps):
         subprocess.run(["rm", "-rf", str(d)], check=True)
         d.mkdir()
     up = vol / "upper/etc"
-    if mode is not None or latch or hostkey or cuts is not None:
+    if mode is not None or latch or hostkey or outage or cuts is not None:
         up.mkdir(parents=True)
     if hostkey:
         (up / "dropbear").mkdir()
@@ -400,6 +475,8 @@ def run_preinit(temp, mode="on", latch=False, tgz=None, rom="on", nomount=False,
         (up / "econet-ppe.running").write_text("")
     if cuts is not None:
         (up / "econet-ppe.cuts").write_text(cuts + "\n")
+    if outage:
+        (up / "econet-ppe.outage").write_text("x\n")
     if pstore == "warm":
         (ps / "console-ramoops-0").write_text("previous boot\n")
     if tgz is not None:
@@ -488,6 +565,12 @@ def preinit_cases(temp):
         ("power-cut-read-only", dict(latch=True, pstore="cold", ro=True), "0", "on", True, False, False),
         ("pstore-unreadable", dict(latch=True, pstore="none"), "0", "off", False, True, False),
         ("warm-clears-count", dict(latch=True, cuts="1"), "0", "off", False, True, False),
+        # the watchdog's clean restart for an outage: no latch, PPE on, the marker stays
+        ("outage-restart", dict(outage=True), "1", "on", True, False, False),
+        ("outage-restart-power-cut", dict(outage=True, latch=True, pstore="cold"), "1", "on", True, False, False),
+        # a crash after it turns the PPE off and takes the marker along
+        ("outage-then-crash", dict(outage=True, latch=True), "0", "off", False, True, False),
+        ("outage-off-with-latch", dict(outage=True, mode="off", latch=True), "0", "off", False, False, False),
         # pstore is only looked at when the latch is set
         ("on-ignores-pstore", dict(pstore="none"), "1", "on", True, False, False),
     ]:
@@ -507,14 +590,16 @@ def preinit_cases(temp):
         if name in ("mount-fails", "read-only"):
             assert "PPE off for this boot" in kmsg, (name, kmsg)
         cutf = temp / "vol/upper/etc/econet-ppe.cuts"
-        want_cuts = {"power-cut": "1", "power-cut-second": "2", "power-cut-bad-count": "1"}.get(name)
+        want_cuts = {"power-cut": "1", "power-cut-second": "2", "power-cut-bad-count": "1",
+                     "outage-restart-power-cut": "1"}.get(name)
         assert (cutf.read_text().strip() if cutf.exists() else None) == want_cuts, (name, want_cuts)
+        assert (temp / "vol/upper/etc/econet-ppe.outage").exists() == name.startswith("outage-restart"), name
         looked = "MOUNT pstore" in events
         assert looked == bool(opts.get("latch") and opts.get("mode", "on") == "on"
                               and not opts.get("nomount") and not opts.get("failsafe")), (name, events)
         if looked:
             assert events.index("MOUNT pstore") < events.index(insmods[0]), (name, events)
-        if name in ("power-cut", "power-cut-second", "power-cut-bad-count"):
+        if name in ("power-cut", "power-cut-second", "power-cut-bad-count", "outage-restart-power-cut"):
             assert "lost power" in kmsg and "stays on" in kmsg, (name, kmsg)
         rl = temp / "vol/upper/etc/econet-ppe-recovery.log"
         if name == "power-cut-third":
@@ -567,6 +652,7 @@ with tempfile.TemporaryDirectory() as directory:
     temp = Path(directory)
     stubs(temp)
     watchdog_cases(temp)
+    outage_cases(temp)
     trial_cases(temp)
     initd_cases(temp)
     preinit_cases(temp)

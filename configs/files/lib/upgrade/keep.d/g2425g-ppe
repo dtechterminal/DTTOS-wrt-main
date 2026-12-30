@@ -1,4 +1,5 @@
-# The PPE switch and its recovery log; never econet-ppe.running (the latch).
+# The PPE switch and its recovery log; never econet-ppe.running (the latch)
+# or what counts restarts (econet-ppe.cuts, econet-ppe.outage).
 # Must change together with /lib/preinit/05_wait_lan and the other PPE files
 # (tools/test/perf-round4/ppe-watchdog-offline.py checks the names).
 /etc/econet-ppe

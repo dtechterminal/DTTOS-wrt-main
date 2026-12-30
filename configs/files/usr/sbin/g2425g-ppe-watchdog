@@ -25,9 +25,13 @@
 #   unplugged. One outage check between wedge checks keeps the wedge clock
 #   (a lost ARP or ping); a second clears it, and the next wedge check
 #   starts it again, so a gateway that reboots through an L2 outage gets
-#   LIMIT seconds once it is back. No good check for OUTAGE_LIMIT seconds
-#   still turns the PPE off and reboots, because a wedge that also stops ARP
-#   looks the same.
+#   LIMIT seconds once it is back. A wedge that also stops ARP looks the
+#   same, and a restart ends it, so no good check for OUTAGE_LIMIT seconds
+#   restarts the router cleanly, with the PPE still on, and leaves a marker
+#   (econet-ppe.outage). OUTAGE_LIMIT seconds without a good check while the
+#   marker is there turn the PPE off and reboot: at most two restarts,
+#   however long the gateway stays away. The marker goes once a check is
+#   good OUTAGE_OK seconds after the start, and when the PPE is turned off.
 # A gateway that answers ARP or ping but no TCP on 53, 80 and 443 for LIMIT
 # seconds, with nothing beyond it answering either (one that is still
 # starting its services, say), cannot be told apart from a wedge, and is
@@ -36,12 +40,18 @@
 # Limits are measured in seconds of uptime, because a failed check itself
 # takes 12 s or more. The reboot always happens, even when the off switch
 # could not be saved: the preinit latch then turns the PPE off on the next
-# boot.
+# boot. The clean restart clears that latch, so the next boot does not take
+# it for a crash. When its marker can't be saved, the outage is handled like
+# a wedge.
+#
+# The recovery log names only what turned the PPE off. A restart that kept it
+# on is in the marker, which the next boot copies to the system log.
 #
 # Recovery writes only /etc/econet-ppe; flow_offloading_hw stays set and fw4
 # falls back to the software flowtable. `echo on > /etc/econet-ppe; reboot`
 # brings hardware NAT back. Tunables: PPE_INTERVAL, PPE_GRACE, PPE_LIMIT,
-# PPE_OUTAGE_LIMIT, PPE_CALL_WAIT, PPE_BEYOND, PPE_TRIAL_WAIT.
+# PPE_OUTAGE_LIMIT, PPE_OUTAGE_OK, PPE_CALL_WAIT, PPE_BEYOND, PPE_TRIAL_WAIT,
+# PPE_STOP_WAIT.
 #
 # Some routers (Richerlink RH821GWV-DG: /sbin/boot-guard) go back to the stock
 # firmware when they restart before a start has proved itself. The reboot here
@@ -57,6 +67,9 @@ STATE=${PPE_STATE:-/etc/econet-ppe}
 LOG=${PPE_LOG:-/etc/econet-ppe-recovery.log}
 CUTS=${PPE_CUTS:-/etc/econet-ppe.cuts}  # power cuts in a row (05_wait_lan)
 CUTS_OK=${PPE_CUTS_OK:-600}             # seconds of good checks that clear it
+LATCH=${PPE_LATCH:-/etc/econet-ppe.running}   # the preinit latch (05_wait_lan)
+OUTAGE=${PPE_OUTAGE:-/etc/econet-ppe.outage}  # restarted for an outage, PPE kept on
+OUTAGE_OK=${PPE_OUTAGE_OK:-21600}       # seconds of uptime that clear it
 MODULE=${PPE_MODULE:-/sys/module/econet_eth}
 INTERVAL=${PPE_INTERVAL:-10}
 GRACE=${PPE_GRACE:-180}               # seconds to the first good check
@@ -66,6 +79,7 @@ CALL_WAIT=${PPE_CALL_WAIT:-60}        # wait at most 10 min for a phone call to 
 BEYOND=${PPE_BEYOND-1.1.1.1 8.8.8.8}  # only asked when the gateway looks wedged
 TRIAL_PID=${PPE_TRIAL_PID:-/tmp/boot-guard.pid}  # there while a start is on trial
 TRIAL_WAIT=${PPE_TRIAL_WAIT:-900}     # seconds, longer than the trial's own limit
+STOP_WAIT=${PPE_STOP_WAIT:-120}       # seconds a clean restart may take
 
 # Sets now to the uptime in whole seconds, without a fork.
 uptime_now() {
@@ -120,11 +134,22 @@ phone_idle() {
 		timeout 5 asterisk -rx 'core show channels' 2>/dev/null | grep -qx '0 active calls'
 }
 
+overlay_rw() {
+	grep -Eq ' /overlay ubifs rw[, ]' /proc/mounts
+}
+
 switch_ppe_off() {
-	grep -Eq ' /overlay ubifs rw[, ]' /proc/mounts || return 1
+	overlay_rw || return 1
 	printf '%s\n' off > "$STATE.new" && mv -f "$STATE.new" "$STATE" || return 1
 	[ "$(cat "$STATE")" = off ] || return 1
 	printf 'watchdog: PPE disabled: %s\n' "$1" >> "$LOG"
+	rm -f "$OUTAGE"
+	sync
+}
+
+mark_outage() {
+	overlay_rw || return 1
+	printf '%s\n' "$1" > "$OUTAGE.new" && mv -f "$OUTAGE.new" "$OUTAGE" || return 1
 	sync
 }
 
@@ -134,12 +159,10 @@ trial_running() {
 	[ -r "$TRIAL_PID" ] && read -r pid < "$TRIAL_PID" && kill -0 "$pid" 2>/dev/null
 }
 
-recover() {
+# Before a restart: lets a phone call and a start trial end.
+settle() {
 	local n=0 t0
 
-	logger -t g2425g-ppe "$1; turning the PPE off and rebooting"
-	switch_ppe_off "$1" ||
-		logger -t g2425g-ppe 'could not save the off switch; rebooting anyway (preinit latch)'
 	while ! phone_idle && [ "$n" -lt "$CALL_WAIT" ]; do
 		n=$((n + 1))
 		sleep "$INTERVAL"
@@ -154,9 +177,42 @@ recover() {
 	# FXS stack as an FXS crash and keeps the line down. The line is up, so
 	# this reboot is not one; clear its marker as its clean stop would.
 	[ -e "${PPE_FXS_DEV:-/dev/en75xx-fxs0}" ] && rm -f "${PPE_FXS_ATTEMPT:-/etc/g2425g-voice/fxs-load-attempt}" && sync
+}
+
+recover() {
+	logger -t g2425g-ppe "$1; turning the PPE off and rebooting"
+	switch_ppe_off "$1" ||
+		logger -t g2425g-ppe 'could not save the off switch; rebooting anyway (preinit latch)'
+	settle
 	reboot -f
 	sleep 30
 	echo b > /proc/sysrq-trigger
+}
+
+# The gateway has been away for OUTAGE_LIMIT seconds.
+outage() {
+	local why="gateway unreachable (no TCP, ARP or ping reply) for $OUTAGE_LIMIT s"
+
+	[ ! -e "$OUTAGE" ] || recover "$why, again after a restart with the PPE on"
+	mark_outage "$why" || recover "$why"
+	logger -t g2425g-ppe "$why; restarting with the PPE still on"
+	settle
+	# A clean restart stops this service, so what forces the restart when a
+	# service hangs in its stop runs outside it, and outside its cgroup,
+	# which procd kills with it. Without its own pid file start-stop-daemon
+	# would take any running shell for it and start nothing.
+	start-stop-daemon -S -b -m -p "${PPE_STOP_PID:-/tmp/g2425g-ppe-restart.pid}" -x /bin/sh -- -c "
+		echo \$\$ > /sys/fs/cgroup/cgroup.procs
+		sleep $STOP_WAIT
+		reboot -f
+		sleep 30
+		echo b > /proc/sysrq-trigger" 2>/dev/null
+	# The service's shutdown clears the latch as well; this is for a restart
+	# that had to be forced.
+	rm -f "$LATCH"
+	sync
+	reboot
+	sleep $((STOP_WAIT + 60))
 }
 
 uptime_now
@@ -167,6 +223,8 @@ ref=        # start of the wedge clock; empty while it looks like an outage
 gap=0       # outage checks since the last wedge check
 quiet=      # "nothing to check" already logged
 blocked=    # "only servers beyond the gateway answer" already logged
+[ ! -s "$OUTAGE" ] ||
+	logger -t g2425g-ppe "restarted with the PPE on after: $(cat "$OUTAGE"); one more outage like it turns the PPE off"
 while :; do
 	uptime_now
 	t0=$now
@@ -202,6 +260,7 @@ while :; do
 		[ -n "$last_ok" ] || logger -t g2425g-ppe 'gateway answers TCP with the PPE running'
 		# the PPE has passed traffic for a while: earlier power cuts were not its fault
 		[ -e "$CUTS" ] && [ $((now - start)) -ge "$CUTS_OK" ] && rm -f "$CUTS" && sync
+		[ -e "$OUTAGE" ] && [ $((now - start)) -ge "$OUTAGE_OK" ] && rm -f "$OUTAGE" && sync
 		last_ok=$now since=$now ref=$now gap=0 quiet=
 		;;
 	*)
@@ -220,8 +279,7 @@ while :; do
 				[ $((now - ref)) -ge "$LIMIT" ] && recover 'TCP to the gateway lost'
 			fi
 		fi
-		[ $((now - since)) -ge "$OUTAGE_LIMIT" ] &&
-			recover "gateway unreachable (no TCP, ARP or ping reply) for $OUTAGE_LIMIT s"
+		[ $((now - since)) -ge "$OUTAGE_LIMIT" ] && outage
 		;;
 	esac
 	sleep "$INTERVAL"
