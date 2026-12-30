@@ -37,6 +37,6 @@ logger -t g2425g-fibre not registered (O2), re-arming (attempt 4)
 logger -t g2425g-fibre not registered (O2), re-arming (attempt 5)
 logger -t g2425g-fibre not registered (O2), re-arming (attempt 6)
 logger -t g2425g-fibre not registered (O2), re-arming (attempt 7)
-(stopped after 7 sleeps)
+(stopped after 27 sleeps)
 == output
 == exit 0

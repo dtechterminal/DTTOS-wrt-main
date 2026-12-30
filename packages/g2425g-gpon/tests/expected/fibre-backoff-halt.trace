@@ -1,0 +1,71 @@
+== trace
+devmem 0x1fbf0220 32
+devmem 0x1fbf0214 32
+devmem 0x1fbf0204 32
+gpon-step: insmod i2c-en7528-sif 
+insmod i2c-en7528-sif 
+gpon-step: insmod optical_frontend 
+insmod optical_frontend 
+gpon-step: insmod ux3320 
+insmod ux3320 
+gpon-step: laser-off check
+sleep 1 (t=1) phase=starting last=
+devmem 0x1fbf0220 32
+devmem 0x1fbf0214 32
+devmem 0x1fbf0204 32
+logger -t g2425g-fibre optics receive init from @tmp/rxinit
+devmem 0x1fbf0220 32
+devmem 0x1fbf0214 32
+devmem 0x1fbf0204 32
+gpon-step: ux3320 rx_init batch bank6.txt (1 registers)
+sleep 1 (t=1) phase=starting last=optics receive init from @tmp/rxinit
+devmem 0x1fbf0220 32
+devmem 0x1fbf0214 32
+devmem 0x1fbf0204 32
+gpon-step: ux3320 rx_init batch bank3.txt (1 registers)
+sleep 1 (t=2) phase=starting last=optics receive init from @tmp/rxinit
+devmem 0x1fbf0220 32
+devmem 0x1fbf0214 32
+devmem 0x1fbf0204 32
+modprobe g2425g-omci
+devmem 0x1fbf0220 32
+devmem 0x1fbf0214 32
+devmem 0x1fbf0204 32
+gpon-onu-step: rmmod ux3320
+rmmod ux3320
+devmem 0x1fbf0220 32
+devmem 0x1fbf0214 32
+devmem 0x1fbf0204 32
+gpon-onu-step: insmod ux3320-onu 
+insmod ux3320-onu 
+sleep 1 (t=1) phase=starting last=optics receive init from @tmp/rxinit
+gpon-onu-step: insmod phy-airoha-xpon-onu pon_pinmux=1
+insmod phy-airoha-xpon-onu pon_pinmux=1
+gpon-onu-step: insmod phy-airoha-xpon-en7528-onu 
+insmod phy-airoha-xpon-en7528-onu 
+devmem 0x1fbf0220 32
+devmem 0x1fbf0214 32
+devmem 0x1fbf0204 32
+gpon-onu-step: insmod gpon-onu 
+insmod gpon-onu 
+sleep 1 (t=2) phase=starting last=optics receive init from @tmp/rxinit
+devmem 0x1fbf0220 32
+devmem 0x1fbf0214 32
+devmem 0x1fbf0204 32
+gpon-onu-step: disarm
+sleep 1 (t=1) phase=starting last=optics receive init from @tmp/rxinit
+devmem 0x1fbf0220 32
+devmem 0x1fbf0214 32
+devmem 0x1fbf0204 32
+logger -t g2425g-fibre ONU identity: ri
+ip link set pon0 up
+omci running
+sleep 2 (t=2) phase=registering last=ONU identity: ri
+logger -t g2425g-fibre not registered (O2), re-arming (attempt 2)
+sleep 2 (t=4) phase=registering last=not registered (O2), re-arming (attempt 2)
+logger -t g2425g-fibre not registered (O2), re-arming (attempt 3)
+sleep 5 (t=9) phase=registering last=not registered (O2), re-arming (attempt 3)
+sleep 5 (t=14) phase=registering last=not registered (O2), re-arming (attempt 3)
+logger -t g2425g-fibre ONU halted: test; laser off until the fibre service is restarted (@bin/g2425g-fibre restart)
+== output
+== exit 0

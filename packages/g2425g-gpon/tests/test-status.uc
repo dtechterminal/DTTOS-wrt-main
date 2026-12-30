@@ -105,6 +105,7 @@ eq(s.onu.tx_power_uw, 1742, 'onu.tx_power_uw');
 eq(s.tx_power_dbm, 2.41, 'tx_power_dbm');
 eq(s.rx_power_dbm, -16.99, 'rx_power_dbm');
 eq(s.onu.onu_id, 7, 'onu_id');
+eq(s.onu.errors, null, 'no error counters from an older driver');
 eq(s.service, { phase: 'up', last: 'registered (O5, ONU-ID 7)' }, 'service passthrough');
 eq(s.provider_wan, { provisioned: true, vid: 4094, proto: 'pppoe', omci: true }, 'provider_wan, top VLAN');
 put('/var/run/g2425g-omci/datapath.json', '{"provisioned":true,"wan":[{"vid":null,"proto":"pppoe","omci":true,"filter_vid":977}]}');
@@ -117,6 +118,13 @@ for (let v in [ 0, 4095 ]) {
 	eq([ s.provider_wan.vid, s.provider_wan.proto ], [ null, null ], `provider_wan vid ${v}`);
 }
 eq(s.tx_power_dbm, null, 'tx power 0: no dBm');
+
+/* the ONU driver's downstream error counters; BIP only once it was read */
+put(ONU, 'driver=gpon-onu 0.3\nstate=O5\nlaser=on\nfec_ds=1\nfec_us=0\nfec_codewords=123456789\nfec_corrected=12\nfec_uncorrectable=0\nds_lof=2\n');
+eq(status().onu.errors, { fec_down: true, fec_up: false, fec_codewords: 123456789, fec_corrected: 12,
+	fec_uncorrectable: 0, lof: 2, bip: null }, 'error counters');
+put(ONU, 'driver=gpon-onu 0.3\nstate=O5\nlaser=on\nbip_errors=0\n');
+eq(status().onu.errors.bip, 0, 'bip read, no errors');
 
 /* no include (a broken install): nothing read, nothing guessed */
 clean();

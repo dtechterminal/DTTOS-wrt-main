@@ -32,7 +32,14 @@
 //     onu:          {  // the transmit-capable ONU driver (gpon-onu), when bound
 //       state, onu_id, armed, laser, tx_power_uw, bias_ua,
 //       omci: { rx, tx }, data: { rx, tx, tx_drop }, alloc_ids,
-//       laser_on_total_ms, tx_window_remaining_s, deactivations
+//       laser_on_total_ms, tx_window_remaining_s, deactivations,
+//       errors: {  // downstream, since the driver set up the PHY; each field is
+//                  // null when the driver does not send it, errors when none is sent
+//         fec_down, fec_up,       // bool: forward error correction is active
+//         fec_codewords, fec_corrected, fec_uncorrectable, // codewords, wrap at 2^32
+//         lof,                    // losses of frame
+//         bip } | null            // BIP errors while registered, once the
+//                                 // provider has asked for error reports
 //     } | null,
 //     provider_wan: { provisioned, vid, proto, omci } | null, // omcid's Internet service
 //     netdev:       string | null,   // the router side of the fibre (gpon.sh)
@@ -124,6 +131,18 @@ function num(v) {
 
 function bool(v) {
 	return v == null ? null : v == '1';
+}
+
+/* the ONU driver's downstream error counters; null from a driver without them */
+function link_errors(onu) {
+	const e = {
+		fec_down: bool(onu.fec_ds), fec_up: bool(onu.fec_us),
+		fec_codewords: num(onu.fec_codewords), fec_corrected: num(onu.fec_corrected),
+		fec_uncorrectable: num(onu.fec_uncorrectable),
+		lof: num(onu.ds_lof), bip: num(onu.bip_errors)
+	};
+
+	return length(filter(values(e), (v) => v != null)) ? e : null;
 }
 
 function loaded(mods, name) {
@@ -260,6 +279,7 @@ const methods = {
 					laser_on_total_ms: num(onu.laser_on_total_ms),
 					tx_window_remaining_s: num(onu.tx_window_remaining_s),
 					deactivations: num(onu.deactivations),
+					errors: link_errors(onu),
 					// ri, uci (the owner's override), mixed or none
 					identity_source: onu.identity_source ?? null
 				};
