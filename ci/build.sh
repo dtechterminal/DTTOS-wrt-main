@@ -416,6 +416,10 @@ prepare_config() {
 		die "a package $DEVICE must not have is still selected (above)"
 	# and the image's apk feed list leaves out the feeds that are ours
 	own_feeds_off "$c" "after defconfig"
+	# without these the kernel names the login and the computer that built it
+	for p in USER DOMAIN; do
+		grep -q "^CONFIG_KERNEL_BUILD_$p=\"[^\"]" "$c" || die "CONFIG_KERNEL_BUILD_$p is empty after defconfig: the image would name its builder"
+	done
 	log "config: $(grep -c '^CONFIG_PACKAGE_.*=y$' "$c") packages in the image, $(grep -c '^CONFIG_PACKAGE_.*=m$' "$c" || true) as modules"
 }
 
@@ -494,7 +498,8 @@ check_rootfs() {
 	tar -xOf "$sup" "sysupgrade-$profile/root" > "$tmp/root"
 	"$OPENWRT_DIR/staging_dir/host/bin/unsquashfs4" -no-progress -d "$tmp/r" "$tmp/root" \
 		etc/dropbear etc/uci-defaults etc/g2425g-release lib/preinit lib/g2425g/wifi-cal.sh usr/share/rpcd sbin/g2425g-deadman sbin/mtd usr/sbin \
-		etc/apk/repositories.d lib/libustream-ssl.so usr/lib/libssl.so.3 usr/lib/libcrypto.so.3 'usr/lib/libcurl.so*' >/dev/null
+		etc/apk/repositories.d lib/libustream-ssl.so usr/lib/libssl.so.3 usr/lib/libcrypto.so.3 'usr/lib/libcurl.so*' \
+		lib/apk/db/installed >/dev/null
 	if [ "$FLAVOUR" = release ]; then
 		[ ! -e "$tmp/r/etc/dropbear/authorized_keys" ] || [ ! -s "$tmp/r/etc/dropbear/authorized_keys" ] ||
 			die "release image contains etc/dropbear/authorized_keys"
@@ -543,8 +548,31 @@ check_rootfs() {
 	for f in lib/libustream-ssl.so usr/lib/libcurl.so.4; do
 		grep -qa 'libssl\.so\.3' "$tmp/r/$f" 2>/dev/null || die "the image's /$f is not built on OpenSSL (libssl.so.3)"
 	done
+	check_no_builder "$tmp/root" "$tmp/r/lib/apk/db/installed"
 	echo "rootfs: authorized_keys $( [ -s "$tmp/r/etc/dropbear/authorized_keys" ] && echo present || echo absent), overlay files present, dropbear key exchange: $(for k in $SSH_KEX; do printf '%s ' "${k%%:*}"; done), TLS on OpenSSL ($TLS_PQ_GROUP)"
 	rm -rf "$tmp"
+}
+
+# check_no_builder SQUASHFS PACKAGE-DB: the image does not tell where it was
+# built (on a PC the folder has its owner's name): no package names a folder
+# as its origin (openwrt-patches/0080), and no file holds the path of this
+# build. The second is only known to hold for the G-2425G's packages.
+check_no_builder() {
+	local d hits
+	hits=$(grep -m3 '^o:/' "$2" || true)
+	[ -z "$hits" ] || die "the image's package database names the builder's folder: $hits"
+	[ -z "$DEVICE_DIR" ] || return 0
+	d=$(mktemp -d)
+	# device nodes need root and are left out: its exit code says no more
+	"$OPENWRT_DIR/staging_dir/host/bin/unsquashfs4" -no-progress -d "$d/r" "$1" >/dev/null 2>&1 || true
+	[ -s "$d/r/etc/g2425g-release" ] || die "cannot unpack the image's root filesystem"
+	hits=$(names_builder "$d/r")
+	rm -rf "$d"
+	[ -z "$hits" ] || die "files of the image hold the path of this build: $hits"
+}
+# names_builder DIR: the files below DIR (three at most) with this build's path
+names_builder() {
+	(cd "$1" && grep -rlaF -e "$OPENWRT_DIR/" -e "$TOP/" . || true) | awk 'NR <= 3' | xargs
 }
 
 # check_device_rootfs SQUASHFS: another device's image has its own overlay
@@ -689,7 +717,7 @@ stage_bundle() {
 # matching public key (base-files), so apk on the box checks the index
 # signature and through it each package's hash: no --allow-untrusted.
 bundle_voice_addon() {
-	local sup=$1 c=$OPENWRT_DIR/.config tmp names name f n=0 kb
+	local sup=$1 c=$OPENWRT_DIR/.config tmp names name f n=0 kb hits
 	local apk=$OPENWRT_DIR/staging_dir/host/bin/apk
 	[ -x "$apk" ] || die "voice add-on: no host apk in $apk"
 	[ -s "$OPENWRT_DIR/private-key.pem" ] && [ -s "$OPENWRT_DIR/public-key.pem" ] || die "voice add-on: no build key"
@@ -722,6 +750,13 @@ bundle_voice_addon() {
 			sort -rn | head -n 1 | cut -d' ' -f2-)
 		[ -n "$f" ] || die "voice add-on: no apk for $name (build stage)"
 		cp "$f" "$tmp/"
+		# nothing in it tells where it was built (check_no_builder)
+		! grep -q '^ *origin: /' <<<"$("$apk" adbdump "$f")" || die "voice add-on: $name names the builder's folder as its origin"
+		mkdir "$tmp/x"
+		"$apk" extract --allow-untrusted --destination "$tmp/x" "$f" >/dev/null 2>&1 || die "voice add-on: cannot unpack $name"
+		hits=$(names_builder "$tmp/x")
+		rm -rf "$tmp/x"
+		[ -z "$hits" ] || die "voice add-on: $name holds the path of this build: $hits"
 		echo "$name" >> "$tmp/PACKAGES"
 		n=$((n + 1))
 	done

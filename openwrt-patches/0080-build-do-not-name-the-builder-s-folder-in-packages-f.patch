@@ -1,0 +1,33 @@
+From 31923cae2fd72cdaf8dfd0e5fba2b0d8b24c26b7 Mon Sep 17 00:00:00 2001
+From: Ankur Pandey <ankurpandeyvns@gmail.com>
+Date: Wed, 30 Dec 2026 15:50:15 +0530
+Subject: [PATCH 80/80] build: do not name the builder's folder in packages from
+ outside the tree
+
+A package that is linked into package/ from another folder is built in that
+folder, so the origin in its package information was the full path on the
+computer that built it. It is in the image, in /lib/apk/db/installed. Name the
+link instead: package/<name>.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ include/package.mk | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/include/package.mk b/include/package.mk
+index 103ef38..6967941 100644
+--- a/include/package.mk
++++ b/include/package.mk
+@@ -194,6 +194,9 @@ ifeq ($(DUMP),)
+     __pkg_source_makefile:=$(TOPDIR)/feeds/$(__pkg_feed_name)/$(__pkg_path)
+   else ifeq ($(__pkg_provider_path), package)
+     __pkg_source_makefile:=$(TOPDIR)/feeds/base/$(patsubst package/%,%,$(__pkg_base_path))
++  else ifneq ($(filter /%,$(__pkg_base_path)),)
++    # linked into package/ from outside the tree: not the builder's folder
++    __pkg_source_makefile:=$(TOPDIR)/package/$(notdir $(__pkg_base_path))
+   endif
+ endif
+ 
+-- 
+2.56.1
+

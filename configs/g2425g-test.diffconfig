@@ -28,6 +28,10 @@ CONFIG_IMAGEOPT=y
 # CONFIG_KERNEL_CGROUP_RDMA is not set
 # CONFIG_KERNEL_CGROUP_SCHED is not set
 # CONFIG_KERNEL_CPUSETS is not set
+# In the kernel's version text ("Linux version ..."); without them it is the
+# login and the name of the computer that built it (ci/build.sh checks).
+CONFIG_KERNEL_BUILD_DOMAIN="buildhost"
+CONFIG_KERNEL_BUILD_USER="builder"
 CONFIG_KERNEL_DETECT_HUNG_TASK=y
 CONFIG_KERNEL_DEVMEM=y
 CONFIG_KERNEL_HARDLOCKUP_DETECTOR=y
