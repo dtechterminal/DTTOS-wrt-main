@@ -26,7 +26,8 @@ start_service() {
 
 # Only a clean shutdown or reboot clears the preinit latch; a hang, panic,
 # watchdog reset or forced recovery reboot leaves it set. A plain stop or
-# restart of the service leaves it alone.
+# restart of the service leaves it alone. econet-ppe.outage stays: the
+# watchdog's own clean restart has to find it on the next boot.
 stop_service() {
 	:
 }

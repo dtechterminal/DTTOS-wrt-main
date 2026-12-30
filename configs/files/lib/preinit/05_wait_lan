@@ -28,6 +28,10 @@
 #   count once the PPE has passed traffic for 10 minutes, and so does a
 #   clean shutdown.
 # - pstore can't be read: treated as a hang.
+# upper/etc/econet-ppe.outage is the watchdog's: it restarted the router
+# cleanly, with the PPE on, because the gateway was away. That restart clears
+# the latch, so this hook doesn't see it as a crash; the file only goes here
+# together with the PPE.
 # Whenever the volume can't be read or written (fresh volume, mount error,
 # failsafe requested on the kernel command line), the PPE stays off for
 # that boot.
@@ -148,7 +152,7 @@ g2425g_ppe_decide() {
 			if [ "$rw" = 1 ]; then
 				printf '%s\n' off > "$up/econet-ppe.new" && mv -f "$up/econet-ppe.new" "$up/econet-ppe"
 				printf 'boot: PPE disabled: %s\n' "$why" >> "$up/econet-ppe-recovery.log"
-				rm -f "$up/econet-ppe.running" "$up/econet-ppe.cuts"
+				rm -f "$up/econet-ppe.running" "$up/econet-ppe.cuts" "$up/econet-ppe.outage"
 				sync
 			fi
 			g2425g_kmsg "$why, PPE off"
@@ -161,7 +165,7 @@ g2425g_ppe_decide() {
 		fi
 	elif [ "$latch" = 1 ] && [ "$rw" = 1 ]; then
 		# a recovery left the latch behind; clear it so switching back on works
-		rm -f "$up/econet-ppe.running" "$up/econet-ppe.cuts"
+		rm -f "$up/econet-ppe.running" "$up/econet-ppe.cuts" "$up/econet-ppe.outage"
 		sync
 	fi
 
