@@ -27,7 +27,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=en75xx-voip
-PKG_RELEASE:=11
+PKG_RELEASE:=12
 
 include $(CURDIR)/airoha-voip.mk
 
@@ -142,7 +142,8 @@ define Build/Prepare
 	rm -rf $(PKG_BUILD_DIR)/firmware
 endef
 
-# Same configure line as upstream's packages, for one converter.
+# Same configure line as upstream's packages, for one converter. The module
+# keeps that line as text: without the builder's folder.
 define DXS/Configure
 	mkdir -p $(DXS_BUILD_DIR)
 	(cd $(DXS_BUILD_DIR); \
@@ -162,6 +163,7 @@ define DXS/Configure
 			--enable-tone-generator \
 			--enable-dcdc-hw=$(DXS_DCDC_$(1)) \
 			--with-max-devices=2)
+	$(SED) 's,$(LINUX_DIR),linux-$(LINUX_VERSION),g' $(DXS_BUILD_DIR)/include/drv_config_defines.h
 
 endef
 

@@ -3,7 +3,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=asterisk-codec-amr
 PKG_VERSION:=23.2.2
-PKG_RELEASE:=2
+PKG_RELEASE:=3
 
 AMR_REV:=420ab33f236e15955351e45bf9fbb256228afe21
 PKG_SOURCE:=asterisk-amr-420ab33f.tar.gz
@@ -33,6 +33,7 @@ endef
 
 AST_DIR:=$(BUILD_DIR)/asterisk-$(PKG_VERSION)
 AMR_CFLAGS = $(TARGET_CFLAGS) $(TARGET_CPPFLAGS) -I$(AST_DIR)/include \
+	$(call iremap,$(AST_DIR),$(notdir $(AST_DIR))) \
 	-I$(PKG_BUILD_DIR)/include -D_GNU_SOURCE -fPIC -std=gnu11 -O2
 
 # Keep the codec modules in their own APK, like the out-of-tree FXS driver.

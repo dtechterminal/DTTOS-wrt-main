@@ -12,7 +12,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=asterisk-codec-evs
 PKG_VERSION:=23.2.2
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 PKG_BUILD_FLAGS:=no-mips16
 PKG_BUILD_DEPENDS:=asterisk
 PKG_LICENSE:=GPL-2.0-only
@@ -34,6 +34,7 @@ endef
 
 AST_DIR:=$(BUILD_DIR)/asterisk-$(PKG_VERSION)
 EVS_CFLAGS = $(TARGET_CFLAGS) $(TARGET_CPPFLAGS) -I$(AST_DIR)/include \
+	$(call iremap,$(AST_DIR),$(notdir $(AST_DIR))) \
 	-I$(PKG_BUILD_DIR) -D_GNU_SOURCE -fPIC -std=gnu11 -O2
 
 define Build/Prepare

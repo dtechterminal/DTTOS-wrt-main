@@ -395,6 +395,8 @@ if command -v mksquashfs >/dev/null && command -v unsquashfs >/dev/null; then
 		printf 'NEEDED %s\n' "$dep" >"$r/lib/libustream-ssl.so"
 		printf 'NEEDED %s\n' "$dep" >"$r/usr/lib/libcurl.so.4.8.0"
 		ln -s libcurl.so.4.8.0 "$r/usr/lib/libcurl.so.4"
+		mkdir -p "$r/lib/apk/db"
+		printf 'P:g2425g-voice\no:package/g2425g-voice\n' >"$r/lib/apk/db/installed"
 		printf 'RELEASE=test\nFLAVOUR=%s\n' "$fl" >"$r/etc/g2425g-release"
 		[ "$key" = 0 ] || echo 'ssh-ed25519 AAAAtest test' >"$r/etc/dropbear/authorized_keys"
 		if [ "$feeds" != none ]; then
@@ -426,6 +428,12 @@ if ubi:
 open(p, "wb").write(b)
 PYEOF
 	}
+	# the fixture's root file system again, after a change to it
+	repack() {
+		mksquashfs "$tmp/root" "$tmp/rootfs" -noappend -all-root -quiet >/dev/null
+		mkdir -p "$tmp/sup/sysupgrade-$DEV"; cp "$tmp/rootfs" "$tmp/sup/sysupgrade-$DEV/root"
+		tar -C "$tmp/sup" -cf "$ow/bin/targets/econet/en7528/$PFX-sysupgrade.bin" "sysupgrade-$DEV"; rm -rf -- "$tmp/sup"
+	}
 	check() { run env RELEASE=test FLAVOUR="$1" OPENWRT_DIR="$ow" "$tmp/t/ci/build.sh" check; }
 	check_pass() { if check "$1"; then ok "$2"; else bad "$2"; fi; }
 	check_fail() {
@@ -453,6 +461,11 @@ PYEOF
 	mkdir -p "$tmp/sup/sysupgrade-$DEV"; cp "$tmp/rootfs" "$tmp/sup/sysupgrade-$DEV/root"
 	tar -C "$tmp/sup" -cf "$ow/bin/targets/econet/en7528/$PFX-sysupgrade.bin" "sysupgrade-$DEV"; rm -rf -- "$tmp/sup"
 	check_fail release "check: image without the WiFi EEPROM hook" 'image is missing /lib/preinit/82_g2425g_wifi_cal'
+	# the image must not tell who built it, and where
+	fixture release 0 0x400000 1; echo 'o:/home/someone/fw/packages/g2425g-voice' >>"$tmp/root/lib/apk/db/installed"; repack
+	check_fail release "check: a package names the builder's folder" "package database names the builder's folder: o:/home/someone"
+	fixture release 0 0x400000 1; printf 'x\0--with-kernel=%s/build_dir/linux\0' "$ow" >"$tmp/root/lib/driver.ko"; repack
+	check_fail release "check: a file with the path of the build" 'hold the path of this build: ./lib/driver.ko'
 	fixture release 0 0x400000 1 mlkem768x25519-sha256
 	check_fail release "check: dropbear without ML-KEM768" 'does not offer mlkem768x25519-sha256'
 	fixture release 0 0x400000 1 sntrup761x25519-sha512
