@@ -1,0 +1,530 @@
+diff --git a/modules/luci-base/root/usr/share/rpcd/ucode/luci b/modules/luci-base/root/usr/share/rpcd/ucode/luci
+index 678976c..33067f2 100644
+--- a/modules/luci-base/root/usr/share/rpcd/ucode/luci
++++ b/modules/luci-base/root/usr/share/rpcd/ucode/luci
+@@ -18,34 +18,6 @@ function shellquote(s) {
+ 	return `'${replace(s, "'", "'\\''")}'`;
+ }
+ 
+-function callPackageVersionCheck(pkg) {
+-	let version = "";
+-
+-	if ( access('/bin/opkg') ) {
+-		// <= v24.10
+-		let fd = popen('opkg list-installed ' + shellquote(pkg) + ' 2>/dev/null');
+-		if (fd) {
+-			const re = regexp('^' + pkg + ' - (.+)$', 's');
+-			const m = match(fd.read('all'), re);
+-			version = m?.[1];
+-
+-			fd.close();
+-		}
+-	}
+-	else if ( access('/usr/bin/apk') ) {
+-		// > v24.10
+-		let fd = popen('apk list -I ' + shellquote(pkg) + ' 2>/dev/null');
+-		if (fd) {
+-			const re = regexp('^' + pkg + '-(.+)$', 's');
+-			const m = match(fd.read('all'), re);
+-			version = m?.[1];
+-
+-			fd.close();
+-		}
+-	}
+-	return version;
+-}
+-
+ const methods = {
+ 	getVersion: {
+ 		call: function(request) {
+@@ -206,130 +178,7 @@ const methods = {
+ 
+ 	getFeatures: {
+ 		call: function() {
+-			let result = {
+-				firewall:   access('/sbin/fw3') == true,
+-				firewall4:  access('/sbin/fw4') == true,
+-				opkg:       access('/bin/opkg') == true,
+-				bonding:    access('/sys/module/bonding'),
+-				mii_tool:   access('/usr/sbin/mii-tool'),
+-				offloading: access('/sys/module/xt_FLOWOFFLOAD/refcnt') == true || access('/sys/module/nft_flow_offload/refcnt') == true,
+-				br2684ctl:  access('/usr/sbin/br2684ctl') == true,
+-				swconfig:   access('/sbin/swconfig') == true,
+-				zram:       access('/sys/class/zram-control') == true,
+-				sysntpd:    readlink('/usr/sbin/ntpd') != null,
+-				ipv6:       access('/proc/net/ipv6_route') == true,
+-				dropbear:   access('/usr/sbin/dropbear') == true,
+-				cabundle:   access('/etc/ssl/certs/ca-certificates.crt') == true,
+-				relayd:     access('/usr/sbin/relayd') == true,
+-				apk:        access('/usr/bin/apk') == true,
+-				wifi:       access('/sbin/wifi') == true,
+-				vrf:        access('/sys/module/vrf/refcnt') == true, // vrf.ko is loaded
+-				netifd_vrf: false,
+-				mptcp:      access('/proc/sys/net/mptcp/enabled'),
+-			};
+-
+-			const wifi_features = [ 
+-				'11ac',
+-				'11ax',
+-				'11be',
+-				'11r',
+-				'acs',
+-				'eap',
+-				'mesh',
+-				'ocv',
+-				'owe',
+-				'sae',
+-				'suiteb192',
+-				'wep',
+-				'wps',
+-			];
+-
+-			if (access('/usr/sbin/hostapd')) {
+-				result.hostapd = { cli: access('/usr/sbin/hostapd_cli') == true };
+-
+-				for (let feature in wifi_features)
+-					result.hostapd[feature] = system(`/usr/sbin/hostapd -v${feature} >/dev/null 2>/dev/null`) == 0;
+-			}
+-
+-			if (access('/usr/sbin/wpa_supplicant')) {
+-				result.wpasupplicant = { cli: access('/usr/sbin/wpa_cli') == true };
+-
+-				for (let feature in wifi_features)
+-					result.wpasupplicant[feature] = system(`/usr/sbin/wpa_supplicant -v${feature} >/dev/null 2>/dev/null`) == 0;
+-			}
+-
+-			let fd = popen('dnsmasq --version 2>/dev/null');
+-
+-			if (fd) {
+-				for (let line = fd.read('line'); length(line); line = fd.read('line')) {
+-					const m = match(line, /^Compile time options: (.+)\n$/);
+-
+-					for (let opt in split(m?.[1], ' ')) {
+-						let f = replace(opt, 'no-', '', 1);
+-
+-						result.dnsmasq ??= {};
+-						result.dnsmasq[lc(f)] = (f == opt);
+-					}
+-				}
+-
+-				fd.close();
+-			}
+-
+-			fd = popen('odhcpd -h 2>/dev/null');
+-
+-			if (fd) {
+-				for (let line = fd.read('line'); length(line); line = fd.read('line')) {
+-					result.odhcpd ??= {};
+-
+-					const m = match(line, /^Features: (.+)\n$/);
+-
+-					for (let opt in split(m?.[1], ' ')) {
+-						let f = replace(opt, 'no-', '', 1);
+-						result.odhcpd[lc(f)] = (f == opt);
+-					}
+-				}
+-
+-				fd.close();
+-			}
+-
+-			// This check can be removed after v25 release
+-			result.netifd_vrf = match(callPackageVersionCheck('netifd'), /^20[0-9][0-9]/s)?.[0] >= 2025;
+-
+-			fd = popen('ipset --help 2>/dev/null');
+-
+-			if (fd) {
+-				for (let line = fd.read('line'), flag = false; length(line); line = fd.read('line')) {
+-					if (line == 'Supported set types:\n') {
+-						flag = true;
+-					}
+-					else if (flag) {
+-						const m = match(line, /^ +([\w:,]+)\t+([0-9]+)\t/);
+-
+-						if (m) {
+-							result.ipset ??= {};
+-							result.ipset[m[1]] ??= +m[2];
+-						}
+-					}
+-				}
+-
+-				fd.close();
+-			}
+-
+-			result.ufpd = false;
+-			if (access('/usr/sbin/ufpd')) {
+-				result.ufpd = system(`/etc/init.d/ufp running >/dev/null 2>/dev/null`) == 0
+-			}
+-
+-			result.batctl_json = false;
+-			if (access('/usr/sbin/batctl')) {
+-				let p = popen(`/usr/sbin/batctl -h 2>&1`);
+-				if (p) {
+-					result.batctl_json = index(p.read('all'), 'mesh_json') != -1;
+-					p.close();
+-				}
+-			}
+-
+-			return result;
++			return require('luci.features').features();
+ 		}
+ 	},
+ 
+diff --git a/modules/luci-base/src/lib/luci.c b/modules/luci-base/src/lib/luci.c
+index e6860e7..f070bbf 100644
+--- a/modules/luci-base/src/lib/luci.c
++++ b/modules/luci-base/src/lib/luci.c
+@@ -24,8 +24,12 @@
+ #include <unistd.h>
+ #include <signal.h>
+ #include <errno.h>
++#include <dirent.h>
++#include <stdio.h>
++#include <limits.h>
+ 
+ #include <sys/types.h>
++#include <sys/stat.h>
+ #include <sys/utsname.h>
+ #include <sys/sysinfo.h>
+ #include <sys/statvfs.h>
+@@ -153,6 +157,68 @@ uc_luci_hash(uc_vm_t *vm, size_t nargs) {
+ 	                               init ? ucv_uint64_get(init) : ucv_string_length(key)));
+ }
+ 
++/*
++ * One number for the state of many files: it changes when any of them is
++ * added, removed, replaced or written. A directory stands for the files in
++ * it, but not for those in its subdirectories.
++ */
++static void
++uc_luci_filestamp_add(const char *name, const struct stat *st, uint32_t *stamp) {
++	char buf[NAME_MAX + 80];
++	int len;
++
++	len = snprintf(buf, sizeof(buf), "%s|%llx|%llx|%lx|%llx", name,
++		(unsigned long long)st->st_ino, (unsigned long long)st->st_mtime,
++		st->st_mtim.tv_nsec, (unsigned long long)st->st_size);
++
++	if (len >= (int)sizeof(buf))
++		len = sizeof(buf) - 1;
++
++	/* a sum, since directories have no fixed order */
++	*stamp += sfh_hash(buf, len, len);
++}
++
++static uc_value_t *
++uc_luci_filestamp(uc_vm_t *vm, size_t nargs) {
++	uint32_t stamp = 0x1b756362;
++	uc_value_t *arg;
++	struct dirent *e;
++	const char *path;
++	struct stat st;
++	size_t i;
++	DIR *d;
++
++	for (i = 0; i < nargs; i++) {
++		arg = uc_fn_arg(i);
++
++		if (ucv_type(arg) != UC_STRING)
++			continue;
++
++		path = ucv_string_get(arg);
++
++		if (stat(path, &st))
++			continue;
++
++		if (!S_ISDIR(st.st_mode)) {
++			uc_luci_filestamp_add(path, &st, &stamp);
++			continue;
++		}
++
++		d = opendir(path);
++
++		if (!d)
++			continue;
++
++		while ((e = readdir(d)) != NULL)
++			if (!fstatat(dirfd(d), e->d_name, &st, 0) && !S_ISDIR(st.st_mode))
++				uc_luci_filestamp_add(e->d_name, &st, &stamp);
++
++		closedir(d);
++	}
++
++	return ucv_uint64_new(stamp);
++}
++
+ 
+ /* user functions */
+ 
+@@ -361,6 +427,7 @@ static const uc_function_list_t luci_fns[] = {
+ 	{ "translate",			uc_luci_translate },
+ 	{ "ntranslate",			uc_luci_ntranslate },
+ 	{ "hash",				uc_luci_hash },
++	{ "filestamp",			uc_luci_filestamp },
+ 
+ 	{ "getspnam",			uc_luci_getspnam },
+ 	{ "getpwnam",			uc_luci_getpwnam },
+diff --git a/modules/luci-base/ucode/features.uc b/modules/luci-base/ucode/features.uc
+new file mode 100644
+index 0000000..b8ffcb3
+--- /dev/null
++++ b/modules/luci-base/ucode/features.uc
+@@ -0,0 +1,259 @@
++// Licensed to the public under the Apache License 2.0.
++
++import { access, open, popen, readfile, readlink, rename, stat } from 'fs';
++import { filestamp } from 'luci.core';
++
++/*
++ * What the programs on this system can do. Asking them starts some 30
++ * processes, which takes 0.6 s on a slow router, and the answer only changes
++ * with the programs. It is kept in this file until a package or one of the
++ * programs changes, unless a program gave no answer (no memory to start it,
++ * say): then it is asked again next time, and the list says that it is
++ * incomplete, so that a browser does not keep it either. The rest of the
++ * features is cheap and always looked up.
++ */
++const cachefile = '/tmp/luci-features.json';
++
++const programs = [
++	'/lib/apk/db/installed', '/usr/lib/opkg/status',
++	'/usr/sbin/hostapd', '/usr/sbin/hostapd_cli', '/usr/sbin/wpa_supplicant', '/usr/sbin/wpa_cli',
++	'/usr/sbin/dnsmasq', '/usr/sbin/odhcpd', '/usr/sbin/ipset', '/sbin/netifd', '/usr/sbin/batctl'
++];
++
++const wifi_features = [
++	'11ac',
++	'11ax',
++	'11be',
++	'11r',
++	'acs',
++	'eap',
++	'mesh',
++	'ocv',
++	'owe',
++	'sae',
++	'suiteb192',
++	'wep',
++	'wps',
++];
++
++function shellquote(s) {
++	return `'${replace(s, "'", "'\\''")}'`;
++}
++
++function callPackageVersionCheck(pkg) {
++	let version = "";
++
++	if ( access('/bin/opkg') ) {
++		// <= v24.10
++		let fd = popen('opkg list-installed ' + shellquote(pkg) + ' 2>/dev/null');
++		if (fd) {
++			const re = regexp('^' + pkg + ' - (.+)$', 's');
++			const m = match(fd.read('all'), re);
++			version = m?.[1];
++
++			fd.close();
++		}
++	}
++	else if ( access('/usr/bin/apk') ) {
++		// > v24.10
++		let fd = popen('apk list -I ' + shellquote(pkg) + ' 2>/dev/null');
++		if (fd) {
++			const re = regexp('^' + pkg + '-(.+)$', 's');
++			const m = match(fd.read('all'), re);
++			version = m?.[1];
++
++			fd.close();
++		}
++	}
++	return version;
++}
++
++/*
++ * hostapd and wpa_supplicant answer one question per start, with 0 for yes and
++ * 1 for no: ask four at a time. Any other end is no answer.
++ */
++function wifi_program_features(program, cli, unanswered) {
++	let result = { cli: access(cli) == true };
++	let fd = popen(`
++		i=0
++		while [ $i -lt 4 ]; do
++			n=0
++			for f in ${join(' ', wifi_features)}; do
++				if [ $((n % 4)) -eq $i ]; then
++					${program} -v$f >/dev/null 2>/dev/null
++					case $? in 0) echo $f 1;; 1) echo $f 0;; esac
++				fi
++				n=$((n + 1))
++			done &
++			i=$((i + 1))
++		done
++		wait`);
++	let answers = split(fd?.read?.('all') ?? '', '\n');
++
++	fd?.close?.();
++
++	for (let feature in wifi_features) {
++		result[feature] = (`${feature} 1` in answers);
++
++		if (!result[feature] && !(`${feature} 0` in answers))
++			push(unanswered, program);
++	}
++
++	return result;
++}
++
++/* names the programs that are there but gave no answer in the list 'unanswered' */
++function ask_programs(unanswered) {
++	let result = {};
++
++	if (access('/usr/sbin/hostapd'))
++		result.hostapd = wifi_program_features('/usr/sbin/hostapd', '/usr/sbin/hostapd_cli', unanswered);
++
++	if (access('/usr/sbin/wpa_supplicant'))
++		result.wpasupplicant = wifi_program_features('/usr/sbin/wpa_supplicant', '/usr/sbin/wpa_cli', unanswered);
++
++	let fd = popen('dnsmasq --version 2>/dev/null');
++
++	if (fd) {
++		for (let line = fd.read('line'); length(line); line = fd.read('line')) {
++			const m = match(line, /^Compile time options: (.+)\n$/);
++
++			for (let opt in split(m?.[1], ' ')) {
++				let f = replace(opt, 'no-', '', 1);
++
++				result.dnsmasq ??= {};
++				result.dnsmasq[lc(f)] = (f == opt);
++			}
++		}
++
++		fd.close();
++	}
++
++	fd = popen('odhcpd -h 2>/dev/null');
++
++	if (fd) {
++		for (let line = fd.read('line'); length(line); line = fd.read('line')) {
++			result.odhcpd ??= {};
++
++			const m = match(line, /^Features: (.+)\n$/);
++
++			for (let opt in split(m?.[1], ' ')) {
++				let f = replace(opt, 'no-', '', 1);
++				result.odhcpd[lc(f)] = (f == opt);
++			}
++		}
++
++		fd.close();
++	}
++
++	// This check can be removed after v25 release
++	const netifd = callPackageVersionCheck('netifd');
++
++	result.netifd_vrf = match(netifd, /^20[0-9][0-9]/s)?.[0] >= 2025;
++
++	if (!length(netifd) && access('/sbin/netifd'))
++		push(unanswered, 'netifd');
++
++	fd = popen('ipset --help 2>/dev/null');
++
++	if (fd) {
++		for (let line = fd.read('line'), flag = false; length(line); line = fd.read('line')) {
++			if (line == 'Supported set types:\n') {
++				flag = true;
++			}
++			else if (flag) {
++				const m = match(line, /^ +([\w:,]+)\t+([0-9]+)\t/);
++
++				if (m) {
++					result.ipset ??= {};
++					result.ipset[m[1]] ??= +m[2];
++				}
++			}
++		}
++
++		fd.close();
++	}
++
++	result.batctl_json = false;
++	if (access('/usr/sbin/batctl')) {
++		let p = popen(`/usr/sbin/batctl -h 2>&1`);
++		let help = p?.read?.('all');
++
++		p?.close?.();
++		result.batctl_json = index(help ?? '', 'mesh_json') >= 0;
++
++		if (!length(help))
++			push(unanswered, 'batctl');
++	}
++
++	/* these three name at least one feature when they answer */
++	for (let program in [ 'dnsmasq', 'odhcpd', 'ipset' ])
++		if (!length(result[program]) && access(`/usr/sbin/${program}`))
++			push(unanswered, program);
++
++	return result;
++}
++
++function read_cache(stamp) {
++	let st = stat(cachefile);
++
++	/* our own file only: anyone may write to /tmp */
++	if (st?.type != 'file' || st.uid != 0 || st.perm?.group_write || st.perm?.other_write)
++		return null;
++
++	let text = readfile(cachefile);
++
++	try {
++		return (substr(text, 0, 9) == `${stamp}\n`) ? json(substr(text, 9)) : null;
++	}
++	catch {
++		return null;
++	}
++}
++
++function features() {
++	const stamp = sprintf('%08x', filestamp(...programs));
++	let known = read_cache(stamp);
++	const unanswered = [];
++
++	if (!known) {
++		known = ask_programs(unanswered);
++
++		let tmpname = `${cachefile}.${join('', clock())}`;
++		let fd = length(unanswered) ? null : open(tmpname, 'w', 0600);
++
++		if (fd) {
++			fd.write(sprintf('%s\n%J', stamp, known));
++			fd.close();
++			rename(tmpname, cachefile);
++		}
++	}
++
++	return {
++		firewall:   access('/sbin/fw3') == true,
++		firewall4:  access('/sbin/fw4') == true,
++		opkg:       access('/bin/opkg') == true,
++		bonding:    access('/sys/module/bonding'),
++		mii_tool:   access('/usr/sbin/mii-tool'),
++		offloading: access('/sys/module/xt_FLOWOFFLOAD/refcnt') == true || access('/sys/module/nft_flow_offload/refcnt') == true,
++		br2684ctl:  access('/usr/sbin/br2684ctl') == true,
++		swconfig:   access('/sbin/swconfig') == true,
++		zram:       access('/sys/class/zram-control') == true,
++		sysntpd:    readlink('/usr/sbin/ntpd') != null,
++		ipv6:       access('/proc/net/ipv6_route') == true,
++		dropbear:   access('/usr/sbin/dropbear') == true,
++		cabundle:   access('/etc/ssl/certs/ca-certificates.crt') == true,
++		relayd:     access('/usr/sbin/relayd') == true,
++		apk:        access('/usr/bin/apk') == true,
++		wifi:       access('/sbin/wifi') == true,
++		vrf:        access('/sys/module/vrf/refcnt') == true, // vrf.ko is loaded
++		netifd_vrf: false,
++		mptcp:      access('/proc/sys/net/mptcp/enabled'),
++		...known,
++		ufpd:       access('/usr/sbin/ufpd') ? system(`/etc/init.d/ufp running >/dev/null 2>/dev/null`) == 0 : false,
++		...(length(unanswered) ? { incomplete: true } : {})
++	};
++}
++
++// loaded with require(), by those pages only that need it
++return { features };
