@@ -1,5 +1,6 @@
 # G-2425G boot-slot flag record for shell scripts (sourced by the dead-man
-# switch, g2425g-bootcount, g2425g-voice and g2425g-fxs-test).
+# switch, g2425g-bootcount, g2425g-voice, g2425g-fxs-test and sysupgrade's
+# image check, openwrt-patches/0007 g2425g_check_slot).
 #
 #   g2425g_bf_load          read the record (again on every call); non-zero
 #                           if it cannot be read
@@ -19,6 +20,8 @@
 #   deadman    unknown -> armed (only commit=1 disarms it)
 #   bootcount  unknown -> never re-commits slot B
 #   voice      unknown -> boot not healthy, FXS stack not loaded
+#   sysupgrade unknown -> upgrade refused (bootflag trial-slot1 decides that;
+#              what is read here only picks the message)
 G2425G_BF=${G2425G_BF:-/usr/sbin/g2425g-bootflag}
 G2425G_BF_VALID_BE=16777216
 

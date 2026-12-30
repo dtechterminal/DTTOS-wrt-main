@@ -15,13 +15,16 @@
 # after it), so it also starts about SETTLE s after S99, on purpose.
 # Changing SETTLE needs the owner's sign-off: it gates both the fallback to
 # stock and the FXS load. BOOTCOUNT_SETTLE in the environment overrides it.
+# The waiting times that openwrt-patches/0007 g2425g_check_slot tells the user
+# ("about two minutes", "10 minutes") follow from SETTLE and the 300 s below.
 #
 # After a sysupgrade the new system boots as a one-shot trial (commit = 0)
 # with /etc/g2425g-commit-pending restored from the upgrade's config; once
-# healthy it commits slot B again. Without that marker (e.g. a trial boot
-# started from stock) it only clears the counter. An unreadable flag record
-# never re-commits (/lib/g2425g/bootflag.sh); it only tries to clear the
-# counter, which bootflag itself refuses on a bad record.
+# healthy it commits slot B again. Until then another sysupgrade is refused
+# (openwrt-patches/0007 g2425g_check_slot). Without that marker (e.g. a
+# trial boot started from stock) it only clears the counter. An unreadable
+# flag record never re-commits (/lib/g2425g/bootflag.sh); it only tries to
+# clear the counter, which bootflag itself refuses on a bad record.
 #
 # Trial-state files (names spelled out in each user; the full list with
 # all readers is in /sbin/g2425g-deadman):
@@ -29,7 +32,7 @@
 #   /tmp/g2425g-boot-healthy    written here; read by g2425g-voice
 #   /tmp/g2425g-bootcount-gave-up  written here when the boot never got
 #                               healthy; read by g2425g-voice (status text,
-#                               slower polling)
+#                               slower polling) and sysupgrade's image check
 #   /tmp/deadman.pid            read here to stop the trial's dead-man
 
 START=99

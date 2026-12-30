@@ -1,0 +1,31 @@
+diff --git a/modules/luci-mod-system/htdocs/luci-static/resources/view/system/flash.js b/modules/luci-mod-system/htdocs/luci-static/resources/view/system/flash.js
+index 0b2adcd..5e190ce 100644
+--- a/modules/luci-mod-system/htdocs/luci-static/resources/view/system/flash.js
++++ b/modules/luci-mod-system/htdocs/luci-static/resources/view/system/flash.js
+@@ -236,6 +236,8 @@ return view.extend({
+ 				    is_forceable = res[1].forceable,
+ 				    allow_backup = res[1].allow_backup,
+ 				    is_too_big = (storage_size > 0 && res[0].size > storage_size),
++				    /* sysupgrade says why (below), and would refuse again */
++				    is_refused = (!is_valid && !is_forceable && res[2].code != 0 && res[2].stderr),
+ 				    body = [];
+ 
+ 				body.push(E('p', _("The flash image was uploaded. Below is the checksum and file size listed, compare them with the original file to ensure data integrity. <br /> Click 'Continue' below to start the flash procedure.")));
+@@ -257,7 +259,7 @@ return view.extend({
+ 						_('It appears that you are trying to flash an image that does not fit into the flash memory, please verify the image file!')
+ 					]));
+ 
+-				if (!is_valid)
++				if (!is_valid && !is_refused)
+ 					body.push(E('p', { 'class': 'alert-message' }, [
+ 						res[2].stderr ? res[2].stderr : '',
+ 						res[2].stderr ? E('br') : '',
+@@ -306,6 +308,8 @@ return view.extend({
+ 					cntbtn.disabled = true;
+ 				};
+ 
++				if (is_refused)
++					cntbtn.disabled = true;
+ 
+ 				body.push(E('div', { 'class': 'right' }, [
+ 					E('button', {

@@ -11,21 +11,27 @@ untouched) and updates the UBI rootfs with the generic NAND code. The new
 system commits slot B again once healthy; any failure ends in stock after
 one reset.
 
+Arming the trial needs a committed slot B, so an upgrade during a trial is
+refused. The image check asks g2425g-bootflag about it (its dry run), before
+sysupgrade stops anything: found only in stage 2, the refusal restarted the
+router into stock, which writes its own firmware over slot B.
+
 image1 is now writable. The HDR2 version string carries the OpenWrt
 revision so each build is identifiable in flash.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 ---
- .../econet/base-files/lib/upgrade/platform.sh | 69 +++++++++++++++++++
- .../linux/econet/dts/en7528_nokia_g-2425g.dts |  4 +-
- target/linux/econet/image/en7528.mk           |  1 -
- 3 files changed, 71 insertions(+), 3 deletions(-)
+ .../econet/base-files/lib/upgrade/platform.sh | 102 ++++++++++++++++++
+ .../linux/econet/dts/en7528_nokia_g-2425g.dts |   4 +-
+ target/linux/econet/image/en7528.mk           |   1 -
+ 3 files changed, 104 insertions(+), 3 deletions(-)
 
 diff --git a/target/linux/econet/base-files/lib/upgrade/platform.sh b/target/linux/econet/base-files/lib/upgrade/platform.sh
-index 19c0072e..bbe5cf35 100644
+index 19c0072e..88e4b3cc 100644
 --- a/target/linux/econet/base-files/lib/upgrade/platform.sh
 +++ b/target/linux/econet/base-files/lib/upgrade/platform.sh
-@@ -1,3 +1,56 @@
+@@ -1,3 +1,88 @@
 +# Nokia G-2425G: tools for the slot-B upgrade, needed in the stage-2 ramfs
 +[ -x /usr/sbin/g2425g-kernelwrite ] &&
 +	RAMFS_COPY_BIN="/usr/sbin/g2425g-kernelwrite /usr/sbin/g2425g-bootflag"
@@ -34,6 +40,7 @@ index 19c0072e..bbe5cf35 100644
 +# bootram trailer in the first 7 MiB, OpenWrt's UBI ("ubi") behind it. Stock
 +# stays in slot A ("linux") as the fallback.
 +#
++# 0. platform_check_image: g2425g_check_slot asked whether step 2 will work
 +# 1. validate everything (g2425g-kernelwrite dry run)
 +# 2. arm a one-shot trial of slot B (commit -> 0): any failure from here on
 +#    ends in stock after one reset instead of a broken default
@@ -79,10 +86,41 @@ index 19c0072e..bbe5cf35 100644
 +	nand_do_upgrade "$tar_file"
 +}
 +
++# Nokia G-2425G: may slot B be rewritten now? Step 2 above refuses unless slot B
++# is committed and running, but by then sysupgrade has stopped everything: on a
++# trial the router restarts into stock, which writes its own firmware over slot
++# B. So ask the same tool early. Without --write it only reads the two flag
++# records. Its answer alone decides; the rest finds the words for it.
++#
++# 74: "sysupgrade -F" cannot force it, as step 2 would still refuse.
++# The web UI's updater shows the last 300 characters of what sysupgrade says,
++# so each text stays below 270.
++g2425g_check_slot() {
++	local out why state
++
++	out="$(/usr/sbin/g2425g-bootflag trial-slot1 2>&1)" && return 0
++
++	# 011: slot B runs as a one-time trial, the next start is stock
++	state="$(exec 2>/dev/null; . /lib/g2425g/bootflag.sh; g2425g_bf_load
++		echo "$(g2425g_bf_get commit)$(g2425g_bf_get active)$(g2425g_bf_get records_match)")"
++
++	if [ "$state" != 011 ]; then
++		why="$(echo "$out" | sed -n -E 's/^(precondition|refuse|error): //p' | head -n 1)"
++		echo "The boot flags do not allow an upgrade (${why:-no answer from g2425g-bootflag}). Nothing was changed. Try again in a minute. If it stays, ask for help before you restart the router, with the output of: g2425g-bootflag show"
++	elif [ -e /tmp/g2425g-bootcount-gave-up ]; then
++		echo "OpenWrt did not start properly (no SSH or no LAN address): the next restart ends in the Nokia firmware and no upgrade is possible. Nothing was changed. Repair it, run /etc/init.d/g2425g-bootcount restart and wait two minutes, or install again from the Nokia firmware."
++	elif [ -e /etc/g2425g-commit-pending ]; then
++		echo "This router is still testing the firmware of its last upgrade, and another upgrade now would end in the Nokia firmware. Nothing was changed. Wait about two minutes and try again. If it still says this after 10 minutes, run: logread -e bootcount"
++	else
++		echo "OpenWrt is not kept on this router yet: it runs as a trial, and an upgrade now would end in the Nokia firmware. Nothing was changed. Click Keep OpenWrt in the web UI (Settings > System > Firmware), then try again."
++	fi
++	return 74
++}
++
  platform_check_image() {
  	local board=$(board_name)
  
-@@ -9,6 +62,19 @@ platform_check_image() {
+@@ -9,6 +94,20 @@ platform_check_image() {
  	jiofiber,jcow414)
  		return 0
  		;;
@@ -97,12 +135,13 @@ index 19c0072e..bbe5cf35 100644
 +			echo "g2425g-kernelwrite missing: cannot write slot B"
 +			return 1
 +		}
-+		return 0
++		g2425g_check_slot
++		return
 +		;;
  	esac
  
  	return 1
-@@ -26,5 +92,8 @@ platform_do_upgrade() {
+@@ -26,5 +125,8 @@ platform_do_upgrade() {
  		CI_KERNPART="tclinux_kernel"
  		nand_do_upgrade "$1"
  		;;
