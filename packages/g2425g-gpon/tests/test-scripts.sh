@@ -254,6 +254,8 @@ if [ -z "$record" ]; then
 	wop bridge-vlan 0 "network.wan.device='br-wan'" "network.cfg0a.ports='lan4' 'pon0.100'"
 	wop bridge-shared-port 0 "network.wan.device='br-wan'" "network.cfg09.name='lan1.100'" "network.cfg0a.ports='lan1.100' 'pon0.100'"
 	wop bridge-pon 0 "network.wan.device='br-wan'" "network.cfg0a.ports='pon0' 'lan4'"
+	# passthrough (g2425g.voice wan_passthrough): dials on the fibre VLAN
+	wop passthrough 0 "network.wan=interface" "network.wan.proto='pppoept'" "network.wan.device='pon0.100'" "network.wan.downstream='lan1.100'"
 	wop bridge-lan 1 "network.cfg01.ports='lan1' 'lan2'" "network.wan.device='br-wan'" "network.cfg0a.ports='lan4' 'pon00'"
 fi
 

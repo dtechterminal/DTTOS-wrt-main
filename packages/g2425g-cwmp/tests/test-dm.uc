@@ -299,6 +299,24 @@ ok(u['g2425g-cwmp'].igd_1_1_ppp_1?.username == 'user@isp.example.invalid', 'brid
 ok(u.network.iptv?.device == 'pon0.200' && u.igmpproxy.up.network == 'iptv', 'bridge mode: the IPTV VLAN on the fibre');
 ok(index(text(`${ROOT}/commands.log`), '--wan-watch') < 0, 'bridge mode: no WAN watch (the WAN did not change)');
 
+/* passthrough (voice.wan_passthrough): the same */
+reset(false);
+{
+	let fx = uci();
+
+	fx.network.wan = { '.type': 'interface', '.index': 3, proto: 'pppoept', device: 'pon0.100', downstream: 'lan1.100', username: 'own@example.net', password: 'own-fake' };
+	fs.writefile(`${ROOT}/uci.json`, sprintf('%J', fx));
+
+	let was = sprintf('%J', uci().network.wan);
+
+	r = dm([ ...MIXED, { command: 'apply', class: 'service' } ]);
+	u = uci();
+	ok(sprintf('%J', u.network.wan) == was && u.network.isp_vlan_100 == null, `passthrough: network.wan untouched (${sprintf('%J', u.network.wan)})`);
+}
+ok(u['g2425g-cwmp'].igd_1_1_ppp_1?.username == 'user@isp.example.invalid', 'passthrough: the ISP\'s login is still stored');
+ok(u.network.iptv?.device == 'pon0.200', 'passthrough: the IPTV VLAN on the fibre');
+ok(index(text(`${ROOT}/commands.log`), '--wan-watch') < 0, 'passthrough: no WAN watch (the WAN did not change)');
+
 /* a vendor configuration file: only the wanted parameters */
 reset(false);
 system(`mkdir -p '${ROOT}/tmp/g2425g-cwmp-dl'`);
@@ -452,6 +470,12 @@ for (let f in [ `${ROOT}/syslog.log`, `${ROOT}/var/run/g2425g-cwmp/pushed.log` ]
 	before = sprintf('%J', uci());
 	dm([], `--preconfig '${PCF}'`);
 	ok(sprintf('%J', uci()) == before, 'preconfig: WAN on eth0: nothing changed');
+
+	/* passthrough is on the fibre, but its login is the owner's */
+	pc_setup({ proto: 'pppoept', device: 'pon0.100', downstream: 'lan1.100', username: 'owner@isp.example.invalid', password: 'owner-fake' });
+	before = sprintf('%J', uci());
+	dm([], `--preconfig '${PCF}'`);
+	ok(sprintf('%J', uci()) == before, 'preconfig: passthrough: nothing changed');
 
 	/* not a pre-configuration file; the switch off */
 	pc_setup({ proto: 'dhcp', device: 'pon0' });

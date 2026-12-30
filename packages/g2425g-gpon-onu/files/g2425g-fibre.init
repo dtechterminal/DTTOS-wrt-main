@@ -9,7 +9,8 @@ USE_PROCD=1
 # GPON_NETDEV, the fibre port (package g2425g-gpon's include)
 GPON_SH=/lib/g2425g/gpon.sh
 
-# any interface on the fibre port (pon0 or a VLAN on it), whatever its name,
+# any interface on the fibre port (pon0 or a VLAN on it), whatever its name
+# and protocol (passthrough, g2425g.voice wan_passthrough(), dials there),
 # or a bridge with a port on it (the WAN's bridge mode, g2425g.voice
 # wan_bridge(): a router behind a LAN port dials the Internet itself)
 wan_on_pon() {

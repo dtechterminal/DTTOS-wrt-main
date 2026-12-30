@@ -12,8 +12,9 @@
 // two parallel copies of the WAN. Rules:
 //   - nothing happens unless network.wan is already on pon0 (the owner
 //     chose the fibre port in Settings > Internet), or in bridge mode with
-//     a bridge port on pon0 (g2425g.voice wan_bridge): then network.wan
-//     itself is never written, only the voice and IPTV VLANs;
+//     a bridge port on pon0 (g2425g.voice wan_bridge), or in passthrough
+//     mode on pon0 (wan_passthrough): then network.wan itself is never
+//     written, only the voice and IPTV VLANs;
 //   - nothing happens while the ACS provisions the WAN (g2425g-cwmp in
 //     provision/full mode with isp_conn sections): TR-069 wins;
 //   - the PPPoE user name and password are never touched (OMCI does not
@@ -170,11 +171,12 @@ let devs = [];
 c.foreach('network', 'device', (d) => { push(devs, d); });
 
 /* a WAN in bridge mode (g2425g.voice wan_bridge) counts as on the fibre
- * when the bridge has a port on it; plan_isp then leaves network.wan alone */
+ * when the bridge has a port on it, one in passthrough (wan_passthrough)
+ * when it dials there; plan_isp then leaves network.wan alone */
 let ip = cwmp.isp_port(w, devs);
 
 if (ip.port != cwmp.PON) {
-	note(ip.bridge ? `network.wan is in bridge mode (${ip.bridge.device}) without a port on the fibre (${cwmp.PON}): OMCI service recorded, not applied`
+	note(ip.bridge ? `network.wan is in ${cwmp.wan_mode_text(ip.bridge)} without a port on the fibre (${cwmp.PON}): OMCI service recorded, not applied`
 		: `network.wan is not on the fibre port (${cwmp.PON}): OMCI service recorded, not applied`);
 	finish();
 }

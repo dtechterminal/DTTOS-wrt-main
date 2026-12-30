@@ -613,6 +613,31 @@ for (let all in [ false, true ]) {
 	ok(p.network.iptv == null && p.network.wan == null, 'plan: bridge mode: no interface on a bridge port');
 	p = P({ conns: { igd_1_3_ip_1: { kind: 'ip', services: 'IPTV', vlan: '100' } } }, { port: 'pon0', wan: bw, bridge: cwmp.isp_port(bw, bdev([ 'lan4', 'pon0.100' ])).bridge });
 	ok(p.network.iptv == null && length(filter(p.notes, (n) => index(n, '"wan"') >= 0)) == 1, 'plan: bridge mode: the bridge\'s ports are in use by "wan"');
+
+	/* passthrough (voice.wan_passthrough): the same, with its own words */
+	let pt = { proto: 'pppoept', device: 'pon0.100', downstream: 'lan1.100', username: 'u', password: 'p' };
+	let has = (p, t) => length(filter(p.notes, (n) => index(n, t) >= 0));
+
+	ip = cwmp.isp_port(pt, []);
+	ok(ip.port == 'pon0' && ip.bridge?.downstream == 'lan1.100', 'isp_port: passthrough is on the fibre and the owner\'s');
+	ok(cwmp.wan_mode_text(ip.bridge) == 'passthrough mode (lan1.100)' && cwmp.wan_mode_text({ device: 'br-wan', ports: [] }) == 'bridge mode (br-wan)', 'wan_mode_text');
+	ok(cwmp.isp_port({ ...pt, device: 'eth0.100' }, []).port == null, 'isp_port: passthrough on another port is not on the fibre');
+	ok(cwmp.isp_port({ ...pt, downstream: null }, []).bridge != null, 'isp_port: passthrough without a LAN port is still protected');
+
+	let T = (st) => P(st, { port: ip.port, wan: pt, bridge: ip.bridge });
+
+	p = T({ cdevs: cd, conns: { igd_1_1_ppp_1: ppp, igd_1_3_ip_1: { kind: 'ip', services: 'VOIP', vlan: '500' } } });
+	ok(p.network.wan == null && !p.wan && p.network.isp_vlan_100 == null && p.network.voip?.device == 'pon0.500' && 'voip' in p.zone_join,
+	   'plan: passthrough: the WAN stays as it is, the voice VLAN is set up');
+	ok(has(p, 'passthrough mode (lan1.100)') == 1 && has(p, 'bridge') == 0, `plan: passthrough: the note names the mode (${sprintf('%J', p.notes)})`);
+	p = T({ conns: { igd_1_1_ppp_1: { ...ppp, vlan: '200' } } });
+	ok(p.network.wan == null, 'plan: passthrough: another Internet VLAN from the ISP is not applied');
+	p = T({ conns: { igd_1_1_ppp_1: ppp, igd_1_3_ip_1: { kind: 'ip', services: 'VOIP', vlan: '100' } } });
+	ok(p.network.voip == null && has(p, 'shares the WAN') == 1, 'plan: passthrough: its VLAN counts as the Internet VLAN');
+	p = T({ conns: { igd_1_2_ip_1: { kind: 'ip', services: 'IPTV', vlan: '100' } } });
+	ok(p.network.iptv == null && p.network.wan == null, 'plan: passthrough: no second interface on its fibre VLAN');
+	p = T({ cdevs: cd, conns: { igd_1_1_ppp_1: { ...ppp, services: 'INTERNET_IPTV' } } });
+	ok(p.igmpproxy == null && has(p, 'not forwarded in passthrough') == 1, 'plan: passthrough: no IGMP proxy on the Internet VLAN');
 }
 
 /* vendor configuration files */

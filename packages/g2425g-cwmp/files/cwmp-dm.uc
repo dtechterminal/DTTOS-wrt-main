@@ -432,9 +432,13 @@ function wan_info() {
 		let vm = match(w.device ?? '', /\.([0-9]+)$/);
 
 		conn?.disconnect();
+
+		/* passthrough dials PPPoE too: the ACS sees a PPPoE connection */
+		let proto = voice.wan_passthrough(w) ? 'pppoe' : (w.proto ?? '');
+
 		v = {
-			proto: w.proto ?? '',
-			username: (w.proto == 'pppoe') ? (w.username ?? '') : '',
+			proto,
+			username: (proto == 'pppoe') ? (w.username ?? '') : '',
 			up: st?.up == true,
 			ipaddr: st?.['ipv4-address']?.[0]?.address ?? '',
 			dns: st?.['dns-server'] ?? [],
@@ -859,7 +863,8 @@ function apply_isp() {
 	need('firewall');
 
 	let w = sect('network', 'wan');
-	/* bridge mode (g2425g.voice wan_bridge): plan_isp leaves network.wan alone */
+	/* bridge mode and passthrough (g2425g.voice wan_bridge,
+	 * wan_passthrough): plan_isp leaves network.wan alone */
 	let ip = cwmp.isp_port(w, uci_devices());
 	let used = {};
 
@@ -1140,10 +1145,13 @@ function preconfig(files, reload) {
 	 * is on the fibre port (as for omci-apply and g2425g-fibre) */
 	let w = sect('network', 'wan') ?? {};
 
-	if (cwmp.wan_port(w) != cwmp.PON) {
-		/* bridge mode (g2425g.voice wan_bridge) too: the file's WAN login
-		 * and its wait for the customer's are for a router that dials */
-		logmsg(cwmp.isp_port(w, uci_devices()).bridge ? 'ISP pre-configuration: network.wan is in bridge mode: not used'
+	/* bridge mode and passthrough (g2425g.voice wan_bridge,
+	 * wan_passthrough) too: the file's WAN login and its wait for the
+	 * customer's are for a router whose WAN the ISP may set up */
+	let br = cwmp.isp_port(w, uci_devices()).bridge;
+
+	if (br || cwmp.wan_port(w) != cwmp.PON) {
+		logmsg(br ? `ISP pre-configuration: network.wan is in ${cwmp.wan_mode_text(br)}: not used`
 			: `ISP pre-configuration: network.wan is not on the fibre port (${cwmp.PON}): not used`);
 		return 0;
 	}
