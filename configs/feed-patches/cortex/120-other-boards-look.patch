@@ -1,16 +1,16 @@
 diff --git a/.github/workflows/test.yml b/.github/workflows/test.yml
-index 705e8da..4e8ce1b 100644
+index 3812ee6..bd458fe 100644
 --- a/.github/workflows/test.yml
 +++ b/.github/workflows/test.yml
 @@ -84,9 +84,9 @@ jobs:
              echo "::group::$t"; sh "$t"; echo "::endgroup::"
            done
  
--      - name: luci-app-cortex (brand, vlan, wan, ssot, data, voice, vpn, health, hw)
-+      - name: luci-app-cortex (brand, slot, vlan, wan, ssot, data, voice, vpn, health, hw)
+-      - name: luci-app-cortex (brand, vlan, wan, ssot, data, net, voice, vpn, health, hw)
++      - name: luci-app-cortex (brand, slot, vlan, wan, ssot, data, net, voice, vpn, health, hw)
          run: |
--          for t in block brand vlan wan ssot data voice vpn health hw relay; do
-+          for t in block brand slot vlan wan ssot data voice vpn health hw relay; do
+-          for t in block brand vlan wan ssot data net voice vpn health hw relay; do
++          for t in block brand slot vlan wan ssot data net voice vpn health hw relay; do
              echo "::group::$t"; sh "packages/luci-app-cortex/tests/$t/run.sh"; echo "::endgroup::"
            done
  
@@ -160,7 +160,7 @@ index 41c09de..7a2175e 100644
  	]);
  }
 diff --git a/packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-brand.uc b/packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-brand.uc
-index 400e9f5..b5bb64e 100644
+index 4940635..dd216c4 100644
 --- a/packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-brand.uc
 +++ b/packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-brand.uc
 @@ -13,7 +13,7 @@
@@ -265,15 +265,15 @@ index 0000000..c3d767c
 +	process.exit(failed ? 1 : 0);
 +})();
 diff --git a/packages/luci-theme-cortex/Makefile b/packages/luci-theme-cortex/Makefile
-index aadb4af..3c35f88 100644
+index 31fe94f..7a9fe27 100644
 --- a/packages/luci-theme-cortex/Makefile
 +++ b/packages/luci-theme-cortex/Makefile
 @@ -14,7 +14,7 @@ include $(TOPDIR)/rules.mk
  PKG_NAME:=luci-theme-cortex
  LUCI_NAME:=luci-theme-cortex
  PKG_VERSION:=1.0.0
--PKG_RELEASE:=5
-+PKG_RELEASE:=6
+-PKG_RELEASE:=6
++PKG_RELEASE:=7
  
  LUCI_TITLE:=Cortex theme
  LUCI_DESCRIPTION:=Card-based LuCI theme with a dark icon rail, section \
@@ -296,10 +296,10 @@ index 0000000..4a91c9d
 +<use href="#mark"/>
 +</svg>
 diff --git a/packages/luci-theme-cortex/htdocs/luci-static/resources/menu-cortex.js b/packages/luci-theme-cortex/htdocs/luci-static/resources/menu-cortex.js
-index 648cf99..e696d18 100644
+index 7c7f29d..12189f0 100644
 --- a/packages/luci-theme-cortex/htdocs/luci-static/resources/menu-cortex.js
 +++ b/packages/luci-theme-cortex/htdocs/luci-static/resources/menu-cortex.js
-@@ -112,9 +112,8 @@ function store(k, v) {
+@@ -122,9 +122,8 @@ function store(k, v) {
  /* the device section's heading: the board model without its vendor
     ("Nokia G-2425G" -> "G-2425G"), as 11.1 shows "UDM SE" */
  function modelName(m) {
@@ -312,20 +312,11 @@ index 648cf99..e696d18 100644
  const SETUP_SEEN = 'cortex.setup.checked';
  
 diff --git a/packages/luci-theme-cortex/ucode/template/themes/cortex/header.ut b/packages/luci-theme-cortex/ucode/template/themes/cortex/header.ut
-index a769306..c09cd8e 100644
+index 540c658..ffba155 100644
 --- a/packages/luci-theme-cortex/ucode/template/themes/cortex/header.ut
 +++ b/packages/luci-theme-cortex/ucode/template/themes/cortex/header.ut
-@@ -14,7 +14,7 @@
- 	const docroot = http.getenv('DOCUMENT_ROOT') || '/www';
- 	let cxsum = 0;
- 
--	for (let f in [ `${media}/cascade.css`, `${media}/icons.svg`, `${media}/logo.svg`, `${resource}/menu-cortex.js` ]) {
-+	for (let f in [ `${media}/cascade.css`, `${media}/icons.svg`, `${media}/logo.svg`, `${media}/logo-other.svg`, `${resource}/menu-cortex.js` ]) {
- 		const st = fs.stat(docroot + f);
- 		if (st) cxsum += st.mtime + st.size;
- 	}
-@@ -28,14 +28,18 @@
- 	const cxv = `${pkgs_update_time ?? 0}-${sprintf('%x', cxsum % 0xffffffff)}`;
+@@ -30,14 +30,18 @@
+ 	const cxv = `${pkgs_update_time ?? 0}-${sprintf('%x', filestamp(...map(cxassets, (p) => docroot + p)))}`;
  
  	/* Header logo: an uploaded one (Settings > System > Appearance) wins,
 -	   then the theme's shipped wordmark, then the built-in glyph tile. The
@@ -345,7 +336,7 @@ index a769306..c09cd8e 100644
  			const st = fs.stat(docroot + c[0]);
  
  			if (st?.type != 'file' || !st.size)
-@@ -66,6 +70,7 @@
+@@ -68,6 +72,7 @@
  	/* the login page (sysauth.ut) reads the logo through this object */
  	if (type(cx_out) == 'object') {
  		cx_out.brand = cxbrand;
@@ -353,7 +344,7 @@ index a769306..c09cd8e 100644
  		cx_out.v = cxv;
  	}
  
-@@ -302,6 +307,8 @@
+@@ -348,6 +353,8 @@
  		<link rel="stylesheet" href="{{ media }}/cascade.css?v={{ cxv }}">
  		{% if (cxfav?.type == 'file'): %}
  		<link rel="icon" href="{{ replace(media, /\/[^\/]*$/, '') }}/{{ cxcustom }}/favicon.svg?v={{ cxfav.mtime }}" sizes="any">
@@ -362,7 +353,7 @@ index a769306..c09cd8e 100644
  		{% else %}
  		<link rel="icon" href="{{ media }}/favicon.ico?v={{ cxv }}" sizes="16x16 32x32 48x48" type="image/x-icon">
  		{% endif %}
-@@ -323,7 +330,7 @@
+@@ -368,7 +375,7 @@
  			    in nokia.com's favicon; never a UniFi mark), then the app label: the brand wordmark (shipped
  			    Nokia logo or an upload) and the router's name. -#}
  			<a class="u-brand" href="{{ url('admin') }}" aria-label="{{ _('Dashboard') }}">
@@ -372,10 +363,10 @@ index a769306..c09cd8e 100644
  			<span class="u-appname" title="{{ striptags(boardinfo.model ?? '') }}">
  				{% if (cxbrand?.svg): %}
 diff --git a/packages/luci-theme-cortex/ucode/template/themes/cortex/sysauth.ut b/packages/luci-theme-cortex/ucode/template/themes/cortex/sysauth.ut
-index f59b625..daa5cd4 100644
+index cc17b1a..3906349 100644
 --- a/packages/luci-theme-cortex/ucode/template/themes/cortex/sysauth.ut
 +++ b/packages/luci-theme-cortex/ucode/template/themes/cortex/sysauth.ut
-@@ -19,7 +19,7 @@
+@@ -20,7 +20,7 @@
  		{% elif (cx.brand): %}
  		<img class="u-login-logo" src="{{ cx.brand.url }}" style="aspect-ratio:{{ cx.brand.r }}" alt="{{ _('Logo') }}">
  		{% else %}

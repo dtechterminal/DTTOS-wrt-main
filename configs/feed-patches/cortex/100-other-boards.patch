@@ -1,5 +1,5 @@
 diff --git a/packages/cortex-update/Makefile b/packages/cortex-update/Makefile
-index 039adc5..cf0276a 100644
+index cf0276a..a3ce37b 100644
 --- a/packages/cortex-update/Makefile
 +++ b/packages/cortex-update/Makefile
 @@ -18,7 +18,7 @@ include $(TOPDIR)/rules.mk
@@ -34,7 +34,7 @@ index 827b061..255dded 100644
  	    (rel.sig_url != null && !up.release_url_ok(rel.sig_url, repo, rel.tag, up.SIG, !!O['allow-http'])) ||
  	    (rel.installer_url != null && !up.release_url_ok(rel.installer_url, repo, rel.tag, up.INSTALLER, !!O['allow-http'])))
 diff --git a/packages/cortex-update/files/lib/cortex/update.uc b/packages/cortex-update/files/lib/cortex/update.uc
-index e67a089..52135d0 100644
+index 031c00b..bf3c1d7 100644
 --- a/packages/cortex-update/files/lib/cortex/update.uc
 +++ b/packages/cortex-update/files/lib/cortex/update.uc
 @@ -33,6 +33,9 @@ import * as common from 'cortex.common';
@@ -78,7 +78,7 @@ index e67a089..52135d0 100644
  	if (!out.sums_url)
  		return { error: `release ${out.tag} has no ${SUMS}` };
  
-@@ -417,6 +422,24 @@ export function board(path) {
+@@ -419,6 +424,24 @@ export function board(path) {
  	return trim(fs.readfile(path ?? BOARD_FILE) ?? '') || BOARD;
  }
  
@@ -126,7 +126,7 @@ index 1648974..9a44e7c 100644
  eq(up.parse_sums(`${uc(H)} *${up.ASSET}\n`, up.ASSET), H, 'sums binary mode, upper case');
  eq(up.parse_sums(`${H}  other.bin\n`, up.ASSET), null, 'sums missing');
 diff --git a/packages/luci-app-cortex/Makefile b/packages/luci-app-cortex/Makefile
-index 4058f67..3bf0e26 100644
+index 3bf0e26..da791b0 100644
 --- a/packages/luci-app-cortex/Makefile
 +++ b/packages/luci-app-cortex/Makefile
 @@ -9,7 +9,7 @@ include $(TOPDIR)/rules.mk
@@ -139,10 +139,10 @@ index 4058f67..3bf0e26 100644
  LUCI_TITLE:=Cortex network views
  LUCI_DESCRIPTION:=Dashboard, devices, client list with actions, ports, \
 diff --git a/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/set/internet.js b/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/set/internet.js
-index 548f901..c6102f5 100644
+index b16d075..c15ce57 100644
 --- a/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/set/internet.js
 +++ b/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/set/internet.js
-@@ -635,7 +635,9 @@ return view.extend({
+@@ -642,7 +642,9 @@ return view.extend({
  				E('span', {}, [ up ? _('A fibre (PON) driver is loaded. Fibre WAN is experimental: it is tested on one provider.')
  					: _('This firmware has no fibre driver installed. Connect the router to the Internet through a modem or ONT on an Ethernet port (above), or through the LAN gateway.') ])
  			]),
