@@ -1,0 +1,314 @@
+From 10f2f9f0cda50a9ee98a3fdf1d499dda1b601cd2 Mon Sep 17 00:00:00 2001
+From: dttos <dttos@localhost>
+Date: Tue, 29 Dec 2026 20:01:20 +0530
+Subject: [PATCH 72/79] econet: free squashfs buffers that are not in use
+
+The four xz decompressors and three cached fragments of the root file
+system took 1.9 MiB all the time. They are needed while services start;
+after that the page cache answers. EN7528 now allocates decompressors on
+demand, and all but one go after 30 to 60 seconds without use, as do the
+fragment buffers.
+
+The way back is CONFIG_SQUASHFS_COMPILE_DECOMP_MULTI_PERCPU=y in
+en7528/config-6.18 for the decompressors.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ target/linux/econet/en7528/config-6.18        |   5 +
+ ...hfs-free-buffers-that-are-not-in-use.patch | 268 ++++++++++++++++++
+ 2 files changed, 273 insertions(+)
+ create mode 100644 target/linux/econet/patches-6.18/942-squashfs-free-buffers-that-are-not-in-use.patch
+
+diff --git a/target/linux/econet/en7528/config-6.18 b/target/linux/econet/en7528/config-6.18
+index aaa91fa..2499f9f 100644
+--- a/target/linux/econet/en7528/config-6.18
++++ b/target/linux/econet/en7528/config-6.18
+@@ -228,6 +228,11 @@ CONFIG_SPI_AIROHA_SNFI=y
+ CONFIG_SPI_MASTER=y
+ CONFIG_SPI_MEM=y
+ CONFIG_SPLIT_PTE_PTLOCKS=y
++CONFIG_SQUASHFS_COMPILE_DECOMP_MULTI=y
++# CONFIG_SQUASHFS_COMPILE_DECOMP_MULTI_PERCPU is not set
++CONFIG_SQUASHFS_DECOMP_MULTI=y
++# CONFIG_SQUASHFS_DECOMP_MULTI_PERCPU is not set
++# CONFIG_SQUASHFS_MOUNT_DECOMP_THREADS is not set
+ CONFIG_SWPHY=y
+ CONFIG_SYNC_R4K=y
+ CONFIG_SYSCTL_EXCEPTION_TRACE=y
+diff --git a/target/linux/econet/patches-6.18/942-squashfs-free-buffers-that-are-not-in-use.patch b/target/linux/econet/patches-6.18/942-squashfs-free-buffers-that-are-not-in-use.patch
+new file mode 100644
+index 0000000..021ba93
+--- /dev/null
++++ b/target/linux/econet/patches-6.18/942-squashfs-free-buffers-that-are-not-in-use.patch
+@@ -0,0 +1,268 @@
++From: Ankur Pandey <ankurpandeyvns@gmail.com>
++Subject: [PATCH] squashfs: free buffers that are not in use
++
++With xz and 256 KiB blocks, the per-CPU decompressors take 1.1 MiB and the
++three cached fragments 768 KiB, all the time.  They matter while services
++start.  Later, most reads come from the page cache and squashfs is idle.
++
++Free them after 30 to 60 seconds without use:
++
++- The "multi" decompressor option already allocates decompressors on
++  demand, but never frees one.  Free those beyond the number that was in
++  use at the same time since the last look.  One always stays, so reading
++  does not depend on allocating another.  Allow one per CPU instead of two,
++  so that they never take more than the per-CPU option did.
++- Drop the buffers of fragment cache entries that nobody used since the
++  last look, and allocate them again when an entry is filled.  These are
++  single pages, like the page cache pages that every read needs as well,
++  and __GFP_NOFAIL keeps a shortage from turning into a read error.
++
++--- a/fs/squashfs/cache.c
+++++ b/fs/squashfs/cache.c
++@@ -107,6 +107,11 @@ struct squashfs_cache_entry *squashfs_cache_get(struct super_block *sb,
++ 			entry->error = 0;
++ 			spin_unlock(&cache->lock);
++ 
+++			/* Freed by squashfs_cache_trim(); nobody else looks */
+++			for (n = 0; n < cache->pages && !entry->data[n]; n++)
+++				entry->data[n] = kmalloc(PAGE_SIZE,
+++						GFP_KERNEL | __GFP_NOFAIL);
+++
++ 			entry->length = squashfs_read_data(sb, block, length,
++ 				&entry->next_index, entry->actor);
++ 
++@@ -175,9 +180,13 @@ void squashfs_cache_put(struct squashfs_cache_entry *entry)
++ 	struct squashfs_cache *cache = entry->cache;
++ 
++ 	spin_lock(&cache->lock);
+++	entry->used = true;
++ 	entry->refcount--;
++ 	if (entry->refcount == 0) {
++ 		cache->unused++;
+++		if (cache->free_idle)
+++			schedule_delayed_work(&cache->trim,
+++					      SQUASHFS_IDLE_DELAY);
++ 		/*
++ 		 * If there's any processes waiting for a block to become
++ 		 * available, wake one up.
++@@ -191,6 +200,43 @@ void squashfs_cache_put(struct squashfs_cache_entry *entry)
++ 	spin_unlock(&cache->lock);
++ }
++ 
+++/*
+++ * Free the buffers of entries that were not used since the last run.  What
+++ * was read through them is in the page cache.
+++ */
+++static void squashfs_cache_trim(struct work_struct *work)
+++{
+++	struct squashfs_cache *cache = container_of(to_delayed_work(work),
+++						struct squashfs_cache, trim);
+++	bool again = false;
+++	int i, j;
+++
+++	spin_lock(&cache->lock);
+++	for (i = 0; i < cache->entries; i++) {
+++		struct squashfs_cache_entry *entry = &cache->entry[i];
+++
+++		if (!entry->data[0])
+++			continue;
+++
+++		if (entry->refcount || entry->used) {
+++			entry->used = false;
+++			again = true;
+++			continue;
+++		}
+++
+++		entry->block = SQUASHFS_INVALID_BLK;
+++		for (j = 0; j < cache->pages; j++) {
+++			kfree(entry->data[j]);
+++			entry->data[j] = NULL;
+++		}
+++	}
+++	spin_unlock(&cache->lock);
+++
+++	if (again)
+++		schedule_delayed_work(&cache->trim, SQUASHFS_IDLE_DELAY);
+++}
+++
+++
++ /*
++  * Delete cache reclaiming all kmalloced buffers.
++  */
++@@ -201,6 +247,8 @@ void squashfs_cache_delete(struct squashfs_cache *cache)
++ 	if (IS_ERR(cache) || cache == NULL)
++ 		return;
++ 
+++	cancel_delayed_work_sync(&cache->trim);
+++
++ 	for (i = 0; i < cache->entries; i++) {
++ 		if (cache->entry[i].data) {
++ 			for (j = 0; j < cache->pages; j++)
++@@ -235,6 +283,8 @@ struct squashfs_cache *squashfs_cache_init(char *name, int entries,
++ 		return ERR_PTR(-ENOMEM);
++ 	}
++ 
+++	INIT_DELAYED_WORK(&cache->trim, squashfs_cache_trim);
+++
++ 	cache->entry = kcalloc(entries, sizeof(*(cache->entry)), GFP_KERNEL);
++ 	if (cache->entry == NULL) {
++ 		ERROR("Failed to allocate %s cache\n", name);
++--- a/fs/squashfs/decompressor_multi.c
+++++ b/fs/squashfs/decompressor_multi.c
++@@ -10,6 +10,7 @@
++ #include <linux/sched.h>
++ #include <linux/wait.h>
++ #include <linux/cpumask.h>
+++#include <linux/workqueue.h>
++ 
++ #include "squashfs_fs.h"
++ #include "squashfs_fs_sb.h"
++@@ -23,10 +24,10 @@
++ 
++ 
++ /*
++- * The reason that multiply two is that a CPU can request new I/O
++- * while it is waiting previous request.
+++ * The compressed block has been read before a decompressor is taken, so more
+++ * than one per CPU would only wait for the CPU.
++  */
++-#define MAX_DECOMPRESSOR	(num_online_cpus() * 2)
+++#define MAX_DECOMPRESSOR	num_online_cpus()
++ 
++ 
++ static int squashfs_max_decompressors(void)
++@@ -35,10 +36,14 @@ static int squashfs_max_decompressors(void)
++ }
++ 
++ struct squashfs_stream {
+++	const struct squashfs_decompressor *decompressor;
++ 	void			*comp_opts;
++ 	struct list_head	strm_list;
++ 	struct mutex		mutex;
++ 	int			avail_decomp;
+++	int			busy;		/* streams in use */
+++	int			peak;		/* most in use since the last trim */
+++	struct delayed_work	trim;
++ 	wait_queue_head_t	wait;
++ };
++ 
++@@ -54,10 +59,42 @@ static void put_decomp_stream(struct decomp_stream *decomp_strm,
++ {
++ 	mutex_lock(&stream->mutex);
++ 	list_add(&decomp_strm->list, &stream->strm_list);
+++	stream->busy--;
+++	if (stream->avail_decomp > 1)
+++		schedule_delayed_work(&stream->trim, SQUASHFS_IDLE_DELAY);
++ 	mutex_unlock(&stream->mutex);
++ 	wake_up(&stream->wait);
++ }
++ 
+++/*
+++ * Free the decompressors that were not needed since the last run.  One always
+++ * stays, so that reading never depends on an allocation.
+++ */
+++static void squashfs_trim_streams(struct work_struct *work)
+++{
+++	struct squashfs_stream *stream = container_of(to_delayed_work(work),
+++						struct squashfs_stream, trim);
+++	struct decomp_stream *decomp_strm, *tmp;
+++	LIST_HEAD(unused);
+++
+++	mutex_lock(&stream->mutex);
+++	list_for_each_entry_safe(decomp_strm, tmp, &stream->strm_list, list) {
+++		if (stream->avail_decomp <= max(stream->peak, 1))
+++			break;
+++		list_move(&decomp_strm->list, &unused);
+++		stream->avail_decomp--;
+++	}
+++	stream->peak = stream->busy;
+++	if (stream->avail_decomp > 1)
+++		schedule_delayed_work(&stream->trim, SQUASHFS_IDLE_DELAY);
+++	mutex_unlock(&stream->mutex);
+++
+++	list_for_each_entry_safe(decomp_strm, tmp, &unused, list) {
+++		stream->decompressor->free(decomp_strm->stream);
+++		kfree(decomp_strm);
+++	}
+++}
+++
++ static void *squashfs_decompressor_create(struct squashfs_sb_info *msblk,
++ 				void *comp_opts)
++ {
++@@ -69,8 +106,10 @@ static void *squashfs_decompressor_create(struct squashfs_sb_info *msblk,
++ 	if (!stream)
++ 		goto out;
++ 
+++	stream->decompressor = msblk->decompressor;
++ 	stream->comp_opts = comp_opts;
++ 	mutex_init(&stream->mutex);
+++	INIT_DELAYED_WORK(&stream->trim, squashfs_trim_streams);
++ 	INIT_LIST_HEAD(&stream->strm_list);
++ 	init_waitqueue_head(&stream->wait);
++ 
++@@ -108,6 +147,8 @@ static void squashfs_decompressor_destroy(struct squashfs_sb_info *msblk)
++ 	if (stream) {
++ 		struct decomp_stream *decomp_strm;
++ 
+++		cancel_delayed_work_sync(&stream->trim);
+++
++ 		while (!list_empty(&stream->strm_list)) {
++ 			decomp_strm = list_entry(stream->strm_list.prev,
++ 						struct decomp_stream, list);
++@@ -136,6 +177,8 @@ static struct decomp_stream *get_decomp_stream(struct squashfs_sb_info *msblk,
++ 			decomp_strm = list_entry(stream->strm_list.prev,
++ 				struct decomp_stream, list);
++ 			list_del(&decomp_strm->list);
+++			stream->busy++;
+++			stream->peak = max(stream->peak, stream->busy);
++ 			mutex_unlock(&stream->mutex);
++ 			break;
++ 		}
++@@ -161,6 +204,8 @@ static struct decomp_stream *get_decomp_stream(struct squashfs_sb_info *msblk,
++ 
++ 		stream->avail_decomp++;
++ 		WARN_ON(stream->avail_decomp > msblk->max_thread_num);
+++		stream->busy++;
+++		stream->peak = max(stream->peak, stream->busy);
++ 
++ 		mutex_unlock(&stream->mutex);
++ 		break;
++--- a/fs/squashfs/squashfs_fs_sb.h
+++++ b/fs/squashfs/squashfs_fs_sb.h
++@@ -12,6 +12,9 @@
++ 
++ #include "squashfs_fs.h"
++ 
+++/* Buffers unused for one to two of these periods are freed */
+++#define SQUASHFS_IDLE_DELAY	(30 * HZ)
+++
++ struct squashfs_cache {
++ 	char			*name;
++ 	int			entries;
++@@ -21,6 +24,8 @@ struct squashfs_cache {
++ 	int			unused;
++ 	int			block_size;
++ 	int			pages;
+++	bool			free_idle;
+++	struct delayed_work	trim;
++ 	spinlock_t		lock;
++ 	wait_queue_head_t	wait_queue;
++ 	struct squashfs_cache_entry *entry;
++@@ -34,6 +39,7 @@ struct squashfs_cache_entry {
++ 	int			pending;
++ 	int			error;
++ 	int			num_waiters;
+++	bool			used;
++ 	wait_queue_head_t	wait_queue;
++ 	struct squashfs_cache	*cache;
++ 	void			**data;
++--- a/fs/squashfs/super.c
+++++ b/fs/squashfs/super.c
++@@ -418,6 +418,7 @@ static int squashfs_fill_super(struct super_block *sb, struct fs_context *fc)
++ 		err = PTR_ERR(msblk->fragment_cache);
++ 		goto failed_mount;
++ 	}
+++	msblk->fragment_cache->free_idle = true;
++ 
++ 	/* Allocate and read fragment index table */
++ 	msblk->fragment_index = squashfs_read_fragment_index_table(sb,
+-- 
+2.56.1
+
