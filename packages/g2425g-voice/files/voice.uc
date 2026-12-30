@@ -443,6 +443,31 @@ export function wan_bridge(w, devs) {
 	return null;
 }
 
+/*
+ * Passthrough (package g2425g-passthrough): this router dials PPPoE itself
+ * on network.wan's device (a VLAN on the fibre) and hands the public
+ * address, without NAT, to a router behind its LAN port "downstream" (a
+ * VLAN of that port). network.wan has proto WAN_PASSTHROUGH_PROTO then,
+ * which keeps the login and is the owner's: as in bridge mode, the ISP's
+ * settings (TR-069 and OMCI) leave network.wan alone. The one rule for "is
+ * the WAN passed through"; cortex.voice status sends its answer as
+ * cwmp.wan_passthrough.
+ *   w: network.wan (a uci section), or null
+ * -> { device, downstream, ports: [ downstream, device ] } or null.
+ *    downstream is null while the option is missing: the WAN is still the
+ *    owner's then, only not usable yet.
+ */
+export const WAN_PASSTHROUGH_PROTO = 'pppoept';
+
+export function wan_passthrough(w) {
+	if (w?.proto != WAN_PASSTHROUGH_PROTO || type(w.device) != 'string' || w.device == '')
+		return null;
+
+	let down = (type(w.downstream) == 'string' && w.downstream != '') ? w.downstream : null;
+
+	return { device: w.device, downstream: down, ports: filter([ down, w.device ], (x) => x != null) };
+}
+
 /* the ACS URL: http or https, up to ACS_URL_MAX characters, no blanks,
  * quotes or angle brackets (regex source, for the web UI too) */
 export const ACS_URL_MAX = 500;

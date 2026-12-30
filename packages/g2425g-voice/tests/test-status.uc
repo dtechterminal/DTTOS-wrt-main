@@ -97,10 +97,24 @@ ok(st.lines?.[0]?.device == 'EN75XX/0' && st.service?.line_device === true, 'sta
 ok(st.softphone?.port == 5060, 'status: softphone port, the main.sip_port default');
 ok(st.cwmp?.modes == null, 'status: no TR-069 rules without g2425g-cwmp');
 ok('wan_bridge' in st.cwmp && st.cwmp.wan_bridge === null, 'status.cwmp.wan_bridge: sent, null without bridge mode');
+ok('wan_passthrough' in st.cwmp && st.cwmp.wan_passthrough === null, 'status.cwmp.wan_passthrough: sent, null without passthrough');
 
 print(`status: ${n} commands: ${join(' | ', global.SPAWNS)}\n`);
 print(`status: ${length(global.UBUS_CALLS)} ubus calls: ${join(', ', global.UBUS_CALLS)}\n`);
 /* with g2425g-cwmp: its rules and choices, and the settings it runs with */
+/* passthrough: network.wan dials on the fibre VLAN, LAN 1 gets the address */
+global.UCI.network = {
+	wan: { '.type': 'interface', proto: 'pppoept', device: 'pon0.100', downstream: 'lan1.100', username: 'u@example.net', password: 'pt-secret' }
+};
+{
+	const s = methods.status.call({ args: {} });
+	const p = s.cwmp?.wan_passthrough;
+
+	ok(p?.device == 'pon0.100' && p?.downstream == 'lan1.100' && join(',', p?.ports ?? []) == 'lan1.100,pon0.100' && s.cwmp.wan_bridge === null,
+		`status.cwmp.wan_passthrough: the ports (${sprintf('%J', p)})`);
+	ok(index(sprintf('%J', s), 'pt-secret') < 0, 'status: no PPPoE password in passthrough');
+}
+
 /* bridge mode: network.wan with proto none on a bridge of LAN 4 and the fibre */
 global.UCI.network = {
 	wan: { '.type': 'interface', proto: 'none', device: 'br-wan', username: 'u@example.net', password: 'x' },

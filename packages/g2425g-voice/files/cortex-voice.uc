@@ -5,7 +5,8 @@
 //
 //   status                     read-only state, never a secret
 //              (cwmp.wan_bridge: network.wan in bridge mode, see
-//              voice.wan_bridge(), or null)
+//              voice.wan_bridge(), or null; cwmp.wan_passthrough: in
+//              passthrough mode, see voice.wan_passthrough(), or null)
 //   set_mode   { mode, allow_firmware_download?, voice_only_mgmt?, apply_all?, commit? }
 //              mode: off | voice-only | provision | full
 //   set_acs    { url?, username?, password?, ... , mode?, commit? }
@@ -394,7 +395,13 @@ function status() {
 
 	if (c.load('network'))
 		c.foreach('network', 'device', (d) => { push(wdevs, d); });
-	out.cwmp.wan_bridge = voice.wan_bridge(c.get_all('network', 'wan'), wdevs);
+
+	let wan = c.get_all('network', 'wan');
+
+	out.cwmp.wan_bridge = voice.wan_bridge(wan, wdevs);
+	/* the same for passthrough: { device, downstream, ports } or null; the
+	 * key is there on every firmware that leaves such a WAN alone */
+	out.cwmp.wan_passthrough = voice.wan_passthrough(wan);
 
 	if (out.cwmp.installed) {
 		let m = c.get_all(CCONF, 'main') ?? {};
