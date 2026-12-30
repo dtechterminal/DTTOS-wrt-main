@@ -1,0 +1,358 @@
+From f2c5ff163b0f0c75754d6a4eac5505596916cf71 Mon Sep 17 00:00:00 2001
+From: Ankur Pandey <ankurpandeyvns@gmail.com>
+Date: Tue, 29 Dec 2026 19:25:16 +0530
+Subject: [PATCH 68/79] rpcd: free the memory of idle ucode plugins
+
+rpcd keeps every ucode plugin compiled in a VM of its own from boot on. The 22
+plugins of the web interface take 3.9 MB of the 4.4 MB rpcd holds, also on a
+router whose web interface nobody opens.
+
+A plugin that keeps nothing between two calls now says so (global variable
+rpcd_idle_unload), and rpcd frees its VM five minutes after the last call. The
+next call compiles it again, which takes a moment.
+
+Measured with the router's own binaries under qemu: rpcd starts with 520 kB of
+private memory instead of 4444 kB, and is back at 560 kB after each of 12 rounds
+of calls.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ package/system/rpcd/Makefile                  |   2 +-
+ ...00-ucode-free-the-VM-of-idle-scripts.patch | 312 ++++++++++++++++++
+ 2 files changed, 313 insertions(+), 1 deletion(-)
+ create mode 100644 package/system/rpcd/patches/100-ucode-free-the-VM-of-idle-scripts.patch
+
+diff --git a/package/system/rpcd/Makefile b/package/system/rpcd/Makefile
+index 165ba09..3fcf328 100644
+--- a/package/system/rpcd/Makefile
++++ b/package/system/rpcd/Makefile
+@@ -8,7 +8,7 @@
+ include $(TOPDIR)/rules.mk
+ 
+ PKG_NAME:=rpcd
+-PKG_RELEASE:=1
++PKG_RELEASE:=2
+ 
+ PKG_SOURCE_PROTO:=git
+ PKG_SOURCE_URL=$(PROJECT_GIT)/project/rpcd.git
+diff --git a/package/system/rpcd/patches/100-ucode-free-the-VM-of-idle-scripts.patch b/package/system/rpcd/patches/100-ucode-free-the-VM-of-idle-scripts.patch
+new file mode 100644
+index 0000000..705a0e2
+--- /dev/null
++++ b/package/system/rpcd/patches/100-ucode-free-the-VM-of-idle-scripts.patch
+@@ -0,0 +1,312 @@
++From: Ankur Pandey <ankurpandeyvns@gmail.com>
++Subject: [PATCH] ucode: free the VM of idle scripts that ask for it
++
++Every script in /usr/share/rpcd/ucode gets a VM of its own at start, and keeps
++it for good: 22 scripts take about 4 MB on a 32-bit MIPS router, although their
++methods are only called while someone has the web interface open.
++
++A script that can rebuild whatever it keeps between two calls can now set the
++global variable "rpcd_idle_unload" to true. Its VM is freed once its methods are
++registered with ubus, compiled again by the next call and freed after five
++minutes without one. Scripts that do not set it behave as before.
++
++A VM is not freed while a handler runs or a request waits for its answer, and
++no longer at all once such a request timed out, since the answer may still
++come.
++
++Take a ubus object out of the list when its registration failed: it was freed,
++but left in the list.
++
++diff --git a/ucode.c b/ucode.c
++index aa6025b..68bec9f 100644
++--- a/ucode.c
+++++ b/ucode.c
++@@ -39,6 +39,13 @@
++  * ubus messages never come anywhere near this depth. */
++ #define RPC_UCODE_MAX_NESTING 32
++ 
+++/* A script which sets the global variable "rpcd_idle_unload" to true keeps
+++ * nothing between calls that it cannot rebuild. Its VM, about 0.1 to 1 MB, is
+++ * freed once its methods are registered and again when no method was called
+++ * for this many milliseconds; the next call compiles it again. */
+++#define RPC_UCODE_IDLE_VAR "rpcd_idle_unload"
+++#define RPC_UCODE_IDLE_TIMEOUT (300 * 1000)
+++
++ static struct blob_buf buf;
++ static int request_timeout;
++ 
++@@ -59,6 +66,10 @@ typedef struct {
++ 	uc_resource_type_t *requesttype;
++ 	uc_resource_type_t *deferredtype;
++ 	uc_value_t *pending_replies;
+++	struct uloop_timeout idle;
+++	unsigned int calls;
+++	bool unload;
+++	bool loaded;
++ 	char *path;
++ } rpc_ucode_script_t;
++ 
++@@ -366,6 +377,16 @@ rpc_ucode_gather_call_info(uc_vm_t *vm,
++ 	return info;
++ }
++ 
+++static bool
+++rpc_ucode_script_reload(rpc_ucode_script_t *script);
+++
+++static void
+++rpc_ucode_script_idle(rpc_ucode_script_t *script)
+++{
+++	if (script->unload && script->loaded)
+++		uloop_timeout_set(&script->idle, RPC_UCODE_IDLE_TIMEOUT);
+++}
+++
++ static void
++ rpc_ucode_request_finish(rpc_ucode_call_ctx_t *callctx, int code, uc_value_t *reply)
++ {
++@@ -401,6 +422,11 @@ rpc_ucode_request_timeout(struct uloop_timeout *timeout)
++ {
++ 	rpc_ucode_call_ctx_t *callctx = container_of(timeout, rpc_ucode_call_ctx_t, timeout);
++ 
+++	/* whatever the handler waits for can still call back into its VM (an
+++	 * answered request can get here too, until it is garbage collected) */
+++	if (!callctx->replied)
+++		callctx->script->unload = false;
+++
++ 	rpc_ucode_request_finish(callctx, UBUS_STATUS_TIMEOUT, NULL);
++ }
++ 
++@@ -416,6 +442,11 @@ rpc_ucode_script_call(struct ubus_context *ctx, struct ubus_object *obj,
++ 	size_t i;
++ 	int rv;
++ 
+++	if (!script->loaded && !rpc_ucode_script_reload(script))
+++		return UBUS_STATUS_UNKNOWN_ERROR;
+++
+++	rpc_ucode_script_idle(script);
+++
++ 	rv = rpc_ucode_validate_call_args(obj, ubus_method_name, msg, &args);
++ 
++ 	if (rv != UBUS_STATUS_OK)
++@@ -455,6 +486,8 @@ rpc_ucode_script_call(struct ubus_context *ctx, struct ubus_object *obj,
++ 	uc_vm_stack_push(&script->vm, ucv_get(reqobj));
++ 
++ 	/* execute request handler function */
+++	script->calls++;
+++
++ 	switch (uc_vm_call(&script->vm, false, 1)) {
++ 	case EXCEPTION_NONE:
++ 		res = uc_vm_stack_pop(&script->vm);
++@@ -540,6 +573,9 @@ rpc_ucode_script_call(struct ubus_context *ctx, struct ubus_object *obj,
++ 	/* garbage collect */
++ 	ucv_gc(&script->vm);
++ 
+++	script->calls--;
+++	rpc_ucode_script_idle(script);
+++
++ 	return UBUS_STATUS_OK;
++ }
++ 
++@@ -808,6 +844,7 @@ free:
++ 			free((char *)method->policy);
++ 		}
++ 
+++		list_del(&uuobj->list);
++ 		free(uuobj);
++ 	}
++ 
++@@ -965,28 +1002,15 @@ rpc_ucode_init_globals(rpc_ucode_script_t *script)
++ 	script->deferredtype = ucv_resource_type_add(vm, "rpcd.ucode.deferred", NULL, NULL);
++ }
++ 
++-static rpc_ucode_script_t *
++-rpc_ucode_script_execute(struct ubus_context *ctx, const char *path, uc_program_t *prog)
+++/* Run the script in a new VM: its result is the signature. Consumes prog. */
+++static bool
+++rpc_ucode_script_run(rpc_ucode_script_t *script, uc_program_t *prog)
++ {
++-	rpc_ucode_script_t *script;
++-	uc_value_t *signature;
+++	uc_value_t *signature = NULL;
++ 	uc_vm_status_t status;
++-	size_t pathlen;
++-	char *pptr;
++-
++-	pathlen = strlen(path);
++-	script = calloc_a(sizeof(*script), &pptr, pathlen + 1);
++-
++-	if (!script) {
++-		fprintf(stderr, "Unable to allocate context for ucode script %s: %s\n",
++-		        path, strerror(errno));
++-
++-		uc_program_put(prog);
++ 
++-		return NULL;
++-	}
++-
++-	script->path = strncpy(pptr, path, pathlen);
+++	/* uc_vm_init() expects zeroed memory, uc_vm_free() leaves pointers */
+++	memset(&script->vm, 0, sizeof(script->vm));
++ 
++ 	uc_vm_init(&script->vm, &config);
++ 	rpc_ucode_init_globals(script);
++@@ -1003,23 +1027,21 @@ rpc_ucode_script_execute(struct ubus_context *ctx, const char *path, uc_program_
++ 
++ 	switch (status) {
++ 	case STATUS_OK:
++-		if (rpc_ucode_script_register(ctx, script))
++-			return script;
+++		script->loaded = true;
++ 
++-		fprintf(stderr, "Skipping registration of ucode script %s\n", path);
++-		break;
+++		return true;
++ 
++ 	case STATUS_EXIT:
++ 		fprintf(stderr, "The ucode script %s invoked exit(%" PRId64 ")\n",
++-		        path, ucv_int64_get(signature));
+++		        script->path, ucv_int64_get(signature));
++ 		break;
++ 
++ 	case ERROR_COMPILE:
++-		fprintf(stderr, "Compilation error while executing ucode script %s\n", path);
+++		fprintf(stderr, "Compilation error while executing ucode script %s\n", script->path);
++ 		break;
++ 
++ 	case ERROR_RUNTIME:
++-		fprintf(stderr, "Runtime error while executing ucode script %s\n", path);
+++		fprintf(stderr, "Runtime error while executing ucode script %s\n", script->path);
++ 		break;
++ 
++ 	default:
++@@ -1027,9 +1049,129 @@ rpc_ucode_script_execute(struct ubus_context *ctx, const char *path, uc_program_
++ 	}
++ 
++ 	uc_vm_free(&script->vm);
++-	free(script);
++ 
++-	return NULL;
+++	return false;
+++}
+++
+++static void
+++rpc_ucode_script_unload(rpc_ucode_script_t *script)
+++{
+++	rpc_ucode_ubus_obj_t *uuobj;
+++
+++	list_for_each_entry(uuobj, &uuobjs, list)
+++		if (uuobj->script == script)
+++			uuobj->signature = NULL;
+++
+++	uloop_timeout_cancel(&script->idle);
+++	uc_vm_free(&script->vm);
+++
+++	script->pending_replies = NULL;
+++	script->loaded = false;
+++}
+++
+++static void
+++rpc_ucode_script_idle_cb(struct uloop_timeout *timeout)
+++{
+++	rpc_ucode_script_t *script = container_of(timeout, rpc_ucode_script_t, idle);
+++	size_t i;
+++
+++	if (!script->unload || !script->loaded)
+++		return;
+++
+++	/* a request that waits for a deferred answer, or a handler that is
+++	 * running (it may process other events while it waits) */
+++	for (i = 0; i < ucv_array_length(script->pending_replies); i++)
+++		if (ucv_array_get(script->pending_replies, i))
+++			break;
+++
+++	if (script->calls || i < ucv_array_length(script->pending_replies))
+++		rpc_ucode_script_idle(script);
+++	else
+++		rpc_ucode_script_unload(script);
+++}
+++
+++/* Compile and run a script whose VM was freed, for a call to its methods. */
+++static bool
+++rpc_ucode_script_reload(rpc_ucode_script_t *script)
+++{
+++	rpc_ucode_ubus_obj_t *uuobj;
+++	uc_value_t *signature;
+++	uc_program_t *prog;
+++	uc_source_t *src;
+++	struct stat s;
+++
+++	if (stat(script->path, &s) || !S_ISREG(s.st_mode) || (s.st_mode & S_IWOTH) ||
+++	    !(src = uc_source_new_file(script->path))) {
+++		fprintf(stderr, "Unable to open ucode script %s again\n", script->path);
+++
+++		return false;
+++	}
+++
+++	prog = rpc_ucode_script_compile(script->path, src);
+++
+++	if (!prog || !rpc_ucode_script_run(script, prog))
+++		return false;
+++
+++	if (!rpc_ucode_script_validate(script)) {
+++		rpc_ucode_script_unload(script);
+++
+++		return false;
+++	}
+++
+++	signature = uc_vm_registry_get(&script->vm, "rpcd.ucode.signature");
+++
+++	list_for_each_entry(uuobj, &uuobjs, list)
+++		if (uuobj->script == script)
+++			uuobj->signature = ucv_object_get(signature, uuobj->ubusobj.name, NULL);
+++
+++	return true;
+++}
+++
+++static rpc_ucode_script_t *
+++rpc_ucode_script_execute(struct ubus_context *ctx, const char *path, uc_program_t *prog)
+++{
+++	rpc_ucode_script_t *script;
+++	size_t pathlen;
+++	char *pptr;
+++
+++	pathlen = strlen(path);
+++	script = calloc_a(sizeof(*script), &pptr, pathlen + 1);
+++
+++	if (!script) {
+++		fprintf(stderr, "Unable to allocate context for ucode script %s: %s\n",
+++		        path, strerror(errno));
+++
+++		uc_program_put(prog);
+++
+++		return NULL;
+++	}
+++
+++	script->path = strncpy(pptr, path, pathlen);
+++	script->idle.cb = rpc_ucode_script_idle_cb;
+++
+++	if (!rpc_ucode_script_run(script, prog)) {
+++		free(script);
+++
+++		return NULL;
+++	}
+++
+++	if (!rpc_ucode_script_register(ctx, script)) {
+++		fprintf(stderr, "Skipping registration of ucode script %s\n", path);
+++
+++		uc_vm_free(&script->vm);
+++		free(script);
+++
+++		return NULL;
+++	}
+++
+++	script->unload = ucv_is_truish(ucv_object_get(
+++		uc_vm_scope_get(&script->vm), RPC_UCODE_IDLE_VAR, NULL));
+++
+++	/* its methods are known to ubus: load it again when one is called */
+++	if (script->unload)
+++		rpc_ucode_script_unload(script);
+++
+++	return script;
++ }
++ 
++ static int
+-- 
+2.56.1
+

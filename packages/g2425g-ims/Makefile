@@ -29,7 +29,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=g2425g-ims
 PKG_VERSION:=0.1.0
-PKG_RELEASE:=6
+PKG_RELEASE:=7
 
 PKG_MAINTAINER:=G-2425G OpenWrt port
 PKG_LICENSE:=GPL-2.0-only
