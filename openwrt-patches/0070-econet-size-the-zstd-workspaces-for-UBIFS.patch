@@ -1,0 +1,442 @@
+From 4e9df5bd4e525764916a8946c9db85813270b3b2 Mon Sep 17 00:00:00 2001
+From: dttos <dttos@localhost>
+Date: Tue, 29 Dec 2026 20:01:20 +0530
+Subject: [PATCH 70/79] econet: size the zstd workspaces for UBIFS
+
+The kernel kept one zstd workspace of 1.5 MiB for each CPU, rounded up to
+2 MiB: 8 MiB on EN7528. UBIFS compresses at most 4 KiB at a time and
+needs 96 KiB. What is written to flash stays the same byte for byte, so
+settings stay readable in both directions between old and new firmware.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ ...o-zstd-size-the-streams-for-one-page.patch | 417 ++++++++++++++++++
+ 1 file changed, 417 insertions(+)
+ create mode 100644 target/linux/econet/patches-6.18/940-crypto-zstd-size-the-streams-for-one-page.patch
+
+diff --git a/target/linux/econet/patches-6.18/940-crypto-zstd-size-the-streams-for-one-page.patch b/target/linux/econet/patches-6.18/940-crypto-zstd-size-the-streams-for-one-page.patch
+new file mode 100644
+index 0000000..3a9a9e1
+--- /dev/null
++++ b/target/linux/econet/patches-6.18/940-crypto-zstd-size-the-streams-for-one-page.patch
+@@ -0,0 +1,417 @@
++From: Ankur Pandey <ankurpandeyvns@gmail.com>
++Subject: [PATCH] crypto: zstd - size the per-CPU streams for one page
++
++Each CPU keeps a workspace of 1562673 bytes, which kvmalloc() rounds up to
++an order-9 block: 8 MiB on a four-thread SoC.  Nearly all of it is the
++window, tables and buffers for streaming 256 KiB inputs.  UBIFS, the only
++user here, sends blocks of at most 4 KiB in one piece, and those already
++take the one-shot path, which shrinks window and tables to the input and
++never touches the stream buffers.
++
++Size the per-CPU workspace for one-shot compression of a page and for
++decompression: 95800 bytes.  Allocate it with vmalloc() so that nothing is
++rounded up.
++
++One-shot decompression writes straight to the destination and needs no
++window, so it reads every frame whatever window its header asks for.
++Requests in several pieces go through a buffer in one piece, and inputs
++over a page get a workspace for the length of the request.  This also
++takes away the streaming loops, which could leave out the end of a frame
++when the last destination piece was full.
++
++The compression parameters for up to 4 KiB come out the same as before,
++so the frames written to flash are the same byte for byte, and older
++kernels read them.
++
++--- a/crypto/zstd.c
+++++ b/crypto/zstd.c
++@@ -10,6 +10,7 @@
++ #include <linux/mm.h>
++ #include <linux/module.h>
++ #include <linux/net.h>
+++#include <linux/overflow.h>
++ #include <linux/vmalloc.h>
++ #include <linux/zstd.h>
++ #include <crypto/internal/acompress.h>
++@@ -20,9 +21,14 @@
++ #define ZSTD_MAX_WINDOWLOG	18
++ #define ZSTD_MAX_SIZE		BIT(ZSTD_MAX_WINDOWLOG)
++ 
+++/*
+++ * The per-CPU streams serve requests of up to a page, which is all UBIFS ever
+++ * sends.  Larger inputs need larger match finder tables; compressing those
+++ * takes a workspace of its own for the length of the request.
+++ */
+++#define ZSTD_STREAM_SIZE	PAGE_SIZE
+++
++ struct zstd_ctx {
++-	zstd_cctx *cctx;
++-	zstd_dctx *dctx;
++ 	size_t wksp_size;
++ 	zstd_parameters params;
++ 	u8 wksp[] __aligned(8);
++@@ -30,21 +36,29 @@ struct zstd_ctx {
++ 
++ static DEFINE_MUTEX(zstd_stream_lock);
++ 
+++static size_t zstd_ctx_params(zstd_parameters *params, size_t slen)
+++{
+++	*params = zstd_get_params(ZSTD_DEF_LEVEL,
+++				  min_t(size_t, slen, ZSTD_MAX_SIZE));
+++
+++	return zstd_cctx_workspace_bound(&params->cParams);
+++}
+++
++ static void *zstd_alloc_stream(void)
++ {
++ 	zstd_parameters params;
++ 	struct zstd_ctx *ctx;
++ 	size_t wksp_size;
++ 
++-	params = zstd_get_params(ZSTD_DEF_LEVEL, ZSTD_MAX_SIZE);
+++	/*
+++	 * Whole buffers are decompressed straight into the destination, so
+++	 * the decompressor needs no window, whatever the frame asks for.
+++	 */
+++	wksp_size = max(zstd_ctx_params(&params, ZSTD_STREAM_SIZE),
+++			zstd_dctx_workspace_bound());
++ 
++-	wksp_size = max_t(size_t,
++-			  zstd_cstream_workspace_bound(&params.cParams),
++-			  zstd_dstream_workspace_bound(ZSTD_MAX_SIZE));
++-	if (!wksp_size)
++-		return ERR_PTR(-EINVAL);
++-
++-	ctx = kvmalloc(sizeof(*ctx) + wksp_size, GFP_KERNEL);
+++	/* kmalloc() would round this up to a power of two */
+++	ctx = vmalloc(struct_size(ctx, wksp, wksp_size));
++ 	if (!ctx)
++ 		return ERR_PTR(-ENOMEM);
++ 
++@@ -56,7 +70,7 @@ static void *zstd_alloc_stream(void)
++ 
++ static void zstd_free_stream(void *ctx)
++ {
++-	kvfree(ctx);
+++	vfree(ctx);
++ }
++ 
++ static struct crypto_acomp_streams zstd_streams = {
++@@ -75,16 +89,17 @@ static int zstd_init(struct crypto_acomp *acomp_tfm)
++ 	return ret;
++ }
++ 
++-static int zstd_compress_one(struct acomp_req *req, struct zstd_ctx *ctx,
++-			     const void *src, void *dst, unsigned int *dlen)
+++static int zstd_compress_ctx(struct zstd_ctx *ctx, const void *src,
+++			     unsigned int slen, void *dst, unsigned int *dlen)
++ {
+++	zstd_cctx *cctx;
++ 	size_t out_len;
++ 
++-	ctx->cctx = zstd_init_cctx(ctx->wksp, ctx->wksp_size);
++-	if (!ctx->cctx)
+++	cctx = zstd_init_cctx(ctx->wksp, ctx->wksp_size);
+++	if (!cctx)
++ 		return -EINVAL;
++ 
++-	out_len = zstd_compress_cctx(ctx->cctx, dst, req->dlen, src, req->slen,
+++	out_len = zstd_compress_cctx(cctx, dst, *dlen, src, slen,
++ 				     &ctx->params);
++ 	if (zstd_is_error(out_len))
++ 		return -EINVAL;
++@@ -94,196 +109,146 @@ static int zstd_compress_one(struct acomp_req *req, struct zstd_ctx *ctx,
++ 	return 0;
++ }
++ 
++-static int zstd_compress(struct acomp_req *req)
+++static int zstd_compress_one(const void *src, unsigned int slen, void *dst,
+++			     unsigned int *dlen, gfp_t gfp)
++ {
++ 	struct crypto_acomp_stream *s;
++-	unsigned int pos, scur, dcur;
++-	unsigned int total_out = 0;
++-	bool data_available = true;
++-	zstd_out_buffer outbuf;
++-	struct acomp_walk walk;
++-	zstd_in_buffer inbuf;
+++	zstd_parameters params;
++ 	struct zstd_ctx *ctx;
++-	size_t pending_bytes;
++-	size_t num_bytes;
+++	size_t wksp_size;
++ 	int ret;
++ 
+++	if (slen <= ZSTD_STREAM_SIZE) {
+++		s = crypto_acomp_lock_stream_bh(&zstd_streams);
+++		ret = zstd_compress_ctx(s->ctx, src, slen, dst, dlen);
+++		crypto_acomp_unlock_stream_bh(s);
+++
+++		return ret;
+++	}
+++
+++	wksp_size = zstd_ctx_params(&params, slen);
+++	ctx = kvmalloc(struct_size(ctx, wksp, wksp_size), gfp);
+++	if (!ctx)
+++		return -ENOMEM;
+++
+++	ctx->params = params;
+++	ctx->wksp_size = wksp_size;
+++	ret = zstd_compress_ctx(ctx, src, slen, dst, dlen);
+++	kvfree(ctx);
+++
+++	return ret;
+++}
+++
+++static int zstd_decompress_one(const void *src, unsigned int slen, void *dst,
+++			       unsigned int *dlen, gfp_t gfp)
+++{
+++	struct crypto_acomp_stream *s;
+++	struct zstd_ctx *ctx;
+++	int ret = -EINVAL;
+++	zstd_dctx *dctx;
+++	size_t out_len;
+++
++ 	s = crypto_acomp_lock_stream_bh(&zstd_streams);
++ 	ctx = s->ctx;
++ 
++-	ret = acomp_walk_virt(&walk, req, true);
++-	if (ret)
+++	dctx = zstd_init_dctx(ctx->wksp, ctx->wksp_size);
+++	if (!dctx)
++ 		goto out;
++ 
++-	ctx->cctx = zstd_init_cstream(&ctx->params, 0, ctx->wksp, ctx->wksp_size);
++-	if (!ctx->cctx) {
++-		ret = -EINVAL;
+++	out_len = zstd_decompress_dctx(dctx, dst, *dlen, src, slen);
+++	if (zstd_is_error(out_len))
++ 		goto out;
++-	}
++ 
++-	do {
++-		dcur = acomp_walk_next_dst(&walk);
++-		if (!dcur) {
++-			ret = -ENOSPC;
++-			goto out;
++-		}
++-
++-		outbuf.pos = 0;
++-		outbuf.dst = (u8 *)walk.dst.virt.addr;
++-		outbuf.size = dcur;
++-
++-		do {
++-			scur = acomp_walk_next_src(&walk);
++-			if (dcur == req->dlen && scur == req->slen) {
++-				ret = zstd_compress_one(req, ctx, walk.src.virt.addr,
++-							walk.dst.virt.addr, &total_out);
++-				acomp_walk_done_src(&walk, scur);
++-				acomp_walk_done_dst(&walk, dcur);
++-				goto out;
++-			}
++-
++-			if (scur) {
++-				inbuf.pos = 0;
++-				inbuf.src = walk.src.virt.addr;
++-				inbuf.size = scur;
++-			} else {
++-				data_available = false;
++-				break;
++-			}
++-
++-			num_bytes = zstd_compress_stream(ctx->cctx, &outbuf, &inbuf);
++-			if (ZSTD_isError(num_bytes)) {
++-				ret = -EIO;
++-				goto out;
++-			}
++-
++-			pending_bytes = zstd_flush_stream(ctx->cctx, &outbuf);
++-			if (ZSTD_isError(pending_bytes)) {
++-				ret = -EIO;
++-				goto out;
++-			}
++-			acomp_walk_done_src(&walk, inbuf.pos);
++-		} while (dcur != outbuf.pos);
++-
++-		total_out += outbuf.pos;
++-		acomp_walk_done_dst(&walk, dcur);
++-	} while (data_available);
++-
++-	pos = outbuf.pos;
++-	num_bytes = zstd_end_stream(ctx->cctx, &outbuf);
++-	if (ZSTD_isError(num_bytes))
++-		ret = -EIO;
++-	else
++-		total_out += (outbuf.pos - pos);
+++	*dlen = out_len;
+++	ret = 0;
++ 
++ out:
++-	if (ret)
++-		req->dlen = 0;
++-	else
++-		req->dlen = total_out;
++-
++ 	crypto_acomp_unlock_stream_bh(s);
++ 
++ 	return ret;
++ }
++ 
++-static int zstd_decompress_one(struct acomp_req *req, struct zstd_ctx *ctx,
++-			       const void *src, void *dst, unsigned int *dlen)
+++typedef int (*zstd_one_fn)(const void *src, unsigned int slen, void *dst,
+++			   unsigned int *dlen, gfp_t gfp);
+++
+++/* The data is in pieces: work on a copy in one piece. */
+++static int zstd_bounce(struct acomp_req *req, zstd_one_fn fn,
+++		       unsigned int *dlen, gfp_t gfp)
++ {
++-	size_t out_len;
+++	unsigned int slen = req->slen;
+++	u8 *src, *dst;
+++	int ret;
++ 
++-	ctx->dctx = zstd_init_dctx(ctx->wksp, ctx->wksp_size);
++-	if (!ctx->dctx)
++-		return -EINVAL;
+++	src = kvmalloc(size_add(slen, *dlen), gfp);
+++	if (!src)
+++		return -ENOMEM;
+++	dst = src + slen;
++ 
++-	out_len = zstd_decompress_dctx(ctx->dctx, dst, req->dlen, src, req->slen);
++-	if (zstd_is_error(out_len))
++-		return -EINVAL;
+++	if (acomp_request_src_isvirt(req))
+++		memcpy(src, req->svirt, slen);
+++	else
+++		memcpy_from_sglist(src, req->src, 0, slen);
+++
+++	ret = fn(src, slen, dst, dlen, gfp);
+++	if (!ret) {
+++		if (acomp_request_dst_isvirt(req))
+++			memcpy(req->dvirt, dst, *dlen);
+++		else
+++			memcpy_to_sglist(req->dst, 0, dst, *dlen);
+++	}
++ 
++-	*dlen = out_len;
+++	kvfree(src);
++ 
++-	return 0;
+++	return ret;
++ }
++ 
++-static int zstd_decompress(struct acomp_req *req)
+++static int zstd_do_req(struct acomp_req *req, zstd_one_fn fn, size_t max_out)
++ {
++-	struct crypto_acomp_stream *s;
++-	unsigned int total_out = 0;
++-	unsigned int scur, dcur;
++-	zstd_out_buffer outbuf;
+++	unsigned int dlen = req->dlen;
++ 	struct acomp_walk walk;
++-	zstd_in_buffer inbuf;
++-	struct zstd_ctx *ctx;
++-	size_t pending_bytes;
+++	unsigned int scur, dcur;
+++	gfp_t gfp;
++ 	int ret;
++ 
++-	s = crypto_acomp_lock_stream_bh(&zstd_streams);
++-	ctx = s->ctx;
+++	gfp = (acomp_request_flags(req) & CRYPTO_TFM_REQ_MAY_SLEEP) ?
+++	      GFP_KERNEL : GFP_ATOMIC;
+++	gfp |= __GFP_NOWARN;
++ 
++ 	ret = acomp_walk_virt(&walk, req, true);
++ 	if (ret)
++ 		goto out;
++ 
++-	ctx->dctx = zstd_init_dstream(ZSTD_MAX_SIZE, ctx->wksp, ctx->wksp_size);
++-	if (!ctx->dctx) {
++-		ret = -EINVAL;
++-		goto out;
++-	}
++-
++-	do {
++-		scur = acomp_walk_next_src(&walk);
++-		if (scur) {
++-			inbuf.pos = 0;
++-			inbuf.size = scur;
++-			inbuf.src = walk.src.virt.addr;
++-		} else {
++-			break;
++-		}
++-
++-		do {
++-			dcur = acomp_walk_next_dst(&walk);
++-			if (dcur == req->dlen && scur == req->slen) {
++-				ret = zstd_decompress_one(req, ctx, walk.src.virt.addr,
++-							  walk.dst.virt.addr, &total_out);
++-				acomp_walk_done_dst(&walk, dcur);
++-				acomp_walk_done_src(&walk, scur);
++-				goto out;
++-			}
++-
++-			if (!dcur) {
++-				ret = -ENOSPC;
++-				goto out;
++-			}
++-
++-			outbuf.pos = 0;
++-			outbuf.dst = (u8 *)walk.dst.virt.addr;
++-			outbuf.size = dcur;
++-
++-			pending_bytes = zstd_decompress_stream(ctx->dctx, &outbuf, &inbuf);
++-			if (ZSTD_isError(pending_bytes)) {
++-				ret = -EIO;
++-				goto out;
++-			}
++-
++-			total_out += outbuf.pos;
++-
++-			acomp_walk_done_dst(&walk, outbuf.pos);
++-		} while (inbuf.pos != scur);
++-
+++	dcur = acomp_walk_next_dst(&walk);
+++	scur = acomp_walk_next_src(&walk);
+++	if (dcur == req->dlen && scur == req->slen) {
+++		ret = fn(walk.src.virt.addr, scur, walk.dst.virt.addr, &dlen,
+++			 gfp);
++ 		acomp_walk_done_src(&walk, scur);
++-	} while (ret == 0);
+++		acomp_walk_done_dst(&walk, dcur);
+++	} else {
+++		acomp_walk_done_src(&walk, 0);
+++		acomp_walk_done_dst(&walk, 0);
+++		dlen = min_t(size_t, dlen, max_out);
+++		ret = zstd_bounce(req, fn, &dlen, gfp);
+++	}
++ 
++ out:
++-	if (ret)
++-		req->dlen = 0;
++-	else
++-		req->dlen = total_out;
++-
++-	crypto_acomp_unlock_stream_bh(s);
+++	req->dlen = ret ? 0 : dlen;
++ 
++ 	return ret;
++ }
++ 
+++static int zstd_compress(struct acomp_req *req)
+++{
+++	return zstd_do_req(req, zstd_compress_one,
+++			   zstd_compress_bound(req->slen));
+++}
+++
+++static int zstd_decompress(struct acomp_req *req)
+++{
+++	return zstd_do_req(req, zstd_decompress_one, UINT_MAX);
+++}
+++
++ static struct acomp_alg zstd_acomp = {
++ 	.base = {
++ 		.cra_name = "zstd",
+-- 
+2.56.1
+
