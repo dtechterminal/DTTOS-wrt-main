@@ -19,9 +19,19 @@ CONFIG_DROPBEAR_SNTRUP761=y
 # every feed not from OpenWrt is off here.
 # CONFIG_FEED_cortex is not set
 CONFIG_IMAGEOPT=y
+# Resource limits per service (cgroup controllers): nothing sets one, so the
+# kernel keeps no accounts for them. procd's own cgroups stay (stopping all
+# processes of a service, services in a VRF).
+# CONFIG_KERNEL_BLK_CGROUP is not set
+# CONFIG_KERNEL_CGROUP_CPUACCT is not set
+# CONFIG_KERNEL_CGROUP_PIDS is not set
+# CONFIG_KERNEL_CGROUP_RDMA is not set
+# CONFIG_KERNEL_CGROUP_SCHED is not set
+# CONFIG_KERNEL_CPUSETS is not set
 CONFIG_KERNEL_DETECT_HUNG_TASK=y
 CONFIG_KERNEL_DEVMEM=y
 CONFIG_KERNEL_HARDLOCKUP_DETECTOR=y
+# CONFIG_KERNEL_MEMCG is not set
 CONFIG_KERNEL_SOFTLOCKUP_DETECTOR=y
 CONFIG_LIBCURL_COOKIES=y
 CONFIG_LIBCURL_FILE=y
