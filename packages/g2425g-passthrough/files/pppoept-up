@@ -1,0 +1,17 @@
+#!/bin/sh
+# pppd's ip-up script of the passthrough protocol (jailed, user ppp): the
+# session is up; the ISP's address and DNS servers go to netifd as data only,
+# so netifd never sets the address again. pt_session differs for each session.
+. /lib/netifd/netifd-proto.sh
+
+read -r up _ < /proc/uptime
+proto_init_update "$IFNAME" 1 1
+proto_set_keep 1
+proto_add_data
+json_add_string pt_x "$IPLOCAL"
+json_add_string pt_peer "$IPREMOTE"
+json_add_string pt_dns1 "$DNS1"
+json_add_string pt_dns2 "$DNS2"
+json_add_string pt_session "$up"
+proto_close_data
+proto_send_update "$6"

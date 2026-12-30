@@ -1,0 +1,8 @@
+# topic passthrough: g2425g-passthrough's passthrough.uc (module
+# g2425g.passthrough) is the home of its numbers and names; the protocol's
+# name is g2425g.voice's (the TR-069 and web side ask it for the WAN).
+\b6051\b	passthrough routing table: passthrough.TABLE	g2425g-passthrough/files/passthrough.uc	-	ip route show table 6051
+/run/g2425g-passthrough	passthrough state dir: passthrough.STATE_DIR	g2425g-passthrough/files/passthrough.uc	-	cat /var/run/g2425g-passthrough/state.json
+169\.254\.40\.51	address that stands on the PPP interface: passthrough.PLACEHOLDER	g2425g-passthrough/files/passthrough.uc	-	ip addr add 169.254.40.51/32 dev ppp0
+\bpt(wan|lan)\b	passthrough interface and zone names: passthrough.LAN, ZONE_WAN, ZONE_LAN	g2425g-passthrough/files/passthrough.uc	-	uci get network.ptlan.trial
+['"= ]pppoept(['" ]|$)	name of the passthrough protocol: voice.WAN_PASSTHROUGH_PROTO (use voice.wan_passthrough)	g2425g-voice/files/voice.uc|g2425g-passthrough/files/pppoept.sh	-	if (w.proto == 'pppoept')

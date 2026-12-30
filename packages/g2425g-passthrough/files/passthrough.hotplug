@@ -1,0 +1,3 @@
+# PPPoE passthrough: follow the WAN session, its IPv6 prefix and the port to
+# the router behind. After 20-firewall, so the zones are there.
+[ ! -x /usr/sbin/g2425g-passthrough ] || /usr/sbin/g2425g-passthrough hotplug "$ACTION" "$INTERFACE"

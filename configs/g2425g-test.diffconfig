@@ -147,6 +147,9 @@ CONFIG_PACKAGE_g2425g-leds=y
 # mode=off. No Rust binary. Depends on g2425g-voice + curl + ucode mods; the AMR
 # codec (asterisk-codec-amr) is selected separately above, not a hard dependency.
 CONFIG_PACKAGE_g2425g-ims=m
+# PPPoE passthrough: the ISP's address and IPv6 prefix for a router behind, no NAT
+# (third WAN mode, off until switched on).
+CONFIG_PACKAGE_g2425g-passthrough=y
 CONFIG_PACKAGE_g2425g-voice=y
 CONFIG_PACKAGE_ip-tiny=y
 # USB port: NAS and internet backup (Settings > Storage, Internet).

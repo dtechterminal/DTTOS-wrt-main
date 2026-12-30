@@ -1,0 +1,23 @@
+{
+	"network": {
+		"cfg01": { ".type": "device", "name": "br-lan", "type": "bridge", "ports": [ "lan1", "lan2", "lan3", "lan4" ] },
+		"lan": { ".type": "interface", "device": "br-lan", "proto": "static", "ipaddr": "192.168.1.1" },
+		"lan1_100": { ".type": "device", "type": "8021q", "ifname": "lan1", "vid": "100", "name": "lan1.100" },
+		"wan": { ".type": "interface", "proto": "none", "device": "br-wan", "username": "user@example.net", "password": "doc-only-pass", "mtu": "1492" },
+		"wan6": { ".type": "interface", "proto": "dhcpv6", "device": "@wan" },
+		"voip": { ".type": "interface", "proto": "dhcp", "device": "pon0.200" },
+		"br_wan": { ".type": "device", "type": "bridge", "name": "br-wan", "ipv6": "0", "ports": [ "lan1.100", "pon0.100" ], "cortex_saved": [ "o:network/wan/proto=\"pppoe\"" ] }
+	},
+	"firewall": {
+		"cfg02": { ".type": "zone", "name": "lan", "network": [ "lan" ] },
+		"cfg03": { ".type": "zone", "name": "wan", "masq": "1", "network": [ "wan", "wan6", "voip" ] },
+		"cfg04": { ".type": "forwarding", "src": "lan", "dest": "wan" }
+	},
+	"dhcp": {
+		"cfg05": { ".type": "dnsmasq", "authoritative": "1" },
+		"lan": { ".type": "dhcp", "interface": "lan", "ra": "server" }
+	},
+	"cortex-multiwan": {
+		"wan": { ".type": "wan", "priority": "1", "weight": "70" }
+	}
+}
