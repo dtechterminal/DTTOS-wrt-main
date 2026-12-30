@@ -1,0 +1,41 @@
+Subject: luci-base: a ubus connection of its own for every request
+
+uhttpd loads the dispatcher once and starts a process per request. All of
+them used the connection made at load time, so requests that ran at the same
+time took each other's answers: pages waited 30 s for an answer that another
+page had read, and one got the answer meant for a request without a login
+(8 requests at a time in an emulated router: 33 of 48 wrong before, none
+now). A connection takes 0.7 ms on a MIPS router.
+
+---
+ modules/luci-base/ucode/dispatcher.uc | 10 +++++++++-
+ 1 file changed, 9 insertions(+), 1 deletion(-)
+
+diff --git a/modules/luci-base/ucode/dispatcher.uc b/modules/luci-base/ucode/dispatcher.uc
+index 983bc9a..a2df5f9 100644
+--- a/modules/luci-base/ucode/dispatcher.uc
++++ b/modules/luci-base/ucode/dispatcher.uc
+@@ -13,7 +13,7 @@ import { default as LuCIRuntime } from 'luci.runtime';
+ import { urldecode, urlencode } from 'luci.http';
+ import { get_challenges, verify } from 'luci.authplugins';
+ 
+-let ubus = connect();
++let ubus;
+ let uci = cursor();
+ 
+ let indexcache = "/tmp/luci-indexcache";
+@@ -939,6 +939,14 @@ function run_action(request_path, lang, tree, resolved, action) {
+ }
+ 
+ dispatch = function(_http, path) {
++	/*
++	 * uhttpd loads this file once and starts a process per request. Each needs
++	 * a connection of its own: with a shared one, requests that run at the same
++	 * time take each other's answers.
++	 */
++	if (http !== _http)
++		ubus = connect();
++
+ 	http = _http;
+ 
+ 	let version = determine_version();
