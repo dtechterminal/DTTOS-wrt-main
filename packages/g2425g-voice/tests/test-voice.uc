@@ -770,6 +770,18 @@ ok(length(voice.call_list(voice.parse_call_log(''))) == 0 && length(voice.parse_
 		'wan_bridge: proto none on a port, no WAN, no devices');
 	ok(voice.wan_bridge(bw, [ { ...bd, '.type': 'interface' } ]) == null, 'wan_bridge: only device sections');
 
+	/* passthrough: this router dials, the router behind holds the address */
+	let pt = { '.type': 'interface', proto: voice.WAN_PASSTHROUGH_PROTO, device: 'pon0.100', downstream: 'lan1.100', username: 'u@example.net' };
+	let wp = voice.wan_passthrough(pt);
+
+	ok(voice.WAN_PASSTHROUGH_PROTO == 'pppoept' && wp?.device == 'pon0.100' && wp.downstream == 'lan1.100' && join(',', wp.ports) == 'lan1.100,pon0.100',
+		`wan_passthrough: the fibre VLAN and the LAN port (${sprintf('%J', wp)})`);
+	ok(voice.wan_passthrough({ ...pt, proto: 'pppoe' }) == null && voice.wan_passthrough(bw) == null && voice.wan_passthrough(null) == null &&
+		voice.wan_passthrough({ ...pt, device: '' }) == null, 'wan_passthrough: PPPoE, bridge mode, no WAN, no device');
+	wp = voice.wan_passthrough({ ...pt, downstream: null });
+	ok(wp?.device == 'pon0.100' && wp.downstream === null && join(',', wp.ports) == 'pon0.100', 'wan_passthrough: without a LAN port the WAN is still the owner\'s');
+	ok(voice.wan_bridge(pt, [ bd ]) == null, 'wan_bridge: passthrough is no bridge mode');
+
 	/* the catalog keys the web UI reads */
 	let c = voice.catalog(null);
 
