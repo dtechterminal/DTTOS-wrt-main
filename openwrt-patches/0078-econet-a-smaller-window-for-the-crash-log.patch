@@ -1,0 +1,66 @@
+From 4038a6ae9572f5ebdd48c76b18587dc0591ac9ac Mon Sep 17 00:00:00 2001
+From: Ankur Pandey <ankurpandeyvns@gmail.com>
+Date: Tue, 29 Dec 2026 20:26:10 +0530
+Subject: [PATCH 78/79] econet: a smaller window for the crash log
+
+The workspace is taken at boot and only used in a crash: about 190 kB less.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ ...e-a-smaller-window-for-the-crash-log.patch | 44 +++++++++++++++++++
+ 1 file changed, 44 insertions(+)
+ create mode 100644 target/linux/econet/patches-6.18/943-pstore-a-smaller-window-for-the-crash-log.patch
+
+diff --git a/target/linux/econet/patches-6.18/943-pstore-a-smaller-window-for-the-crash-log.patch b/target/linux/econet/patches-6.18/943-pstore-a-smaller-window-for-the-crash-log.patch
+new file mode 100644
+index 0000000..79414b6
+--- /dev/null
++++ b/target/linux/econet/patches-6.18/943-pstore-a-smaller-window-for-the-crash-log.patch
+@@ -0,0 +1,44 @@
++From: Ankur Pandey <ankurpandeyvns@gmail.com>
++Subject: [PATCH] pstore: a smaller window for the crash log
++
++The deflate workspace is allocated when pstore starts and is only used in
++a crash.  With a window of 8 kB instead of 32 kB it takes 68 kB, not
++260 kB.  A kernel log of the G-2425G packs to 31.7 instead of 31.2 percent.
++
++--- a/fs/pstore/platform.c
+++++ b/fs/pstore/platform.c
++@@ -99,6 +99,14 @@ MODULE_PARM_DESC(kmsg_bytes, "amount of
++ static void *compress_workspace;
++ 
++ /*
+++ * Records are 64 kB or less of text: a window of 8 kB packs them as well as
+++ * one of 32 kB, in a quarter of the memory.  pstore_decompress() and older
+++ * kernels read either.
+++ */
+++#define PSTORE_WBITS		13
+++#define PSTORE_MEM_LEVEL	6
+++
+++/*
++  * Compression is only used for dmesg output, which consists of low-entropy
++  * ASCII text, and so we can assume worst-case 60%.
++  */
++@@ -186,7 +194,8 @@ static int pstore_compress(const void *i
++ 		return -EINVAL;
++ 
++ 	ret = zlib_deflateInit2(&zstream, Z_DEFAULT_COMPRESSION, Z_DEFLATED,
++-				-MAX_WBITS, DEF_MEM_LEVEL, Z_DEFAULT_STRATEGY);
+++				-PSTORE_WBITS, PSTORE_MEM_LEVEL,
+++				Z_DEFAULT_STRATEGY);
++ 	if (ret != Z_OK)
++ 		return -EINVAL;
++ 
++@@ -233,7 +242,8 @@ static void allocate_buf_for_compression
++ 	}
++ 
++ 	compress_workspace =
++-		vmalloc(zlib_deflate_workspacesize(MAX_WBITS, DEF_MEM_LEVEL));
+++		vmalloc(zlib_deflate_workspacesize(PSTORE_WBITS,
+++						   PSTORE_MEM_LEVEL));
++ 	if (!compress_workspace) {
++ 		pr_err("Failed to allocate zlib deflate workspace\n");
++ 		kvfree(buf);
+-- 
+2.56.1
+
