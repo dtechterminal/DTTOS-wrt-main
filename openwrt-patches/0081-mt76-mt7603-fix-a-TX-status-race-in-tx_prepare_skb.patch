@@ -6,7 +6,7 @@ Subject: [PATCH] mt76: mt7603: fix a TX status race in tx_prepare_skb
 mt7603_tx_prepare_skb() adds the skb to the wcid's status IDR before it
 builds the TXWI. Once the skb is there, a matching TX status makes
 mt76_tx_status_skb_get() call mt76_tx_status_clear(), whose memset covers
-info->status through status_driver_data and so clears the shared
+info->status up to status_driver_data and so clears the shared
 control.vif and control.hw_key. mt7603_fill_txs() then writes ampdu_len
 and ampdu_ack_len = 1 into the low bytes of control.vif, which becomes
 0x00000101 while mt7603_mac_write_txwi() still reads it: on the G-2425G
@@ -33,51 +33,12 @@ where no crash from it is known here.
 Co-Authored-By: deepseek-v4.1-flash <noreply@deepseek.com>
 Signed-off-by: Abhinav <look4abhinav@users.noreply.github.com>
 ---
- msg.txt                                       |  31 ++++
  ...6-mt7603-build-TXWI-before-tx-status.patch |  74 +++++++++
  ...mt76-mt7603-quarantine-removed-WCIDs.patch | 154 ++++++++++++++++++
- 3 files changed, 259 insertions(+)
- create mode 100644 msg.txt
+ 2 files changed, 228 insertions(+)
  create mode 100644 package/kernel/mt76/patches/109-wifi-mt76-mt7603-build-TXWI-before-tx-status.patch
  create mode 100644 package/kernel/mt76/patches/110-wifi-mt76-mt7603-quarantine-removed-WCIDs.patch
 
-diff --git a/msg.txt b/msg.txt
-new file mode 100644
-index 0000000..b5bf9ef
---- /dev/null
-+++ b/msg.txt
-@@ -0,0 +1,31 @@
-+mt76: mt7603: fix a TX status race in tx_prepare_skb
-+
-+mt7603_tx_prepare_skb() adds the skb to the wcid's status IDR before it
-+builds the TXWI. Once the skb is there, a matching TX status makes
-+mt76_tx_status_skb_get() call mt76_tx_status_clear(), whose memset covers
-+info->status through status_driver_data and so clears the shared
-+control.vif and control.hw_key. mt7603_fill_txs() then writes ampdu_len
-+and ampdu_ack_len = 1 into the low bytes of control.vif, which becomes
-+0x00000101 while mt7603_mac_write_txwi() still reads it: on the G-2425G
-+(Linux 6.18.71, little-endian MIPS, oops=panic) the dereference of
-+mvif->idx oopses at BadVA 0xcd2 (mt7603_tx_prepare_skb+0xf4), 40-54
-+minutes apart under 2.4 GHz client churn.
-+
-+Packages two mt76 patches:
-+
-+  109-wifi-mt76-mt7603-build-TXWI-before-tx-status.patch
-+      Build the TXWI first, then add the skb to the status list and put
-+      the returned packet ID into TXD5. Packet IDs come from idr_alloc(),
-+      so a late status can also match a newer frame within one
-+      association; this is the primary fix.
-+
-+  110-wifi-mt76-mt7603-quarantine-removed-WCIDs.patch
-+      Keep a removed station's WCID out of allocation for five seconds,
-+      so a status from the previous association cannot match a frame of
-+      the new one. Falls back to the full pool when needed.
-+
-+The same order is in mt7615_tx_prepare_skb(); that is left for upstream,
-+where no crash from it is known here.
-+
-+Co-Authored-By: deepseek-v4.1-flash <noreply@deepseek.com>
-+Signed-off-by: Abhinav <look4abhinav@users.noreply.github.com>
 diff --git a/package/kernel/mt76/patches/109-wifi-mt76-mt7603-build-TXWI-before-tx-status.patch b/package/kernel/mt76/patches/109-wifi-mt76-mt7603-build-TXWI-before-tx-status.patch
 new file mode 100644
 index 0000000..2f38667
@@ -93,7 +54,7 @@ index 0000000..2f38667
 +mt7603_tx_prepare_skb() calls mt76_tx_status_skb_add() before
 +mt7603_mac_write_txwi(), so the skb is in the wcid's status IDR while
 +mac_write_txwi() still reads info->control. A TX status that matches it
-+runs mt76_tx_status_clear(), whose memset covers info->status through
++runs mt76_tx_status_clear(), whose memset covers info->status up to
 +status_driver_data and so clears the shared control.vif and
 +control.hw_key. mt7603_fill_txs() then writes ampdu_len and
 +ampdu_ack_len = 1 into the low bytes of control.vif, which becomes
