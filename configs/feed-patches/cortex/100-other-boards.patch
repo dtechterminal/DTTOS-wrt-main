@@ -6,8 +6,8 @@ index 039adc5..cf0276a 100644
  
  PKG_NAME:=cortex-update
  PKG_VERSION:=1.0
--PKG_RELEASE:=5
-+PKG_RELEASE:=7
+-PKG_RELEASE:=7
++PKG_RELEASE:=9
  PKG_LICENSE:=GPL-2.0-only
  PKG_MAINTAINER:=Ankur Pandey <ankurpandeyvns@gmail.com>
  
@@ -133,8 +133,8 @@ index 4058f67..3bf0e26 100644
  PKG_NAME:=luci-app-cortex
  LUCI_NAME:=luci-app-cortex
  PKG_VERSION:=1.0.0
--PKG_RELEASE:=42
-+PKG_RELEASE:=46
+-PKG_RELEASE:=43
++PKG_RELEASE:=47
  
  LUCI_TITLE:=Cortex network views
  LUCI_DESCRIPTION:=Dashboard, devices, client list with actions, ports, \

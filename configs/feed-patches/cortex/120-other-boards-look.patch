@@ -272,8 +272,8 @@ index aadb4af..3c35f88 100644
  PKG_NAME:=luci-theme-cortex
  LUCI_NAME:=luci-theme-cortex
  PKG_VERSION:=1.0.0
--PKG_RELEASE:=4
-+PKG_RELEASE:=5
+-PKG_RELEASE:=5
++PKG_RELEASE:=6
  
  LUCI_TITLE:=Cortex theme
  LUCI_DESCRIPTION:=Card-based LuCI theme with a dark icon rail, section \
