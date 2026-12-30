@@ -1,0 +1,111 @@
+From 7c8d61e41607c37ffa26fda8d0e3b7c05afd5eaa Mon Sep 17 00:00:00 2001
+From: Ankur Pandey <ankurpandeyvns@gmail.com>
+Date: Tue, 29 Dec 2026 19:17:52 +0530
+Subject: [PATCH 75/79] econet: en7528: leave out /sys/kernel/slab
+
+It is 3165 entries in sysfs, about 290 kB of memory that is never given
+back, and nothing on the router reads it. To look into slab memory, build
+with CONFIG_SLUB_SYSFS=y (or CONFIG_KERNEL_SLUB_DEBUG=y, which turns it on).
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ target/linux/econet/en751221/config-6.18      |  1 +
+ target/linux/econet/en751627/config-6.18      |  1 +
+ target/linux/econet/en7528/config-6.18        |  1 +
+ ...m-slub-make-sys-kernel-slab-optional.patch | 48 +++++++++++++++++++
+ 4 files changed, 51 insertions(+)
+ create mode 100644 target/linux/econet/patches-6.18/133-mm-slub-make-sys-kernel-slab-optional.patch
+
+diff --git a/target/linux/econet/en751221/config-6.18 b/target/linux/econet/en751221/config-6.18
+index 3954a2a..eb4c3e4 100644
+--- a/target/linux/econet/en751221/config-6.18
++++ b/target/linux/econet/en751221/config-6.18
+@@ -169,6 +169,7 @@ CONFIG_RPS=y
+ # CONFIG_SERIAL_8250_AIROHA is not set
+ CONFIG_SERIAL_MCTRL_GPIO=y
+ CONFIG_SERIAL_OF_PLATFORM=y
++CONFIG_SLUB_SYSFS=y
+ CONFIG_SMP=y
+ CONFIG_SMP_UP=y
+ CONFIG_SOCK_RX_QUEUE_MAPPING=y
+diff --git a/target/linux/econet/en751627/config-6.18 b/target/linux/econet/en751627/config-6.18
+index dfcea77..45c28fe 100644
+--- a/target/linux/econet/en751627/config-6.18
++++ b/target/linux/econet/en751627/config-6.18
+@@ -182,6 +182,7 @@ CONFIG_SCHED_SMT=y
+ CONFIG_SERIAL_8250_AIROHA=y
+ CONFIG_SERIAL_MCTRL_GPIO=y
+ CONFIG_SERIAL_OF_PLATFORM=y
++CONFIG_SLUB_SYSFS=y
+ CONFIG_SMP=y
+ CONFIG_SMP_UP=y
+ CONFIG_SOCK_RX_QUEUE_MAPPING=y
+diff --git a/target/linux/econet/en7528/config-6.18 b/target/linux/econet/en7528/config-6.18
+index 2499f9f..1aea9a8 100644
+--- a/target/linux/econet/en7528/config-6.18
++++ b/target/linux/econet/en7528/config-6.18
+@@ -217,6 +217,7 @@ CONFIG_SCHED_SMT=y
+ CONFIG_SERIAL_8250_AIROHA=y
+ CONFIG_SERIAL_MCTRL_GPIO=y
+ CONFIG_SERIAL_OF_PLATFORM=y
++# CONFIG_SLUB_SYSFS is not set
+ CONFIG_SMP=y
+ CONFIG_SMP_UP=y
+ CONFIG_SOCK_RX_QUEUE_MAPPING=y
+diff --git a/target/linux/econet/patches-6.18/133-mm-slub-make-sys-kernel-slab-optional.patch b/target/linux/econet/patches-6.18/133-mm-slub-make-sys-kernel-slab-optional.patch
+new file mode 100644
+index 0000000..654ba7c
+--- /dev/null
++++ b/target/linux/econet/patches-6.18/133-mm-slub-make-sys-kernel-slab-optional.patch
+@@ -0,0 +1,48 @@
++From: Ankur Pandey <ankurpandeyvns@gmail.com>
++Subject: [PATCH] mm/slub: make /sys/kernel/slab optional
++
++Every slab cache gets a directory with about twenty files in
++/sys/kernel/slab. Add an option to leave them out, as SLUB_TINY does
++without its other effects.
++
++---
++diff --git a/mm/Kconfig b/mm/Kconfig
++index 76001e9..4bf308c 100644
++--- a/mm/Kconfig
+++++ b/mm/Kconfig
++@@ -234,10 +234,21 @@ config SLAB_BUCKETS
++ 
++ 	  If unsure, say Y.
++ 
+++config SLUB_SYSFS
+++	bool "Show the slab caches in /sys/kernel/slab" if !SLUB_DEBUG
+++	default y
+++	depends on SYSFS && !SLUB_TINY
+++	help
+++	  Every slab cache gets a directory with about twenty files. With
+++	  some 150 caches that is about 300 kB of memory on a 32-bit system.
+++	  Say N on a system with little memory that nobody debugs that way.
+++
+++	  If unsure, say Y.
+++
++ config SLUB_STATS
++ 	default n
++ 	bool "Enable performance statistics"
++-	depends on SYSFS && !SLUB_TINY
+++	depends on SLUB_SYSFS
++ 	help
++ 	  The statistics are useful to debug slab allocation behavior in
++ 	  order find ways to optimize the allocator. This should never be
++diff --git a/mm/slab.h b/mm/slab.h
++index 0b49960..10d2939 100644
++--- a/mm/slab.h
+++++ b/mm/slab.h
++@@ -295,7 +295,7 @@ struct kmem_cache {
++ 	struct kmem_cache_node *node[MAX_NUMNODES];
++ };
++ 
++-#if defined(CONFIG_SYSFS) && !defined(CONFIG_SLUB_TINY)
+++#ifdef CONFIG_SLUB_SYSFS
++ #define SLAB_SUPPORTS_SYSFS 1
++ void sysfs_slab_unlink(struct kmem_cache *s);
++ void sysfs_slab_release(struct kmem_cache *s);
+-- 
+2.56.1
+
