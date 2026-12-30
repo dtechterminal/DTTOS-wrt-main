@@ -1,0 +1,61 @@
+From c5eeab5e65336d9fd95e918bb9e87e0b382a2796 Mon Sep 17 00:00:00 2001
+From: Ankur Pandey <ankurpandeyvns@gmail.com>
+Date: Tue, 29 Dec 2026 19:27:55 +0530
+Subject: [PATCH 67/79] mac80211: fewer queue flows on routers with 256 MB or
+ less
+
+1024 flows per radio instead of 4096: frees 288 KB per radio.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ ...fewer-queue-flows-with-little-memory.patch | 38 +++++++++++++++++++
+ 1 file changed, 38 insertions(+)
+ create mode 100644 package/kernel/mac80211/patches/subsys/990-wifi-mac80211-fewer-queue-flows-with-little-memory.patch
+
+diff --git a/package/kernel/mac80211/patches/subsys/990-wifi-mac80211-fewer-queue-flows-with-little-memory.patch b/package/kernel/mac80211/patches/subsys/990-wifi-mac80211-fewer-queue-flows-with-little-memory.patch
+new file mode 100644
+index 0000000..0aae4fd
+--- /dev/null
++++ b/package/kernel/mac80211/patches/subsys/990-wifi-mac80211-fewer-queue-flows-with-little-memory.patch
+@@ -0,0 +1,38 @@
++From: Ankur Pandey <ankurpandeyvns@gmail.com>
++Subject: [PATCH] wifi: mac80211: fewer queue flows with little memory
++
++Every radio gets a table of 4096 flows (36 bytes each) and as many CoDel
++states (24 bytes each). kvmalloc() rounds both up to a power of two, so
++that is 384 KB per radio. With 256 MB of RAM or less, use 1024 flows, as
++many as fq_codel has by default: 96 KB per radio.
++
++Two connections that land on the same flow share its turn; with 1024 that
++stays rare for the tens of connections that are queued at the same time.
++What may be queued (fq_limit, fq_memory_limit) does not change.
++
++Signed-off-by: Ankur Pandey <ankurpandeyvns@gmail.com>
++---
++--- a/net/mac80211/tx.c
+++++ b/net/mac80211/tx.c
++@@ -12,6 +12,8 @@
++ 
++ #include <linux/kernel.h>
++ #include <linux/slab.h>
+++#include <linux/mm.h>
+++#include <linux/sizes.h>
++ #include <linux/skbuff.h>
++ #include <linux/if_vlan.h>
++ #include <linux/etherdevice.h>
++@@ -1720,7 +1722,11 @@
++ 	bool supp_vht = false;
++ 	enum nl80211_band band;
++ 
++-	ret = fq_init(fq, 4096);
+++	/*
+++	 * The flow table and the CoDel state of 4096 flows take 384 KB per
+++	 * radio. With little memory, use as many flows as fq_codel does.
+++	 */
+++	ret = fq_init(fq, totalram_pages() > SZ_256M / PAGE_SIZE ? 4096 : 1024);
++ 	if (ret)
++ 		return ret;
++ 
+-- 
+2.56.1
+

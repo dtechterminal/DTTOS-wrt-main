@@ -1,0 +1,96 @@
+From 8cae306c43a869ab57acb9770f147d4638ef2027 Mon Sep 17 00:00:00 2001
+From: Ankur Pandey <ankurpandeyvns@gmail.com>
+Date: Tue, 29 Dec 2026 20:10:49 +0530
+Subject: [PATCH 64/79] econet-eth: do not reuse receive buffers after a failed
+ refill
+
+When the page pool had no memory, the next poll started with ring entries
+that were handled already and had no new buffer, and built a second skb on
+a buffer the stack owned. An empty ring could also stop reception for good.
+
+Needed before the receive pools and the free memory reserve get smaller:
+both make a failed refill more likely.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../125-qdma-rx-refill-out-of-memory.patch    | 68 +++++++++++++++++++
+ 1 file changed, 68 insertions(+)
+ create mode 100644 package/kernel/econet-eth/patches/125-qdma-rx-refill-out-of-memory.patch
+
+diff --git a/package/kernel/econet-eth/patches/125-qdma-rx-refill-out-of-memory.patch b/package/kernel/econet-eth/patches/125-qdma-rx-refill-out-of-memory.patch
+new file mode 100644
+index 0000000..17b3528
+--- /dev/null
++++ b/package/kernel/econet-eth/patches/125-qdma-rx-refill-out-of-memory.patch
+@@ -0,0 +1,68 @@
++From: Ankur Pandey <ankurpandeyvns@gmail.com>
++Subject: [PATCH] econet-eth: QDMA RX: do not reuse buffers after a failed refill
++
++en75_fill_rx_queue() stops early when the page pool has no memory and
++stores the last entry it filled in cpu_i. The next poll started at
++cpu_i + 1, with entries that were handled already and got no new buffer:
++their old length and buffer pointer were still set, so a second skb was
++built on a buffer the stack already owned.
++
++Remember where to look for the next frame on its own (next_i). When the
++refill fell behind, keep polling until it catches up: a ring without free
++entries raises no interrupt, so reception could stop for good.
++
++Signed-off-by: Ankur Pandey <ankurpandeyvns@gmail.com>
++---
++--- a/econet_qdma.c
+++++ b/econet_qdma.c
++@@ -151,7 +151,8 @@ struct en75_q_rx {
++ 	 * and qdma->lock is held */
++ 	struct en75_q_rx_ent		*entry;
++ 	struct desc			*desc;
++-	u16				cpu_i;
+++	u16				cpu_i;		/* last entry given to the hardware */
+++	u16				next_i;		/* next entry to look for a frame in */
++ 
++ 	/* Not modified after init */
++ 	struct en75_qdma		*qdma;
++@@ -454,16 +455,18 @@ static int en75_qdma_rx_process(struct en75_q_rx *q, int budget)
++ 	u32 cpu_i;
++ 	int done;
++ 
++-	/* The stored value of cpu_i is the last entry actually handled.
++-	 * Whereas hardware_i is the next entry that has not yet been received.
+++	/* Not q->cpu_i + 1: after a refill that ran out of memory the entries
+++	 * behind cpu_i were handled already and have no buffer.
+++	 * hardware_i is the next entry that has not yet been received.
++ 	 */
++-	cpu_i = (q->cpu_i + 1) % ndesc;
+++	cpu_i = q->next_i;
++ 
++ 	for (done = 0; done < budget && cpu_i != hardware_i; done++) {
++ 		en75_qdma_rx_process_one(q, cpu_i, dir);
++ 		cpu_i = (cpu_i + 1) % ndesc;
++ 	}
++ 
+++	q->next_i = cpu_i;
++ 	en75_fill_rx_queue(q, cpu_i);
++ 
++ 	return done;
++@@ -592,6 +595,10 @@ static int en75_qdma_rx_napi_poll(struct napi_struct *napi, int budget)
++ 		done += cur;
++ 	} while (cur && done < budget);
++ 
+++	/* The refill ran out of memory: an empty ring raises no interrupt */
+++	if (unlikely((q->cpu_i + 1) % q->ndesc != q->next_i))
+++		return budget;
+++
++ 	if (done < budget && napi_complete(napi)) {
++ 		union en75_irq_purpose purpose;
++ 		union irq_bit b;
++@@ -1021,6 +1028,7 @@ static int en75_init_rx_queue(struct en75_q_rx *q,
++ 	 * 1,2,3,[...],n, then we run it with 1 to do 0. */
++ 	en75_fill_rx_queue(q, 0);
++ 	en75_fill_rx_queue(q, 1);
+++	q->next_i = 1;
++ 
++ 	/* The RX hardware side considers that hwi == cpui means the queue is
++ 	 * full, not empty. Since cpui starts at 0, we initialize hwi to 1. */
+-- 
+2.56.1
+

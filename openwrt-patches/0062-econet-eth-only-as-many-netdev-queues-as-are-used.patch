@@ -1,0 +1,278 @@
+From 080d2a29fad95b4148bb2a7f5467a94da4fdadc1 Mon Sep 17 00:00:00 2001
+From: Ankur Pandey <ankurpandeyvns@gmail.com>
+Date: Tue, 29 Dec 2026 19:27:55 +0530
+Subject: [PATCH 62/79] econet-eth: only as many netdev queues as are used
+
+eth0 had 264 TX queues, and the stack gives 256 of them their own fq_codel
+of 68 KB: 17 MB of idle memory on a router with 256 MB. Traffic behind the
+switch only used one queue per LAN port, and all queues end in the same TX
+ring.
+
+Patch 123 leaves 8. The other 56 that offloaded ETS and HTB qdiscs send to
+come and go with "ethtool -K eth0 hw-tc-offload on", which those qdiscs
+needed before too. The 256 RX queues, of which only the first was ever
+looked at, become one.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ package/kernel/econet-eth/Makefile            |   2 +-
+ ...3-netdev-queues-only-as-many-as-used.patch | 234 ++++++++++++++++++
+ 2 files changed, 235 insertions(+), 1 deletion(-)
+ create mode 100644 package/kernel/econet-eth/patches/123-netdev-queues-only-as-many-as-used.patch
+
+diff --git a/package/kernel/econet-eth/Makefile b/package/kernel/econet-eth/Makefile
+index 3fcdc86..b6860b0 100644
+--- a/package/kernel/econet-eth/Makefile
++++ b/package/kernel/econet-eth/Makefile
+@@ -1,7 +1,7 @@
+ include $(TOPDIR)/rules.mk
+ 
+ PKG_NAME:=econet-eth
+-PKG_RELEASE:=2
++PKG_RELEASE:=3
+ 
+ PKG_SOURCE_PROTO:=git
+ PKG_SOURCE_URL:=https://github.com/cjdelisle/econet_eth.git
+diff --git a/package/kernel/econet-eth/patches/123-netdev-queues-only-as-many-as-used.patch b/package/kernel/econet-eth/patches/123-netdev-queues-only-as-many-as-used.patch
+new file mode 100644
+index 0000000..6a881ea
+--- /dev/null
++++ b/package/kernel/econet-eth/patches/123-netdev-queues-only-as-many-as-used.patch
+@@ -0,0 +1,234 @@
++From: Ankur Pandey <ankurpandeyvns@gmail.com>
++Subject: [PATCH] econet-eth: only as many netdev queues as are used
++
++Every hardware channel and queue was a netdev TX queue: 32 x 8 = 256. The
++stack gives each of them its own qdisc, and one fq_codel is 68 KB, so eth0
++held 17 MB of idle qdiscs. They all end in the same TX ring, and behind DSA
++the queue is the switch port's number minus one, so four of them saw
++traffic.
++
++Report the 8 queues of channel 0. Traffic behind DSA stays on the queue it
++had. The queues of channels 1..7, which offloaded ETS and HTB qdiscs send
++to, are added when hw-tc-offload is switched on and go when it is switched
++off; that feature was needed for them before too. Channels 8..31 were never
++used by the offload.
++
++There were also 256 RX queues. The driver has no use for them: it never
++records one, so the stack always took RPS settings from the first.
++
++With the sysfs entries of both (4485 of them) this frees about 17 MB.
++
++---
++--- a/econet_eth.h
+++++ b/econet_eth.h
++@@ -39,9 +39,12 @@ struct en75_soc_data {
++ #define EN75_NUM_QUEUES		8
++ #define EN75_NUM_CHANNELS	32
++ 
++-/* Number of queues reported to the kernel.
++- * Currently every chan/queue is made available. */
++-#define EN75_NUM_SOFT_QUEUES	(EN75_NUM_CHANNELS * EN75_NUM_QUEUES)
+++/* Netdev TX queues in use without offloaded QoS: the 8 queues of channel 0.
+++ * All of them end in the same TX ring, and the stack gives each one a qdisc
+++ * (fq_codel: 68 KB), so more only cost memory. DSA picks them by switch port:
+++ * port N goes to queue N - 1. See econet_qos.h for the ones QoS adds.
+++ */
+++#define EN75_NUM_TX_QUEUES	EN75_NUM_QUEUES
++ 
++ /* A chain is 1 TX ring + 1 RX ring, each QDMA has 2 chains. */
++ #define QDMA_NUM_CHAINS		2
++--- a/econet_port.c
+++++ b/econet_port.c
++@@ -672,9 +672,18 @@ static u16 en75_dev_select_queue(struct net_device *dev, struct sk_buff *skb,
++ {
++ 	struct en75_gdm_port *port = netdev_priv(dev);
++ 
++-	/* Without offloaded QoS keep the stock hash over the 256 queues. */
++-	if (likely(!en75_qos_active(&port->qos)))
+++	/* Without offloaded QoS the stock choice behind DSA: by switch port
+++	 * (the tagger records it). Without DSA one queue.
+++	 */
+++	if (likely(!en75_qos_active(&port->qos))) {
+++		/* The queues of a channel are strict priority by default: do not
+++		 * let a flow hash decide who goes first. fq_codel on one queue
+++		 * shares fairly.
+++		 */
+++		if (!netdev_uses_dsa(dev))
+++			return 0;
++ 		return netdev_pick_tx(dev, skb, sb_dev);
+++	}
++ 
++ 	return en75_qos_select_queue(&port->qos, dev, skb);
++ }
++@@ -688,7 +697,7 @@ static int en75_dev_set_features(struct net_device *dev,
++ 		netdev_err(dev, "remove the offloaded ETS/HTB qdiscs first\n");
++ 		return -EBUSY;
++ 	}
++-	return 0;
+++	return en75_qos_set_hw_tc(&port->qos, !!(features & NETIF_F_HW_TC));
++ }
++ 
++ static void en75_dev_uninit(struct net_device *dev)
++@@ -856,18 +865,18 @@ struct net_device *en75_alloc_gdm_port(struct en75_eth *eth,
++ 	int err;
++ 
++ 	ndev = devm_alloc_etherdev_mqs(eth->dev, sizeof(*port),
++-				       EN75_QOS_NUM_TX_QUEUES,
++-				       EN75_NUM_SOFT_QUEUES);
+++				       EN75_QOS_NUM_TX_QUEUES, 1);
++ 	if (!ndev) {
++ 		dev_err(eth->dev, "alloc_etherdev failed\n");
++ 		return ERR_PTR(-ENOMEM);
++ 	}
++-	/* The extra EN75_NUM_CHANNELS TX queues are HTB offload leaf queues;
++-	 * they are only enabled while a leaf exists (econet_qos.c). HTB puts
++-	 * its direct qdiscs on the queues that are real when it is created,
++-	 * so they must start disabled.
+++	/* The other TX queues are for offloaded QoS (econet_qos.c): those of
+++	 * channels 1..7 come with the hw-tc-offload feature, the HTB leaf
+++	 * queues only while a leaf exists. HTB puts its direct qdiscs on the
+++	 * queues that are real when it is created, so the leaf queues must
+++	 * start disabled.
++ 	 */
++-	netif_set_real_num_tx_queues(ndev, EN75_NUM_SOFT_QUEUES);
+++	netif_set_real_num_tx_queues(ndev, EN75_NUM_TX_QUEUES);
++ 
++ 	ndev->netdev_ops = &en75_netdev_ops;
++ 	ndev->ethtool_ops = &en75_ethtool_ops;
++--- a/econet_qos.c
+++++ b/econet_qos.c
++@@ -21,6 +21,8 @@
++  * Nothing here touches the hardware until a tc qdisc asks for offload, and
++  * that needs the hw-tc-offload feature, which is off by default.
++  *
+++ *   ethtool -K eth0 hw-tc-offload on
+++ *	-> also adds the netdev TX queues of channels 1..7
++  *   tc qdisc replace dev eth0 root handle 1: htb offload
++  *   tc class add dev eth0 parent 1: classid 1:1 htb rate 20mbit
++  *	-> QDMA channel 1 (= DSA port 1 on the conduit) limited to 20 Mbit/s;
++@@ -611,22 +613,46 @@ static void qos_rl_disable(struct en75_qos *qos, int ch)
++ 	qos_rl_restore_global(qos);
++ }
++ 
++-/* --- HTB --------------------------------------------------------------- */
+++/* --- netdev TX queues in use ------------------------------------------- */
++ 
++-static void qos_htb_update_txqs(struct en75_qos *qos)
+++static int qos_update_txqs(struct en75_qos *qos)
++ {
++-	unsigned int n = EN75_NUM_SOFT_QUEUES;
+++	unsigned int n = EN75_NUM_TX_QUEUES;
++ 	int err;
++ 
+++	BUILD_BUG_ON(EN75_NUM_TX_QUEUES > EN75_QOS_HTB_QID_BASE);
+++
++ 	if (qos->htb_chans)
++ 		n = EN75_QOS_HTB_QID_BASE + fls(qos->htb_chans);
+++	else if (qos->hw_tc)
+++		n = EN75_QOS_HTB_QID_BASE;
++ 	if (n == qos->dev->real_num_tx_queues)
++-		return;
+++		return 0;
++ 	err = netif_set_real_num_tx_queues(qos->dev, n);
++ 	if (err)
++ 		netdev_warn(qos->dev, "qos: real_num_tx_queues %u: %d\n", n, err);
+++	return err;
++ }
++ 
+++/* The hw-tc-offload feature is switched, before any qdisc can use it (and
+++ * after the last one is gone). Under RTNL.
+++ */
+++int en75_qos_set_hw_tc(struct en75_qos *qos, bool on)
+++{
+++	bool was = qos->hw_tc;
+++	int err;
+++
+++	guard(mutex)(&qos->lock);
+++
+++	qos->hw_tc = on;
+++	err = qos_update_txqs(qos);
+++	if (err)
+++		qos->hw_tc = was;
+++	return err;
+++}
+++
+++/* --- HTB --------------------------------------------------------------- */
+++
++ static int qos_htb_rate(struct tc_htb_qopt_offload *opt, u32 *kbps, u32 *pir,
++ 			u32 *pbs)
++ {
++@@ -687,7 +713,7 @@ int en75_qos_setup_htb(struct en75_qos *qos, struct tc_htb_qopt_offload *opt)
++ 		for_each_set_bit(ch, &chans, EN75_QOS_NUM_CHANNELS)
++ 			qos_htb_del(qos, ch);
++ 		qos->htb_major = 0;
++-		qos_htb_update_txqs(qos);
+++		qos_update_txqs(qos);
++ 		break;
++ 	case TC_HTB_LEAF_ALLOC_QUEUE:
++ 		if (opt->parent_classid != TC_HTB_CLASSID_ROOT) {
++@@ -717,7 +743,7 @@ int en75_qos_setup_htb(struct en75_qos *qos, struct tc_htb_qopt_offload *opt)
++ 		qos_htb_store(qos, ch, kbps, pir, pbs);
++ 		qos->htb_chans |= BIT(ch);
++ 		qos_update_txcap(qos, ch);
++-		qos_htb_update_txqs(qos);
+++		qos_update_txqs(qos);
++ 		opt->qid = EN75_QOS_HTB_QID_BASE + ch;
++ 		break;
++ 	case TC_HTB_NODE_MODIFY:
++@@ -748,7 +774,7 @@ int en75_qos_setup_htb(struct en75_qos *qos, struct tc_htb_qopt_offload *opt)
++ 		if (ch < 0 || !(qos->htb_chans & BIT(ch)))
++ 			return -ENOENT;
++ 		qos_htb_del(qos, ch);
++-		qos_htb_update_txqs(qos);
+++		qos_update_txqs(qos);
++ 		break;
++ 	case TC_HTB_LEAF_QUERY_QUEUE:
++ 		if (ch < 0 || !(qos->htb_chans & BIT(ch)))
++--- a/econet_qos.h
+++++ b/econet_qos.h
++@@ -28,17 +28,19 @@
++ #define EN75_QOS_NUM_CHANNELS	8
++ #define EN75_QOS_NUM_HWQ	(EN75_QOS_NUM_CHANNELS * EN75_NUM_QUEUES)
++ 
++-/* The 256 netdev TX queues are channel * 8 + queue. HTB offload leaves get
++- * one extra netdev queue per channel above that (the qid the HTB core
++- * attaches the leaf qdisc to). A rate-limited channel without an ETS
++- * qdisc sends all its traffic through that leaf queue, so the class's
++- * qdisc (pfifo by default, fq_codel if the user grafts it) holds the
++- * backlog; with an ETS qdisc below the class the traffic uses the
++- * per-hardware-queue netdev queues, so the hardware scheduler sees one
++- * backlog per queue.
+++/* A netdev TX queue is channel * 8 + queue. Only channel 0's are in use until
+++ * "ethtool -K <dev> hw-tc-offload on" adds those of the other channels an
+++ * offloaded qdisc can use. HTB offload leaves get one extra netdev queue per
+++ * channel above that (the qid the HTB core attaches the leaf qdisc to).
+++ *
+++ * A rate-limited channel without an ETS qdisc sends all its traffic through
+++ * that leaf queue, so the class's qdisc (pfifo by default, fq_codel if the
+++ * user grafts it) holds the backlog; with an ETS qdisc below the class the
+++ * traffic uses the per-hardware-queue netdev queues, so the hardware
+++ * scheduler sees one backlog per queue.
++  */
++-#define EN75_QOS_HTB_QID_BASE	EN75_NUM_SOFT_QUEUES
++-#define EN75_QOS_NUM_TX_QUEUES	(EN75_NUM_SOFT_QUEUES + EN75_QOS_NUM_CHANNELS)
+++#define EN75_QOS_HTB_QID_BASE	EN75_QOS_NUM_HWQ
+++#define EN75_QOS_NUM_TX_QUEUES	(EN75_QOS_NUM_HWQ + EN75_QOS_NUM_CHANNELS)
++ 
++ /* The last skb->cb byte: written by en75_dev_xmit() for every frame it
++  * puts on the ring (the driver owns the cb from ndo_start_xmit until the
++@@ -62,6 +64,7 @@ struct en75_qos {
++ 	 * xmit-side queue selection only deviates from the stock hash then.
++ 	 */
++ 	bool active;
+++	bool hw_tc;		/* the hw-tc-offload feature is on */
++ 
++ 	/* ETS state */
++ 	u32 ets_chans;				/* channels with an ETS config */
++@@ -116,6 +119,7 @@ static inline bool en75_qos_active(const struct en75_qos *qos)
++ 
++ u16 en75_qos_select_queue(struct en75_qos *qos, struct net_device *dev,
++ 			  struct sk_buff *skb);
+++int en75_qos_set_hw_tc(struct en75_qos *qos, bool on);
++ int en75_qos_setup_ets(struct en75_qos *qos, struct tc_ets_qopt_offload *opt);
++ int en75_qos_setup_htb(struct en75_qos *qos, struct tc_htb_qopt_offload *opt);
++ 
+-- 
+2.56.1
+
