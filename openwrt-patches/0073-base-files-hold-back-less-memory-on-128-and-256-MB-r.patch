@@ -1,0 +1,58 @@
+From 0f4328c7cd03b17697a1d2ee808717e4daa5eae9 Mon Sep 17 00:00:00 2001
+From: Ankur Pandey <ankurpandeyvns@gmail.com>
+Date: Tue, 29 Dec 2026 19:17:52 +0530
+Subject: [PATCH 73/79] base-files: hold back less memory on 128 and 256 MB
+ routers
+
+min_free_kbytes was 16 MB for every router with more than 64 MB. The
+kernel's own rule gives about 1.9 MB for 256 MB. Routers with 64 MB have
+run with 8 MB here, with the same network drivers, so 128 and 256 MB
+routers now get that too. More than 256 MB keeps 16 MB.
+
+The lists of free pages that each CPU keeps for itself take their size
+from the same setting. On a 256 MB router with four CPUs they held 13 to 19 MB of
+empty pages that "free" shows as used. They are now
+limited to a 64th of the memory (3.6 MB there).
+
+To go back, put these in /etc/sysctl.conf, which is read afterwards:
+
+  vm.min_free_kbytes=16384
+  vm.percpu_pagelist_high_fraction=0
+
+Needs the econet-eth fix for a failed receive refill: with a smaller
+reserve that path is more likely.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ package/base-files/files/etc/init.d/sysctl | 8 +++++++-
+ 1 file changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/package/base-files/files/etc/init.d/sysctl b/package/base-files/files/etc/init.d/sysctl
+index 4db5644..eaadf10 100755
+--- a/package/base-files/files/etc/init.d/sysctl
++++ b/package/base-files/files/etc/init.d/sysctl
+@@ -7,7 +7,7 @@ apply_defaults() {
+ 	local mem="$(awk '/^MemTotal:/ {print $2}' /proc/meminfo)"
+ 	local min_free frag_low_thresh frag_high_thresh
+ 
+-	if [ "$mem" -gt 65536 ]; then # 128M
++	if [ "$mem" -gt 262144 ]; then # 512M
+ 		min_free=16384
+ 	elif [ "$mem" -gt 32768 ]; then # 64M
+ 		min_free=8192
+@@ -19,6 +19,12 @@ apply_defaults() {
+ 
+ 	sysctl -qw vm.min_free_kbytes="$min_free"
+ 
++	# The free pages each CPU keeps to itself follow from min_free_kbytes:
++	# 1.25 times that in all when idle, an eighth of the memory under load.
++	# They count as used, and other CPUs get them only once memory runs
++	# short. Keep a 64th of the memory, shared out between the CPUs.
++	sysctl -qw vm.percpu_pagelist_high_fraction=64
++
+ 	[ "$frag_low_thresh" ] && sysctl -qw \
+ 		net.ipv4.ipfrag_low_thresh="$frag_low_thresh" \
+ 		net.ipv4.ipfrag_high_thresh="$frag_high_thresh" \
+-- 
+2.56.1
+
