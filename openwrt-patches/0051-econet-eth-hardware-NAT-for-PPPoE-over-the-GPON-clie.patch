@@ -1,4 +1,4 @@
-From d12ffeb9e817df4a68edaa774bc56b0e94992ba2 Mon Sep 17 00:00:00 2001
+From 9758240ac6ee006dc944d0f21d2fdf35faf74a43 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Mon, 7 Dec 2026 03:44:50 +0530
 Subject: [PATCH 51/61] econet-eth: hardware NAT for PPPoE over the GPON client

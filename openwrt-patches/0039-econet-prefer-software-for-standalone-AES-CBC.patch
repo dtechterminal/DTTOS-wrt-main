@@ -1,4 +1,4 @@
-From 02db4fe167276e800449a97e7a70f4455b17743f Mon Sep 17 00:00:00 2001
+From 87b2cf89459135918e0121485fd03a3b2f4e00a4 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Wed, 2 Dec 2026 15:21:29 +0530
 Subject: [PATCH 39/61] econet: prefer software for standalone AES-CBC

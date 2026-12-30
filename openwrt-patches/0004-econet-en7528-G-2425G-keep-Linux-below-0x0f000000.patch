@@ -1,4 +1,4 @@
-From f65107734cea2ab592852ca977cf044d079f89a0 Mon Sep 17 00:00:00 2001
+From fc8e0a068d47a9df1bdb811610431c171e235042 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Tue, 1 Dec 2026 04:14:24 +0530
 Subject: [PATCH 04/61] econet: en7528: G-2425G: keep Linux below 0x0f000000

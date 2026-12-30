@@ -1,4 +1,4 @@
-From 87b2a70163f3bd776eafca61003697f29c6a9218 Mon Sep 17 00:00:00 2001
+From 66b49e9d1e6be7c6ee93be00b228454839a330eb Mon Sep 17 00:00:00 2001
 From: dttos <dttos@localhost>
 Date: Mon, 28 Dec 2026 20:45:00 +0530
 Subject: [PATCH 60/61] dnsmasq: look for another DHCP server again when a port

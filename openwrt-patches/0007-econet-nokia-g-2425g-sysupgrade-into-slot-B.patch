@@ -1,4 +1,4 @@
-From 71c4ce9d357d02b2632b08e57731349559df95f7 Mon Sep 17 00:00:00 2001
+From ef59d0971459898c204259235ccbfdddedb91e5e Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Tue, 1 Dec 2026 06:44:25 +0530
 Subject: [PATCH 07/61] econet: nokia g-2425g: sysupgrade into slot B

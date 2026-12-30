@@ -1,4 +1,4 @@
-From e45ad7b0a76be1705b22e494e9fd5b767bc5dc5e Mon Sep 17 00:00:00 2001
+From 5a0584f65844b6fb5a0e57f82db469907b32aaf8 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Sun, 13 Dec 2026 00:27:40 +0530
 Subject: [PATCH 52/61] econet: en7528: nokia g-2425g: read the WiFi EEPROMs

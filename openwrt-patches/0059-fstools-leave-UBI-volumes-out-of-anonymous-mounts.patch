@@ -1,4 +1,4 @@
-From 8e3baedb77ae0b1c857c037e988a7f543a41f91b Mon Sep 17 00:00:00 2001
+From 90b08af7498cb30b1f770d450eec440ae2f43c3c Mon Sep 17 00:00:00 2001
 From: dttos <dttos@localhost>
 Date: Sun, 27 Dec 2026 01:33:43 +0530
 Subject: [PATCH 59/61] fstools: leave UBI volumes out of anonymous mounts

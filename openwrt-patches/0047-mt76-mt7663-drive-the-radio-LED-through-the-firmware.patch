@@ -1,4 +1,4 @@
-From f2ba47b439f5cabfb1917db3304f87ce303a370c Mon Sep 17 00:00:00 2001
+From b898ad00f1288de99107e52f333f9f6f49f0de51 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Fri, 4 Dec 2026 23:57:11 +0530
 Subject: [PATCH 47/61] mt76: mt7663: drive the radio LED through the firmware

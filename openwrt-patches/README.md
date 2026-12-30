@@ -3,13 +3,13 @@
 The port's OpenWrt changes, exported from the local `nokia-g2425g` branch with
 `git format-patch`. They apply on top of upstream openwrt/openwrt `main` at:
 
-    218fac3ebf7d68c9277de724252215edafa3085f  (2026-12-29 wifi-scripts: add iwregget ucode utility to inspect regulatory domain)
+    396cb9911d3bb5602696c0963861c1ebc3672c72  (2026-12-30 mxs: enable audio on the Olimex OLinuXino boards)
 
 To rebuild the tree:
 
     git clone https://github.com/openwrt/openwrt.git openwrt
     cd openwrt
-    git checkout -b nokia-g2425g 218fac3ebf7d68c9277de724252215edafa3085f
+    git checkout -b nokia-g2425g 396cb9911d3bb5602696c0963861c1ebc3672c72
     git am ../openwrt-patches/*.patch
     ln -s ../configs/files files          # test overlay: early SSH, bootcount
     cp ../configs/feeds.conf feeds.conf   # feeds pinned to the tested revisions
