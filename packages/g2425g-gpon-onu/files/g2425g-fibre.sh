@@ -105,6 +105,33 @@ fi
 ip link set "$GPON_NETDEV" up 2>/dev/null
 /etc/init.d/g2425g-omci running 2>/dev/null || /etc/init.d/g2425g-omci start
 
+# the phase while the re-arm waits: the ONU can register, lose the light or
+# drop back meanwhile (issue #136: "re-arming" shown for minutes at O5)
+note_phase() {
+	local now=registering
+	if [ "$(field state)" = O5 ]; then
+		[ "$(cat "$STATE/phase")" = up ] || log "registered (O5, ONU-ID $(field onu_id))"
+		now=up
+	elif [ "$(field armed)" != 1 ] && [ "$(field synced)" != 1 ]; then
+		now=no-signal
+	fi
+	echo $now > "$STATE/phase"
+}
+
+# wait SECONDS before the next re-arm, keeping the phase current. Only a halt
+# ends the wait early (the loop then stops for good); anything else waits it
+# out, so the back-off stays as long as it was.
+backoff() {
+	local left=$1 step
+	while [ "$left" -gt 0 ]; do
+		step=$((left < 5 ? left : 5))
+		sleep $step
+		left=$((left - step))
+		[ "$(field halted)" = 1 ] && return
+		note_phase
+	done
+}
+
 fails=0
 while :; do
 	if [ "$(field halted)" = 1 ]; then
@@ -114,7 +141,7 @@ while :; do
 	fi
 	st=$(field state)
 	if [ "$st" = O5 ]; then
-		[ "$(cat "$STATE/phase")" = up ] || { log "registered (O5, ONU-ID $(field onu_id))"; echo up > "$STATE/phase"; }
+		note_phase
 		fails=0
 		sleep 5
 		continue
@@ -139,5 +166,5 @@ while :; do
 	fi
 	fails=$((fails + 1))
 	delay=$((fails < 3 ? 2 : fails < 10 ? 30 : 300))
-	sleep $delay
+	backoff $delay
 done

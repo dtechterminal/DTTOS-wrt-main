@@ -100,7 +100,7 @@ uname() { echo 0.0.0; }
 sleep() {
 	SLEEPS=$((${SLEEPS:-0} + 1))
 	[ "$SLEEPS" -gt "${MAX_SLEEPS:-1000}" ] && { echo "(stopped after $SLEEPS sleeps)" >> "$F/trace"; exit 0; }
-	:
+	[ -z "$ON_SLEEP" ] || . "$ON_SLEEP"
 }
 EOF
 # a tool another script calls runs with the same stubs
@@ -185,12 +185,29 @@ KEEP=1 ONU_HALTED=1 run onu-load-halted g2425g-gpon-onu load
 KEEP=1 RMMOD_FAIL=gpon_onu run fibre-stop-rmmod-fails fibre-stop
 
 # g2425g-fibre: a cold start up to the watch loop, and a halted ONU
+# (26 sleeps: two 2 s waits, then four 30 s ones in 5 s steps)
 mkdir -p "$tmp/rxinit"
 printf '6 00 01\n' > "$tmp/rxinit/bank6.txt"
 printf '3 00 01\n' > "$tmp/rxinit/bank3.txt"
-RXINIT_DIR=$tmp/rxinit MAX_SLEEPS=6 run fibre-cold g2425g-fibre
+RXINIT_DIR=$tmp/rxinit MAX_SLEEPS=26 run fibre-cold g2425g-fibre
 RXINIT_DIR=$tmp/rxinit ONU_HALTED=1 run fibre-halted g2425g-fibre
 RXINIT_DIR=$tmp/rxinit ONU_SYNCED=0 MAX_SLEEPS=6 run fibre-no-signal g2425g-fibre
+# the back-off before a re-arm (issue #136): the phase follows the driver
+# while it waits, the wait stays 30 s, and a halt ends it. ON_SLEEP runs at
+# every sleep: it changes the driver's state and traces time, phase, message.
+cat > "$tmp/backoff" <<'EOS'
+T=$((${T:-0} + $1))
+echo "sleep $1 (t=$T) phase=$(cat "$F/run/g2425g-fibre/phase") last=$(cat "$F/run/g2425g-fibre/last")" >> "$F/trace"
+set_status() { sed -i "$1" "$F"/sys/bus/platform/drivers/gpon-onu/1fb64000.pon/status; }
+case "$BACKOFF $T" in
+"o5 14") set_status 's/^state=.*/state=O5/' ;;
+"o5 24") set_status 's/^state=.*/state=O2/; s/^synced=.*/synced=0/' ;;
+"o5 29") set_status 's/^synced=.*/synced=1/' ;;
+"halt 14") set_status 's/^halted=.*/halted=1/' ;;
+esac
+EOS
+ON_SLEEP=$tmp/backoff BACKOFF=o5 RXINIT_DIR=$tmp/rxinit MAX_SLEEPS=12 run fibre-backoff-o5 g2425g-fibre
+ON_SLEEP=$tmp/backoff BACKOFF=halt RXINIT_DIR=$tmp/rxinit MAX_SLEEPS=12 run fibre-backoff-halt g2425g-fibre
 
 # the Richerlink RH821GWV-DG: GPIO 16 and the EN7571, with no receive init; the
 # fibre service loads everything from nothing
@@ -200,7 +217,7 @@ KEEP=1 run rh821gwv-onu-arm g2425g-gpon-onu arm
 KEEP=1 run rh821gwv-onu-unload g2425g-gpon-onu unload
 GPIO_BITS=0x200000 run rh821gwv-gpio-low g2425g-gpon-onu load
 LASER_HELD=0 run rh821gwv-not-held-off g2425g-gpon-onu load
-MAX_SLEEPS=6 run rh821gwv-fibre-cold g2425g-fibre
+MAX_SLEEPS=26 run rh821gwv-fibre-cold g2425g-fibre
 unset BOARD GPIO_CTRL1 GPIO_BITS
 
 # without the include every tool stops before it touches anything

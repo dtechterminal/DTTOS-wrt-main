@@ -382,6 +382,8 @@ struct gpon_onu {
 	u32 int_delay_probed;
 	u32 psync_first, fine_first;	/* at the first O5 since load */
 	bool psync_first_valid;
+	u64 bip_errors;			/* downstream BIP errors at O5; reading clears the chip's count */
+	bool bip_valid;			/* the count has been read */
 	u32 o5_eqd_changes;
 	bool o3_preranged;	/* O3: PHY oper state 2 (O3/O4 preamble), else 3 */
 	struct delayed_work poll;
@@ -1826,7 +1828,13 @@ static int hw_read_bip(void *hw, u32 *count)
 {
 	struct gpon_onu *o = hw;
 
-	return airoha_xpon_phy_take_gpon_bip(o->phy, count);
+	int ret = airoha_xpon_phy_take_gpon_bip(o->phy, count);
+
+	if (!ret) {
+		o->bip_errors += *count;
+		o->bip_valid = true;
+	}
+	return ret;
 }
 
 static void hw_event(void *hw, bool crit, const char *msg)
@@ -2319,7 +2327,9 @@ static ssize_t status_show(struct device *dev, struct device_attribute *attr, ch
 {
 	struct gpon_onu *o = dev_get_drvdata(dev);
 	struct onu_ctl *c = &o->ctl;
+	struct airoha_xpon_phy_gpon_rx_counters rc;
 	u64 now = onu_now_ms();
+	bool fec_ds, fec_us;
 	u32 remain = 0;
 	int len;
 
@@ -2401,6 +2411,16 @@ static ssize_t status_show(struct device *dev, struct device_attribute *attr, ch
 	len += sysfs_emit_at(buf, len,
 			     "int_delay_probed=%u\nint_delay_adj=%d\no5_eqd_mode=%u\no5_eqd_changes=%u\n",
 			     o->int_delay_probed, int_delay_adj, o5_eqd_mode, o->o5_eqd_changes);
+	/* downstream errors since the PHY was set up; the FEC ones wrap at 32 bits */
+	if (!airoha_xpon_phy_get_gpon_fec_status(o->phy, &fec_ds, &fec_us))
+		len += sysfs_emit_at(buf, len, "fec_ds=%u\nfec_us=%u\n", fec_ds, fec_us);
+	if (!airoha_xpon_phy_get_gpon_rx_counters(o->phy, &rc))
+		len += sysfs_emit_at(buf, len,
+				     "fec_codewords=%u\nfec_corrected=%u\nfec_uncorrectable=%u\nds_lof=%u\n",
+				     rc.fec_codewords, rc.fec_corrected_codewords,
+				     rc.fec_uncorrectable_codewords, rc.lof);
+	if (o->bip_valid)
+		len += sysfs_emit_at(buf, len, "bip_errors=%llu\n", o->bip_errors);
 	mutex_unlock(&o->lock);
 	return len;
 }
