@@ -331,33 +331,100 @@ export function configured(c) {
 		{ cfg, trial: c.get('network', LAN, 'trial') == '1', v6: w.ipv6 != '0', mtu: w.mtu } : null;
 };
 
+/* the VLAN IDs of this router's own LAN: those of its bridge and of the
+ * networks on it (the web UI's rule, cortex/vlan.js model()) */
+function lan_vlans(c) {
+	let devs = sections(c, 'network', 'device');
+	let vdev = (n) => filter(devs, (d) => d.name == n && d.type == '8021q')[0];
+	let bridge = (n) => filter(devs, (d) => d.name == n && d.type == 'bridge')[0];
+	let dev = c.get('network', 'lan', 'device') ?? '';
+	let br = bridge(vdev(dev)?.ifname ?? replace(dev, /\.[0-9]+$/, '')) ?? bridge('br-lan');
+
+	if (!br)
+		return [];
+
+	let vids = map(filter(sections(c, 'network', 'bridge-vlan'), (v) => v.device == br.name), (v) => +v.vlan);
+
+	for (let i in sections(c, 'network', 'interface')) {
+		let vd = vdev(i.device), m = match(i.device ?? '', /^(.+)\.([0-9]+)$/);
+
+		if (vd ? vd.ifname == br.name : m?.[1] == br.name)
+			push(vids, +(vd?.vid ?? m[2]));
+		/* on the bridge itself: VLAN 1 while there are no bridge VLANs */
+		else if (i.device == br.name && !length(vids) && br.vlan_filtering != '1')
+			push(vids, 1);
+	}
+
+	return vids;
+}
+
 /*
  * The ports passthrough would use: those of bridge mode when the WAN is
- * bridged, else the WAN's own port with no downstream (o.downstream, a LAN
- * port, and o.vlan, default the WAN port's VLAN, say it then).
- * -> { device, downstream, bridge } or { error }
+ * bridged, else the WAN's own port with no downstream. The caller can name
+ * them: o.downstream, a LAN port or a VLAN of one (lan2.100), and o.vlan,
+ * its VLAN (default: the WAN port's). When bridge mode passes every VLAN the
+ * fibre's is not known, so the caller's VLAN is the one to dial on.
+ * -> { device, downstream, bridge } or { error }, the words of the web UI's
+ * cortex/bridge.js check() where it has the case:
+ *   'nowan'    no PPPoE on the fibre        'noport'   not a LAN port
+ *   'badvlan'  not a VLAN ID                'novlan'   bridge mode passes
+ *   every VLAN: which one to dial on is not said
+ *   'shared'   another connection uses the fibre VLAN
+ *   'lanvlan'  this router's LAN has a VLAN with this ID
+ *   'used'     something else uses that VLAN of the port
+ *   'lanport'  something else uses the port as a whole
  */
 export function ports(c, o) {
 	let w = c.get_all('network', WAN);
-	let br = w ? wan_bridge(w, sections(c, 'network', 'device')) : null;
+	let devs = sections(c, 'network', 'device'), ifs = sections(c, 'network', 'interface');
+	let br = w ? wan_bridge(w, devs) : null;
 	let is_lan = (p) => match(base(p), /^lan[0-9]+$/) != null;
 	let device = br ? filter(br.ports, (p) => !is_lan(p))[0] : w?.device;
-	let downstream = br ? filter(br.ports, is_lan)[0] : null;
 
 	if (!valid_dev(device) || (!br && w.proto != 'pppoe'))
 		return { error: 'nowan' };
-	if (o?.downstream) {
-		let vlan = '' + (o.vlan ?? split(device, '.')[1] ?? '');
 
-		if (vlan != '' && (!match(vlan, /^[0-9]{1,4}$/) || +vlan < 1 || +vlan > 4094))
-			return { error: 'badvlan' };
-		downstream = index(o.downstream, '.') > 0 || vlan == '' ? o.downstream : `${o.downstream}.${vlan}`;
-	}
-	if (!valid_dev(downstream) || !is_lan(downstream))
+	let m = match(o?.downstream || (br ? filter(br.ports, is_lan)[0] : null) || '', /^(lan[0-9]+)(\.([0-9]+))?$/);
+
+	if (!m)
 		return { error: 'noport' };
 
-	/* a whole port can only be used when no other bridge has it */
-	if (length(filter(sections(c, 'network', 'device'), (d) => d.type == 'bridge' && d.name != br?.device && downstream in list(d.ports))))
+	let vid = '' + (m[3] ?? o?.vlan ?? split(device, '.')[1] ?? '');
+
+	if (vid != '' && (!match(vid, /^[0-9]{1,4}$/) || +vid < 1 || +vid > 4094))
+		return { error: 'badvlan' };
+
+	let picked = br && index(device, '.') < 0;
+
+	if (picked && vid == '')
+		return { error: 'novlan' };
+	if (picked)
+		device = `${device}.${+vid}`;
+
+	let downstream = vid == '' ? m[1] : `${m[1]}.${+vid}`;
+
+	if (!valid_dev(device) || !valid_dev(downstream))
+		return { error: 'noport' };
+
+	/* a session with a MAC of its own (a macvlan) on the fibre VLAN. What is
+	 * on the WAN's own VLAN directly goes with it (stage()), but on one that
+	 * was only picked now it is a connection of its own */
+	for (let i in ifs) {
+		let mv = filter(devs, (d) => d.type == 'macvlan' && d.name == i.device)[0];
+
+		if (i['.name'] != WAN && (mv ? mv.ifname == device : picked && i.device == device))
+			return { error: 'shared' };
+	}
+	if (vid != '' && +vid in lan_vlans(c))
+		return { error: 'lanvlan' };
+
+	/* bridge mode's own bridge goes away; ours is what stage() finds */
+	let used = length(filter(ifs, (i) => i['.name'] != LAN && i.device == downstream)) ||
+		length(filter(devs, (d) => d.name != br?.device && (d.ifname == downstream || downstream in list(d.ports))));
+
+	if (used && vid != '')
+		return { error: 'used' };
+	if (used)
 		return { error: 'lanport' };
 
 	return { device, downstream, bridge: br?.device ?? null };

@@ -156,6 +156,33 @@ eq(pt.stage(c, { device: 'pon0.100', downstream: 'lan2.100' }, false), 'nologin'
 c.set('network', 'wan', 'proto', 'dhcp');
 eq(pt.ports(c, { downstream: 'lan2' }).error, 'nowan', 'only a PPPoE WAN');
 
+/* what the VLAN would collide with, in the words of the web page */
+let world = (set) => { let k = cursor(); for (let sid, v in set) { if (v['.type']) k.set('network', sid, v['.type']); for (let o, x in v) if (o != '.type') k.set('network', sid, o, x); } return k; };
+let err = (set, o) => { let r = pt.ports(world(set), o); return r.error ?? `${r.device} ${r.downstream}`; };
+let ROUTER = { wan: { proto: 'pppoe', device: 'pon0.100' }, br_wan: { ports: [] } };
+let EVERY = { br_wan: { ports: [ 'lan1', 'pon0' ] }, cfg01: { ports: [ 'lan2', 'lan3', 'lan4' ] } };
+
+/* bridge mode with every VLAN of the fibre: which one is not known */
+eq([ err(EVERY), err(EVERY, { downstream: 'lan1' }), err(EVERY, { downstream: 'lan1', vlan: 0 }) ], [ 'novlan', 'novlan', 'badvlan' ], 'every VLAN bridged: no dialling without a VLAN');
+eq([ err(EVERY, { downstream: 'lan1', vlan: 100 }), err(EVERY, { downstream: 'lan1.100' }), err(EVERY, { vlan: '100' }) ],
+	[ 'pon0.100 lan1.100', 'pon0.100 lan1.100', 'pon0.100 lan1.100' ], 'every VLAN bridged: the one that is said, on both sides');
+eq(err(EVERY, { downstream: 'lan1', vlan: 200 }), 'shared', 'every VLAN bridged: not the one of VoIP');
+let k = world(EVERY);
+eq(pt.stage(k, pt.ports(k, { downstream: 'lan1', vlan: 100 }), false), null, 'staged');
+eq([ k.get('network', 'wan', 'device'), k.get('network', 'wan', 'downstream'), k.get('network', 'br_wan') ], [ 'pon0.100', 'lan1.100', null ], 'it dials on that VLAN');
+
+let MV = { mv: { '.type': 'device', type: 'macvlan', name: 'mv-wan2', ifname: 'pon0.100' }, wan2: { '.type': 'interface', proto: 'pppoe', device: 'mv-wan2' } };
+eq([ err({ ...ROUTER, ...MV }, { downstream: 'lan2' }), err(MV) ], [ 'shared', 'shared' ], 'another session on the fibre VLAN');
+let IOT = { iot: { '.type': 'interface', proto: 'static', device: 'br-lan.30' }, other: { '.type': 'interface', proto: 'dhcp', device: 'lan3.100' } };
+eq(map([ [ 'lan2', 100 ], [ 'lan2', 30 ], [ 'lan2.30' ], [ 'lan2', '030' ], [ 'lan2', 1 ], [ 'lan3', 100 ], [ 'lan3', 101 ] ], (x) => err({ ...ROUTER, ...IOT }, { downstream: x[0], vlan: x[1] })),
+	[ 'pon0.100 lan2.100', 'lanvlan', 'lanvlan', 'lanvlan', 'lanvlan', 'used', 'pon0.100 lan3.101' ], 'a VLAN of the LAN, or one something else uses on the port');
+let BV = { lan: { device: 'br-lan.1' }, bv1: { '.type': 'bridge-vlan', device: 'br-lan', vlan: '1' }, bv20: { '.type': 'bridge-vlan', device: 'br-lan', vlan: '20', ports: [ 'lan4:t' ] },
+	vd: { '.type': 'device', type: '8021q', name: 'guest', ifname: 'br-lan', vid: '40' }, guest: { '.type': 'interface', proto: 'static', device: 'guest' } };
+eq(map([ 1, 20, 40, 100 ], (v) => err({ ...ROUTER, ...BV }, { downstream: 'lan2', vlan: v })), [ 'lanvlan', 'lanvlan', 'lanvlan', 'pon0.100 lan2.100' ], 'bridge VLANs and named VLAN devices');
+eq(err({ cfg01: { ports: [ 'lan1', 'lan2.100' ] }, br_wan: { ports: [ 'lan2.100', 'pon0.100' ] } }), 'used', 'a VLAN of the port in another bridge');
+eq(err({ iot: { '.type': 'interface', proto: 'static', device: 'br-lan.100' } }), 'lanvlan', 'bridge mode\'s ports are checked too');
+eq(err({}), 'pon0.100 lan1.100', 'bridge mode\'s own bridge and VLAN device are no collision');
+
 /* a main dnsmasq that takes port 67 for itself could not start any more */
 let c2 = cursor();
 c2.set('dhcp', 'cfg05', 'nonwildcard', '0');
