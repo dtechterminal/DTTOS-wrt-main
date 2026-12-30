@@ -1,0 +1,5 @@
+const TABLE = 6051;
+state=/var/run/g2425g-passthrough/state.json
+ip addr replace 169.254.40.51/32 dev "$ppp" scope link
+c.set('firewall', 'z', 'name', 'ptwan');
+[ "$(uci -q get network.wan.proto)" = pppoept ] && exit 0

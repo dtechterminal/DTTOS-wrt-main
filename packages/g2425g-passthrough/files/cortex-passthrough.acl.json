@@ -1,0 +1,15 @@
+{
+	"cortex-passthrough": {
+		"description": "Read and switch PPPoE passthrough: this router dials and hands the ISP's address to the router behind it",
+		"read": {
+			"ubus": {
+				"cortex.passthrough": [ "status" ]
+			}
+		},
+		"write": {
+			"ubus": {
+				"cortex.passthrough": [ "enable", "trial", "confirm", "revert" ]
+			}
+		}
+	}
+}
