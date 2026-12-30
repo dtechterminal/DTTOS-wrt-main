@@ -1,0 +1,59 @@
+From 44a035fefb67326ef2038d01cb46865d9bd7a4ac Mon Sep 17 00:00:00 2001
+From: Ankur Pandey <ankurpandeyvns@gmail.com>
+Date: Tue, 29 Dec 2026 19:39:01 +0530
+Subject: [PATCH 69/79] ca-certificates: the bundle's certificates also as one
+ file each
+
+A program that is given the bundle keeps all 120 certificates parsed in its
+own memory: about 640 kB for each https-dns-proxy process. OpenSSL can instead
+read a directory with one file per certificate, named by its hash, and then
+loads only the one a server needs.
+
+ca-bundle now has that directory too: /etc/ssl/ca-hashed. It is not
+/etc/ssl/certs, because the *.crt files in there are all read by ustream-ssl.
+bundle.sha256 in it says which bundle it was made from, so that a program
+start script can see that the user has a bundle of their own.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ package/system/ca-certificates/Makefile | 17 ++++++++++++++++-
+ 1 file changed, 16 insertions(+), 1 deletion(-)
+
+diff --git a/package/system/ca-certificates/Makefile b/package/system/ca-certificates/Makefile
+index b36ee87..19619c6 100644
+--- a/package/system/ca-certificates/Makefile
++++ b/package/system/ca-certificates/Makefile
+@@ -8,7 +8,7 @@ include $(TOPDIR)/rules.mk
+ 
+ PKG_NAME:=ca-certificates
+ PKG_VERSION:=20261130
+-PKG_RELEASE:=1
++PKG_RELEASE:=2
+ PKG_MAINTAINER:=
+ 
+ PKG_LICENSE:=GPL-2.0-or-later MPL-2.0
+@@ -67,6 +67,21 @@ define Package/ca-bundle/install
+ 	$(INSTALL_DIR) $(1)/etc/ssl/certs
+ 	cat $(PKG_INSTALL_DIR)/usr/share/ca-certificates/*/*.crt >$(1)/etc/ssl/certs/ca-certificates.crt
+ 	$(LN) /etc/ssl/certs/ca-certificates.crt $(1)/etc/ssl/cert.pem
++
++	# The same certificates again, one per file, named by the hash of the
++	# subject. A program that stays running can take this directory as its
++	# OpenSSL CApath and holds only the certificates it used, not all of them.
++	# bundle.sha256 tells whether the bundle is still the one they came from.
++	$(INSTALL_DIR) $(1)/etc/ssl/ca-hashed
++	set -e; for CERTFILE in $(PKG_INSTALL_DIR)/usr/share/ca-certificates/*/*.crt; do \
++		HASH=`openssl x509 -hash -noout -in "$$$$CERTFILE"` ; \
++		SUFFIX=0 ; \
++		while [ -e "$(1)/etc/ssl/ca-hashed/$$$$HASH.$$$$SUFFIX" ]; do \
++			SUFFIX=$$$$((SUFFIX + 1)) ; \
++		done ; \
++		$(INSTALL_DATA) "$$$$CERTFILE" "$(1)/etc/ssl/ca-hashed/$$$$HASH.$$$$SUFFIX" ; \
++	done
++	$(MKHASH) sha256 $(1)/etc/ssl/certs/ca-certificates.crt >$(1)/etc/ssl/ca-hashed/bundle.sha256
+ endef
+ $(eval $(call BuildPackage,ca-bundle))
+ $(eval $(call BuildPackage,ca-certificates))
+-- 
+2.56.1
+

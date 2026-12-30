@@ -1,0 +1,103 @@
+diff --git a/net/https-dns-proxy/Makefile b/net/https-dns-proxy/Makefile
+index 3695d46..1934235 100644
+--- a/net/https-dns-proxy/Makefile
++++ b/net/https-dns-proxy/Makefile
+@@ -3,7 +3,7 @@ include $(TOPDIR)/rules.mk
+ 
+ PKG_NAME:=https-dns-proxy
+ PKG_VERSION:=2026.05.06
+-PKG_RELEASE:=1
++PKG_RELEASE:=2
+ PKG_CPE_ID:=cpe:/a:mossdef:https-dns-proxy
+ 
+ PKG_SOURCE_PROTO:=git
+diff --git a/net/https-dns-proxy/files/etc/init.d/https-dns-proxy b/net/https-dns-proxy/files/etc/init.d/https-dns-proxy
+index 5803318..05b7390 100755
+--- a/net/https-dns-proxy/files/etc/init.d/https-dns-proxy
++++ b/net/https-dns-proxy/files/etc/init.d/https-dns-proxy
+@@ -22,6 +22,8 @@ readonly serviceName="$packageName $PKG_VERSION"
+ readonly _OK_='\033[0;32m\xe2\x9c\x93\033[0m'
+ readonly _FAIL_='\033[0;31m\xe2\x9c\x97\033[0m'
+ readonly PROG=/usr/sbin/https-dns-proxy
++readonly caBundleFile='/etc/ssl/certs/ca-certificates.crt'
++readonly caHashedDir='/etc/ssl/ca-hashed'
+ readonly BOOTSTRAP_CF='1.1.1.1,1.0.0.1,2606:4700:4700::1111,2606:4700:4700::1001'
+ readonly BOOTSTRAP_GOOGLE='8.8.8.8,8.8.4.4,2001:4860:4860::8888,2001:4860:4860::8844'
+ readonly DEFAULT_BOOTSTRAP="${BOOTSTRAP_CF},${BOOTSTRAP_GOOGLE}"
+@@ -251,6 +253,18 @@ boot() {
+ 	rc_procd start_service 'on_boot' && service_started 'on_boot'
+ }
+ 
++# The directory with one file per certificate (package ca-bundle): a process then
++# keeps only the certificates it used in memory. Nothing if it is missing, or no
++# longer matches the bundle because the user has changed that one. To use the
++# bundle itself, set ca_certs_file to its path.
++hashed_ca_dir() {
++	local sum
++	[ -r "$caHashedDir/bundle.sha256" ] || return 0
++	read -r sum < "$caHashedDir/bundle.sha256"
++	[ "$(sha256sum "$caBundleFile" 2>/dev/null)" = "$sum  $caBundleFile" ] && echo "$caHashedDir"
++	return 0
++}
++
+ load_package_config() {
+ 	local param="$1"
+ 	config_load "$packageName"
+@@ -273,6 +287,7 @@ load_package_config() {
+ 	config_get global_max_idle_time        'config' 'max_idle_time' '118'
+ 	config_get global_conn_loss_time       'config' 'conn_loss_time' '15'
+ 	config_get global_ca_certs_file        'config' 'ca_certs_file'
++	[ -n "$global_ca_certs_file" ]      || global_ca_certs_file="$(hashed_ca_dir)"
+ 	config_get global_user                 'config' 'user' 'nobody'
+ 	config_get global_group                'config' 'group' 'nogroup'
+ 	config_get global_verbosity            'config' 'verbosity' '0'
+diff --git a/net/https-dns-proxy/patches/100-ca-certificates-from-a-directory.patch b/net/https-dns-proxy/patches/100-ca-certificates-from-a-directory.patch
+new file mode 100644
+index 0000000..bf7c34d
+--- /dev/null
++++ b/net/https-dns-proxy/patches/100-ca-certificates-from-a-directory.patch
+@@ -0,0 +1,44 @@
++Take a directory as well as a file for -C.
++
++With a file, curl parses every certificate in it and OpenSSL keeps them all in
++memory. With a directory that has one file per certificate, named by its hash,
++OpenSSL reads only the one the server needs.
++
++--- a/src/https_client.c
+++++ b/src/https_client.c
++@@ -7,6 +7,7 @@
++ #include <stdio.h>
++ #include <string.h>
++ #include <sys/socket.h>
+++#include <sys/stat.h>
++ #include <unistd.h>
++ 
++ #include "https_client.h"
++@@ -323,7 +324,14 @@
++     ASSERT_CURL_EASY_SETOPT(ctx, CURLOPT_INTERFACE, client->opt->source_addr);
++   }
++   if (client->opt->ca_info) {
++-    ASSERT_CURL_EASY_SETOPT(ctx, CURLOPT_CAINFO, client->opt->ca_info);
+++    struct stat ca_stat;
+++    if (stat(client->opt->ca_info, &ca_stat) == 0 && S_ISDIR(ca_stat.st_mode)) {
+++      // one file per certificate, named by its hash: OpenSSL reads the one it needs
+++      ASSERT_CURL_EASY_SETOPT(ctx, CURLOPT_CAINFO, NULL);
+++      ASSERT_CURL_EASY_SETOPT(ctx, CURLOPT_CAPATH, client->opt->ca_info);
+++    } else {
+++      ASSERT_CURL_EASY_SETOPT(ctx, CURLOPT_CAINFO, client->opt->ca_info);
+++    }
++   }
++   CURLMcode multi_code = curl_multi_add_handle(client->curlm, ctx->curl);
++   if (multi_code != CURLM_OK) {
++--- a/src/options.c
+++++ b/src/options.c
++@@ -266,7 +266,8 @@
++          "                         This option mitigates half-open TCP connection issue (e.g. WAN IP change).\n"\
++          "                         (Default: %d, Min: 5, Max: 60)\n",
++          defaults.conn_loss_time);
++-  printf("  -C ca_path             Optional file containing CA certificates.\n");
+++  printf("  -C ca_path             Optional file containing CA certificates, or directory\n");
+++  printf("                         with a file for each, named by its hash.\n");
++   printf("  -c dscp_codepoint      Optional DSCP codepoint to set on upstream HTTPS server\n");
++   printf("                         connections. (Min: 0, Max: 63)\n");
++   printf("\n Process\n");
