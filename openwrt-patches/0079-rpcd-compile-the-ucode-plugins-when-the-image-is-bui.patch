@@ -1,0 +1,316 @@
+From 4d6ac1abf47fb45c65c86b394f25576962ce0abc Mon Sep 17 00:00:00 2001
+From: Ankur Pandey <ankurpandeyvns@gmail.com>
+Date: Wed, 30 Dec 2026 02:05:05 +0530
+Subject: [PATCH 79/79] rpcd: compile the ucode plugins when the image is built
+
+rpcd now frees a plugin nobody has used for five minutes, and compiles it again
+when it is called. On this router that takes 894 ms for all 22 plugins, and up
+to half a second for those of the dashboard: the first page after a break was
+that much slower.
+
+Compile them while the image is built, without debug information, and let rpcd
+load the copy as long as the script and its modules are the ones of the image.
+Loading all 22 takes 69 ms, plus what their own first lines do. (Both times
+come from a script on the router; the finished image has not run there yet.) A
+loaded plugin also takes less memory: 2.9 MB for all of them instead of 4.5 MB.
+The image grows by 151 kB. An error in a plugin is logged without its line.
+
+A package that is installed later replaces the script, not the copy. Its file
+can have the size and time of the old one, so the time of the last status
+change counts, too. rpcd compiles the script when it cannot load the copy.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ package/system/rpcd/Makefile                  |  19 ++-
+ package/system/rpcd/files/rpcd-ucode-compile  |  84 ++++++++++++
+ ...code-load-compiled-copies-of-scripts.patch | 124 ++++++++++++++++++
+ 3 files changed, 225 insertions(+), 2 deletions(-)
+ create mode 100644 package/system/rpcd/files/rpcd-ucode-compile
+ create mode 100644 package/system/rpcd/patches/110-ucode-load-compiled-copies-of-scripts.patch
+
+diff --git a/package/system/rpcd/Makefile b/package/system/rpcd/Makefile
+index 3fcf328..03df492 100644
+--- a/package/system/rpcd/Makefile
++++ b/package/system/rpcd/Makefile
+@@ -8,7 +8,7 @@
+ include $(TOPDIR)/rules.mk
+ 
+ PKG_NAME:=rpcd
+-PKG_RELEASE:=2
++PKG_RELEASE:=3
+ 
+ PKG_SOURCE_PROTO:=git
+ PKG_SOURCE_URL=$(PROJECT_GIT)/project/rpcd.git
+@@ -20,6 +20,9 @@ PKG_MAINTAINER:=
+ PKG_LICENSE:=ISC
+ PKG_LICENSE_FILES:=
+ 
++# compiles the ucode plugins of an image, see files/rpcd-ucode-compile
++PKG_BUILD_DEPENDS:=ucode/host
++
+ PKG_ASLR_PIE_REGULAR:=1
+ 
+ include $(INCLUDE_DIR)/package.mk
+@@ -71,6 +74,8 @@ endef
+ # 2: additional dependencies
+ # 3: plugin title/description
+ # 4: extra dependencies
++# 5: more lines for postinst
++# 6: more to install
+ define BuildPlugin
+ 
+   PKG_CONFIG_DEPENDS += CONFIG_PACKAGE_rpcd-mod-$(1)
+@@ -89,19 +94,29 @@ define BuildPlugin
+   define Package/rpcd-mod-$(1)/postinst
+ #!/bin/sh
+ [ -n "$$$${IPKG_INSTROOT}" ] || /etc/init.d/rpcd reload
++$(5)
+   endef
+ 
+   define Package/rpcd-mod-$(1)/install
+ 	$(INSTALL_DIR) $$(1)/usr/lib/rpcd
+ 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/$(1).so $$(1)/usr/lib/rpcd/
++	$(6)
+   endef
+ 
+   $$(eval $$(call BuildPackage,rpcd-mod-$(1)))
+ 
+ endef
+ 
++# The packages of an image are all installed when postinst runs, so this finds
++# the plugins of every package. Without a ucode for the build machine (image
++# builder) the image has no compiled copies, and rpcd compiles the plugins.
++define CompilePlugins
++ucode="$$$${TOPDIR}/staging_dir/hostpkg/bin/ucode"
++[ -z "$$$${IPKG_INSTROOT}" ] || [ ! -x "$$$${ucode}" ] || UCODE="$$$${ucode}" "$$$${ucode}" "$$$${IPKG_INSTROOT}/usr/libexec/rpcd-ucode-compile" "$$$${IPKG_INSTROOT}"
++endef
++
+ $(eval $(call BuildPackage,rpcd))
+ $(eval $(call BuildPlugin,file,,Provides ubus calls for file and directory operations.))
+ $(eval $(call BuildPlugin,rpcsys,,Provides ubus calls for sysupgrade and password changing.))
+ $(eval $(call BuildPlugin,iwinfo,+libiwinfo,Provides ubus calls for accessing iwinfo data.,libiwinfo (>=2023.01.21)))
+-$(eval $(call BuildPlugin,ucode,+libucode,Allows implementing plugins using ucode scripts.))
++$(eval $(call BuildPlugin,ucode,+libucode,Allows implementing plugins using ucode scripts.,,$(CompilePlugins),$(INSTALL_DIR) $$(1)/usr/libexec; $(INSTALL_BIN) ./files/rpcd-ucode-compile $$(1)/usr/libexec/))
+diff --git a/package/system/rpcd/files/rpcd-ucode-compile b/package/system/rpcd/files/rpcd-ucode-compile
+new file mode 100644
+index 0000000..528df31
+--- /dev/null
++++ b/package/system/rpcd/files/rpcd-ucode-compile
+@@ -0,0 +1,84 @@
++#!/usr/bin/env ucode
++// rpcd-ucode-compile ROOT: compiled copies of the rpcd plugins of an image
++//
++// For every script in ROOT/usr/share/rpcd/ucode this writes
++//   ROOT/usr/lib/rpcd/ucode/NAME      the script and the modules it imports, compiled
++//   ROOT/usr/lib/rpcd/ucode/NAME.src  the files it was made from, "size path" lines, the script first
++// rpcd loads a copy as long as none of these files changed (rpc_ucode_script_copy() in ucode.c).
++// A script which does not compile here gets no copy: rpcd compiles it when it loads it, as before.
++import { chmod, lsdir, mkdir, readfile, stat, unlink, writefile } from "fs";
++
++const root = rtrim(ARGV[0] ?? "", "/");
++const ucode = getenv("UCODE") ?? "ucode";
++const scripts = "/usr/share/rpcd/ucode", out = "/usr/lib/rpcd/ucode";
++const quote = (s) => `\x27${replace(s, "\x27", "\x27\\\x27\x27")}\x27`;
++
++function compile(src, dest, args) {
++	return system(`${quote(ucode)} -cno-interp ${args} -L ${quote(`${root}/usr/lib/ucode/*.so`)} -L ${quote(`${root}/usr/share/ucode/*.uc`)} -o ${quote(dest)} ${quote(src)}`) == 0;
++}
++
++// the names of the files a program was compiled from, out of a copy with debug information:
++// magic, flags, their number, then for each its name, its text and its line lengths, all with
++// their length in front and padded to four bytes
++function sources(path) {
++	let data = readfile(path), pos = 8, names = [];
++	let u32 = () => { let n = 0; for (let i = 0; i < 4; i++) n = n * 256 + ord(data, pos++); return n; };
++	let field = () => { let len = u32(), at = pos; pos += len + (4 - len % 4) % 4; return substr(data, at, len); };
++
++	if (substr(data, 0, 4) != "\x1bucb")
++		return null;
++
++	for (let n = u32(); n > 0; n--) {
++		push(names, rtrim(field(), "\x00"));
++		field();
++		field();
++	}
++
++	return names;
++}
++
++if (!stat(`${root}${scripts}`)?.type)
++	exit(0);
++
++for (let dir in [ "/usr/lib", "/usr/lib/rpcd", out ])
++	mkdir(`${root}${dir}`);
++
++for (let old in lsdir(`${root}${out}`))
++	unlink(`${root}${out}/${old}`);
++
++let total = 0, made = 0;
++
++for (let name in sort(lsdir(`${root}${scripts}`))) {
++	let script = `${scripts}/${name}`, copy = `${root}${out}/${name}`, tmp = `${copy}.tmp`;
++	let code = readfile(`${root}${script}`);
++
++	if (!code)
++		continue;
++
++	// modules named by their path are in the image, not on the machine which builds it
++	writefile(tmp, root ? replace(code, /(from[ \t]+[\x27"])\//g, `$1${root}/`) : code);
++
++	let files;
++
++	if (compile(tmp, `${copy}.src`, "")) {
++		files = map(sources(`${copy}.src`), (f) => f == tmp ? script : substr(f, length(root)));
++		files = [ script, ...filter(files ?? [], (f) => f != script) ];
++	}
++
++	if (files && compile(tmp, copy, "-s")) {
++		writefile(`${copy}.src`, join("", map(files, (f) => `${stat(`${root}${f}`).size} ${f}\n`)));
++		chmod(copy, 0o644);
++		chmod(`${copy}.src`, 0o644);
++		total += stat(copy).size;
++		made++;
++	}
++	else {
++		unlink(copy);
++		unlink(`${copy}.src`);
++		warn(`rpcd-ucode-compile: ${name} stays uncompiled\n`);
++	}
++
++	unlink(tmp);
++}
++
++printf("rpcd-ucode-compile: %d plugins, %d kB\n", made, total / 1024);
+diff --git a/package/system/rpcd/patches/110-ucode-load-compiled-copies-of-scripts.patch b/package/system/rpcd/patches/110-ucode-load-compiled-copies-of-scripts.patch
+new file mode 100644
+index 0000000..e72c09e
+--- /dev/null
++++ b/package/system/rpcd/patches/110-ucode-load-compiled-copies-of-scripts.patch
+@@ -0,0 +1,124 @@
++From: Ankur Pandey <ankurpandeyvns@gmail.com>
++Subject: [PATCH] ucode: load compiled copies of scripts
++
++Compiling the scripts takes far longer than running them, at start and again
++when a script which was freed while idle is called. An image can now hold
++compiled copies in /usr/lib/rpcd/ucode, next to a list of the files each was
++made from. A copy is used while none of these files was changed or replaced;
++otherwise, and when libucode cannot load the copy, rpcd compiles the script
++as before.
++
++Signed-off-by: Ankur Pandey <ankurpandeyvns@gmail.com>
++---
++--- a/ucode.c
+++++ b/ucode.c
++@@ -18,6 +18,7 @@
++ 
++ #include <sys/types.h>
++ #include <sys/stat.h>
+++#include <arpa/inet.h>
++ #include <dirent.h>
++ #include <limits.h>
++ 
++@@ -46,6 +47,9 @@
++ #define RPC_UCODE_IDLE_VAR "rpcd_idle_unload"
++ #define RPC_UCODE_IDLE_TIMEOUT (300 * 1000)
++ 
+++/* compiled copies of the scripts, see rpc_ucode_script_copy() */
+++#define RPC_UCODE_COMPILED "/usr/lib/rpcd/ucode"
+++
++ static struct blob_buf buf;
++ static int request_timeout;
++ 
++@@ -579,13 +583,88 @@
++ 	return UBUS_STATUS_OK;
++ }
++ 
+++/*
+++ * A script may have a compiled copy, made with rpcd-ucode-compile when the
+++ * image was built: loading that takes a tenth of the time. It holds the modules
+++ * the script imports, too, so it only counts while none of the files it was
+++ * made from was changed or replaced since: RPC_UCODE_COMPILED/NAME.src lists
+++ * them as "size path" lines, and in an image all files have the same time. A
+++ * package may bring a file with that time and size, too, but its installation
+++ * shows in the time of the last status change: a squashfs image has one time
+++ * for both.
+++ */
+++static bool
+++rpc_ucode_script_copy(const char *path, char *copy, size_t len)
+++{
+++	const char *name = strrchr(path, '/');
+++	char line[PATH_MAX + 32], *file;
+++	unsigned long long size;
+++	struct stat s, c;
+++	uint32_t magic = 0;
+++	bool ok = false;
+++	FILE *fp;
+++
+++	if (snprintf(copy, len, RPC_UCODE_COMPILED "%s.src", name ? name : path) >= (int)len)
+++		return false;
+++
+++	fp = fopen(copy, "r");
+++
+++	if (!fp)
+++		return false;
+++
+++	copy[strlen(copy) - strlen(".src")] = 0;
+++
+++	if (!stat(copy, &c) && S_ISREG(c.st_mode) && !(c.st_mode & S_IWOTH)) {
+++		while (fgets(line, sizeof(line), fp)) {
+++			line[strcspn(line, "\n")] = 0;
+++			size = strtoull(line, &file, 10);
+++
+++			/* the first one is the script itself */
+++			ok = *file++ == ' ' && (ok || !strcmp(file, path)) &&
+++				!stat(file, &s) && (unsigned long long)s.st_size == size &&
+++				s.st_mtime == c.st_mtime && s.st_ctime == s.st_mtime;
+++
+++			if (!ok)
+++				break;
+++		}
+++	}
+++
+++	fclose(fp);
+++
+++	/* text would be taken for a script, an empty file for one without methods */
+++	if (ok && (fp = fopen(copy, "r")) != NULL) {
+++		ok = fread(&magic, sizeof(magic), 1, fp) == 1 &&
+++			ntohl(magic) == UC_PRECOMPILED_BYTECODE_MAGIC;
+++
+++		fclose(fp);
+++	}
+++
+++	return ok;
+++}
+++
++ static uc_program_t *
++ rpc_ucode_script_compile(const char *path, uc_source_t *src)
++ {
++-	char *syntax_error = NULL;
++-	uc_program_t *prog;
+++	char copy[PATH_MAX], *syntax_error = NULL;
+++	uc_program_t *prog = NULL;
+++	uc_source_t *csrc;
+++
+++	if (rpc_ucode_script_copy(path, copy, sizeof(copy)) &&
+++	    (csrc = uc_source_new_file(copy)) != NULL) {
+++		prog = uc_compile(&config, csrc, &syntax_error);
+++
+++		/* made for another version of libucode, for example */
+++		if (!prog)
+++			fprintf(stderr, "Unable to load compiled ucode script %s: %s\n",
+++			        copy, syntax_error);
+++
+++		uc_source_put(csrc);
+++		free(syntax_error);
+++		syntax_error = NULL;
+++	}
++ 
++-	prog = uc_compile(&config, src, &syntax_error);
+++	if (!prog)
+++		prog = uc_compile(&config, src, &syntax_error);
++ 
++ 	if (!prog)
++ 		fprintf(stderr, "Unable to compile ucode script %s: %s\n",
+-- 
+2.56.1
+
