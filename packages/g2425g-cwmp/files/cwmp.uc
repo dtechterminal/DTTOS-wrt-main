@@ -1808,16 +1808,24 @@ export function wan_port(w) {
  * work on, for network.wan w and the network device sections devs:
  * -> { port, bridge }. port: wan_port(w); for a WAN in bridge mode
  * (voice.wan_bridge()) PON when the bridge has a port on the fibre, else
- * null. bridge: voice.wan_bridge()'s answer (plan_isp leaves network.wan
- * alone then), or null.
+ * null. Passthrough (voice.wan_passthrough()) counts the same way: its
+ * device is the port on the fibre. bridge: the answer of the one that
+ * applies (plan_isp leaves network.wan alone then; wan_mode_text() names
+ * the mode), or null.
  */
 export function isp_port(w, devs) {
-	let br = voice.wan_bridge(w, devs);
+	let br = voice.wan_bridge(w, devs) ?? voice.wan_passthrough(w);
 
 	if (!br)
 		return { port: wan_port(w), bridge: null };
 
 	return { port: length(filter(br.ports, (p) => split(p, '.')[0] == PON)) ? PON : null, bridge: br };
+}
+
+/* the mode of isp_port()'s bridge br in words, for notes and the log:
+ * "bridge mode (br-wan)", "passthrough mode (lan1.100)" */
+export function wan_mode_text(br) {
+	return ('downstream' in br) ? `passthrough mode (${br.downstream ?? 'no LAN port set'})` : `bridge mode (${br.device})`;
 }
 
 /* z: a firewall zone section; whether it is the WAN zone */
@@ -1839,8 +1847,8 @@ export function lan_bridge(dev) {
  *          wan: network.wan as it is now or null,
  *          used: { device: interface } the devices other interfaces of
  *                network already use (optional),
- *          bridge: isp_port()'s bridge: network.wan is in bridge mode
- *                (optional) }
+ *          bridge: isp_port()'s bridge: network.wan is in bridge or
+ *                passthrough mode (optional) }
  * -> { network: { sid: { '.type', opt: value|null } }, zone_join: [ iface ],
  *      fw_rules: { sid: {...} }, igmpproxy: { upstream } | null,
  *      snooping: '0'|'1'|null, wan: bool, notes: [ text ] }
@@ -1855,7 +1863,9 @@ export function lan_bridge(dev) {
  * dials the Internet connection, so network.wan is never written and
  * multicast on the Internet VLAN is left to that router (it passes the
  * bridge); the voice and IPTV VLANs are still set up here. The bridge's
- * ports count as used by "wan".
+ * ports count as used by "wan". Passthrough (voice.wan_passthrough()) is
+ * the same: this router dials with the owner's login and the router behind
+ * it holds the address.
  */
 /*
  * A routed IPTV VLAN never takes the default route or the router's DNS:
@@ -1968,12 +1978,13 @@ export function plan_isp(st, ctx) {
 	let ivlan = null;
 
 	if (roles.internet && br) {
-		/* bridge mode: the VLAN the bridge passes is the Internet one */
+		/* bridge mode, passthrough: the VLAN of the port on the fibre is
+		 * the Internet one */
 		let bp = filter(br.ports, (p) => split(p, '.')[0] == port)[0];
 		let bm = match(bp ?? '', /\.([0-9]+)$/);
 
 		ivlan = bm ? bm[1] : vlan_of(conns[roles.internet]);
-		note(`${label(roles.internet)}: network.wan is in bridge mode (${br.device}): the Internet connection is left to the router behind it, not changed`);
+		note(`${label(roles.internet)}: network.wan is in ${wan_mode_text(br)}: the Internet connection ${'downstream' in br ? 'is passed to' : 'is left to'} the router behind it, not changed`);
 	}
 	else if (roles.internet) {
 		let c = conns[roles.internet];
@@ -2081,7 +2092,8 @@ export function plan_isp(st, ctx) {
 		up = 'wan';
 
 	if (up == 'wan' && br) {
-		note('IPTV multicast on the Internet connection passes the bridge to the router behind it: no IGMP proxy here');
+		note('downstream' in br ? 'IPTV multicast on the Internet connection is not forwarded in passthrough mode: no IGMP proxy here'
+			: 'IPTV multicast on the Internet connection passes the bridge to the router behind it: no IGMP proxy here');
 		up = null;
 	}
 
