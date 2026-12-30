@@ -1,0 +1,285 @@
+From 8c0b9757faf22282d756c8e711d5456aaf6807f3 Mon Sep 17 00:00:00 2001
+From: dttos <dttos@localhost>
+Date: Tue, 29 Dec 2026 19:27:45 +0530
+Subject: [PATCH 77/79] kernel: pack modules on MIPS, optional sections files
+ and compressed kallsyms
+
+Three ways to spend less memory on the kernel and its modules.
+
+A module's code, read-only data and data share one allocation on MIPS, which
+has no page permissions to keep apart. Each used to be rounded up to whole
+pages: with the 140 modules of a Nokia G-2425G that wasted about 1 MB.
+
+KERNEL_MODULE_SYSFS_SECTIONS (default y, as before) can leave out
+/sys/module/NAME/sections and notes: about 1900 files there, read only by
+debuggers and perf.
+
+KERNEL_KALLSYMS_UNCOMPRESSED (default y, as before) replaces a setting that
+was forced on. Off, the kernel in memory is 249 kB smaller and the compressed
+image 16 kB larger.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ config/Config-kernel.in                       |  17 +++
+ include/kernel-defaults.mk                    |   1 -
+ target/linux/generic/config-6.18              |   1 +
+ ...keep-code-and-data-in-one-allocation.patch | 130 ++++++++++++++++++
+ ...the-sections-files-in-sysfs-optional.patch |  57 ++++++++
+ 5 files changed, 205 insertions(+), 1 deletion(-)
+ create mode 100644 target/linux/generic/hack-6.18/212-module-keep-code-and-data-in-one-allocation.patch
+ create mode 100644 target/linux/generic/hack-6.18/213-module-make-the-sections-files-in-sysfs-optional.patch
+
+diff --git a/config/Config-kernel.in b/config/Config-kernel.in
+index 7c531ce..28f26b9 100644
+--- a/config/Config-kernel.in
++++ b/config/Config-kernel.in
+@@ -371,6 +371,23 @@ config KERNEL_KALLSYMS
+ 	help
+ 	  This will give you more information in stack traces from kernel oopses.
+ 
++config KERNEL_KALLSYMS_UNCOMPRESSED
++	bool "Keep the symbol table uncompressed"
++	depends on KERNEL_KALLSYMS
++	default y
++	help
++	  An uncompressed symbol table compresses better as part of the kernel
++	  image, but takes about 250 kB more memory while the kernel runs. Say N
++	  if memory matters more than some 16 kB of flash.
++
++config KERNEL_MODULE_SYSFS_SECTIONS
++	bool "Show the sections and notes of kernel modules in sysfs"
++	depends on KERNEL_KALLSYMS
++	default y
++	help
++	  /sys/module/<name>/sections and /sys/module/<name>/notes, for
++	  debuggers and perf. They cost a few kB of memory per loaded module.
++
+ config KERNEL_FTRACE
+ 	bool "Compile the kernel with tracing support"
+ 	depends on !TARGET_uml
+diff --git a/include/kernel-defaults.mk b/include/kernel-defaults.mk
+index 724bcba..f731beb 100644
+--- a/include/kernel-defaults.mk
++++ b/include/kernel-defaults.mk
+@@ -118,7 +118,6 @@ define Kernel/Configure/Default
+ # copy CONFIG_KERNEL_* settings over to .config.target
+ 	awk '/^(#[[:space:]]+)?CONFIG_KERNEL/{sub("CONFIG_KERNEL_","CONFIG_");print}' $(TOPDIR)/.config >> $(LINUX_DIR)/.config.target
+ 	echo "# CONFIG_KALLSYMS_ALL is not set" >> $(LINUX_DIR)/.config.target
+-	echo "CONFIG_KALLSYMS_UNCOMPRESSED=y" >> $(LINUX_DIR)/.config.target
+ 	$(SCRIPT_DIR)/package-metadata.pl kconfig $(TMP_DIR)/.packageinfo $(TOPDIR)/.config $(KERNEL_PATCHVER) > $(LINUX_DIR)/.config.override
+ 	$(SCRIPT_DIR)/kconfig.pl 'm+' '+' $(LINUX_DIR)/.config.target /dev/null $(LINUX_DIR)/.config.override > $(LINUX_DIR)/.config.set
+ 	$(call Kernel/SetNoInitramfs)
+diff --git a/target/linux/generic/config-6.18 b/target/linux/generic/config-6.18
+index 2293a0e..3a2a655 100644
+--- a/target/linux/generic/config-6.18
++++ b/target/linux/generic/config-6.18
+@@ -4095,6 +4095,7 @@ CONFIG_MODULES=y
+ # CONFIG_MODULE_SIG is not set
+ # CONFIG_MODULE_SRCVERSION_ALL is not set
+ CONFIG_MODULE_STRIPPED=y
++# CONFIG_MODULE_SYSFS_SECTIONS is not set
+ CONFIG_MODULE_UNLOAD=y
+ # CONFIG_MODULE_UNLOAD_TAINT_TRACKING is not set
+ # CONFIG_MODVERSIONS is not set
+diff --git a/target/linux/generic/hack-6.18/212-module-keep-code-and-data-in-one-allocation.patch b/target/linux/generic/hack-6.18/212-module-keep-code-and-data-in-one-allocation.patch
+new file mode 100644
+index 0000000..917533b
+--- /dev/null
++++ b/target/linux/generic/hack-6.18/212-module-keep-code-and-data-in-one-allocation.patch
+@@ -0,0 +1,130 @@
++From: dttos <dttos@localhost>
++Subject: module: keep the code and the data of a module in one allocation
++
++The loader allocates the code, the read-only data, the ro_after_init data
++and the data of a module one by one, each rounded up to whole pages, because
++they get different page permissions. MIPS has no permissions for kernel
++pages, so there the rounding only wastes memory: a module of 1 kB takes
++12 kB, and a router has a hundred of them.
++
++With CONFIG_MODULE_PACK_CORE they share one allocation, each part aligned to
++a cache line (or to what its sections ask for). /proc/modules then shows the
++real sizes, not page-aligned ones. The init parts are freed after loading and
++keep their own allocations.
++
++--- a/kernel/module/Kconfig
+++++ b/kernel/module/Kconfig
++@@ -469,4 +469,12 @@ config MODULE_STRIPPED
++ 	  Remove module parameter descriptions, author info, version, aliases,
++ 	  device tables, etc.
++ 
+++config MODULE_PACK_CORE
+++	def_bool y
+++	depends on MIPS && !ARCH_HAS_STRICT_MODULE_RWX
+++	help
+++	  Keep the code and the data of a module in one allocation. Without
+++	  separate page permissions for them there is no reason to round each
+++	  one up to whole pages.
+++
++ endif # MODULES
++--- a/kernel/module/main.c
+++++ b/kernel/module/main.c
++@@ -1360,10 +1360,81 @@ static void module_memory_restore_rox(struct module *mod)
++ 	}
++ }
++ 
+++static bool mod_mem_type_is_packed(enum mod_mem_type type)
+++{
+++	return IS_ENABLED(CONFIG_MODULE_PACK_CORE) &&
+++	       mod_mem_type_is_core(type);
+++}
+++
+++/*
+++ * Put the parts of a module that stay after its init (code, read-only data,
+++ * ro_after_init data, data) into one allocation instead of one each, so that
+++ * a module wastes the end of one page and not of three or four. Only for
+++ * architectures that give these parts the same page permissions.
+++ *
+++ * MOD_DATA goes first: it is never empty (it holds struct module) and it is
+++ * the last part to be freed, so its base stands for the whole allocation.
+++ */
+++static int module_core_alloc(struct module *mod, const struct load_info *info)
+++{
+++	static const enum mod_mem_type order[] = {
+++		MOD_DATA, MOD_TEXT, MOD_RODATA, MOD_RO_AFTER_INIT,
+++	};
+++	unsigned int align[MOD_MEM_NUM_TYPES], offset[MOD_MEM_NUM_TYPES];
+++	unsigned int size = 0;
+++	void *ptr;
+++	int i;
+++
+++	if (!mod->mem[MOD_DATA].size)
+++		return -ENOEXEC;
+++
+++	for_each_mod_mem_type(type)
+++		align[type] = SMP_CACHE_BYTES;
+++
+++	for (i = 0; i < info->hdr->e_shnum; i++) {
+++		const Elf_Shdr *shdr = &info->sechdrs[i];
+++		unsigned long type = shdr->sh_entsize >> SH_ENTSIZE_TYPE_SHIFT;
+++
+++		if ((shdr->sh_flags & SHF_ALLOC) && type < MOD_MEM_NUM_TYPES)
+++			align[type] = max_t(unsigned int, align[type],
+++					    shdr->sh_addralign);
+++	}
+++
+++	for (i = 0; i < ARRAY_SIZE(order); i++) {
+++		struct module_memory *mem = &mod->mem[order[i]];
+++
+++		mem->size = ALIGN(mem->size, SMP_CACHE_BYTES);
+++		size = ALIGN(size, align[order[i]]);
+++		offset[order[i]] = size;
+++		size += mem->size;
+++	}
+++
+++	size = PAGE_ALIGN(size);
+++	ptr = execmem_alloc_rw(EXECMEM_MODULE_TEXT, size);
+++	if (!ptr)
+++		return -ENOMEM;
+++
+++	kmemleak_not_leak(ptr);
+++	memset(ptr, 0, size);
+++
+++	for (i = 0; i < ARRAY_SIZE(order); i++) {
+++		struct module_memory *mem = &mod->mem[order[i]];
+++
+++		mem->is_rox = false;
+++		mem->base = mem->size ? ptr + offset[order[i]] : NULL;
+++	}
+++
+++	return 0;
+++}
+++
++ static void module_memory_free(struct module *mod, enum mod_mem_type type)
++ {
++ 	struct module_memory *mem = &mod->mem[type];
++ 
+++	/* the others are part of MOD_DATA's allocation */
+++	if (mod_mem_type_is_packed(type) && type != MOD_DATA)
+++		return;
+++
++ 	execmem_free(mem->base);
++ }
++ 
++@@ -2751,7 +2822,16 @@ static int move_module(struct module *mod, struct load_info *info)
++ 	enum mod_mem_type t = MOD_MEM_NUM_TYPES;
++ 	bool codetag_section_found = false;
++ 
+++	if (IS_ENABLED(CONFIG_MODULE_PACK_CORE)) {
+++		ret = module_core_alloc(mod, info);
+++		if (ret)
+++			return ret;
+++	}
+++
++ 	for_each_mod_mem_type(type) {
+++		if (mod_mem_type_is_packed(type))
+++			continue;
+++
++ 		if (!mod->mem[type].size) {
++ 			mod->mem[type].base = NULL;
++ 			continue;
+diff --git a/target/linux/generic/hack-6.18/213-module-make-the-sections-files-in-sysfs-optional.patch b/target/linux/generic/hack-6.18/213-module-make-the-sections-files-in-sysfs-optional.patch
+new file mode 100644
+index 0000000..3661010
+--- /dev/null
++++ b/target/linux/generic/hack-6.18/213-module-make-the-sections-files-in-sysfs-optional.patch
+@@ -0,0 +1,57 @@
++From: dttos <dttos@localhost>
++Subject: module: make the sections and notes files in sysfs optional
++
++Every section of every module has a file in /sys/module/NAME/sections. With
++140 modules these are about 1900 files, each with a sysfs node, an attribute
++and two copies of its name. Only debuggers and perf read them; /proc/modules
++and /proc/kallsyms still show where a module and its functions are.
++
++--- a/kernel/module/Kconfig
+++++ b/kernel/module/Kconfig
++@@ -477,4 +477,17 @@ config MODULE_PACK_CORE
++ 	  separate page permissions for them there is no reason to round each
++ 	  one up to whole pages.
++ 
+++config MODULE_SYSFS_SECTIONS
+++	bool "Show the sections and notes of modules in sysfs"
+++	depends on SYSFS && KALLSYMS
+++	default y
+++	help
+++	  /sys/module/<name>/sections holds the address of every section of a
+++	  module, /sys/module/<name>/notes its ELF notes. Debuggers and perf
+++	  read them. Each file costs a few hundred bytes of kernel memory for
+++	  as long as the module is loaded. /proc/modules and /proc/kallsyms
+++	  show the addresses too.
+++
+++	  If unsure, say Y.
+++
++ endif # MODULES
++--- a/kernel/module/sysfs.c
+++++ b/kernel/module/sysfs.c
++@@ -18,7 +18,7 @@
++  * /sys/module/foo/sections stuff
++  * J. Corbet <corbet@lwn.net>
++  */
++-#ifdef CONFIG_KALLSYMS
+++#ifdef CONFIG_MODULE_SYSFS_SECTIONS
++ struct module_sect_attrs {
++ 	struct attribute_group grp;
++ 	struct bin_attribute attrs[];
++@@ -222,7 +222,7 @@ static void remove_notes_attrs(struct module *mod)
++ 	}
++ }
++ 
++-#else /* !CONFIG_KALLSYMS */
+++#else /* !CONFIG_MODULE_SYSFS_SECTIONS */
++ static inline int add_sect_attrs(struct module *mod, const struct load_info *info)
++ {
++ 	return 0;
++@@ -233,7 +233,7 @@ static inline int add_notes_attrs(struct module *mod, const struct load_info *in
++ 	return 0;
++ }
++ static inline void remove_notes_attrs(struct module *mod) { }
++-#endif /* CONFIG_KALLSYMS */
+++#endif /* CONFIG_MODULE_SYSFS_SECTIONS */
++ 
++ static void del_usage_links(struct module *mod)
++ {
+-- 
+2.56.1
+

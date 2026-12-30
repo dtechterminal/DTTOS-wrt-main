@@ -16,6 +16,8 @@ CONFIG_KERNEL_PROFILING=y
 # Kernel call graphs (perf record -g): MIPS has no CONFIG_FRAME_POINTER; its
 # unwinder finds each caller from the function prologue through kallsyms.
 CONFIG_KERNEL_KALLSYMS=y
+# perf reads /sys/module/*/notes and sections.
+CONFIG_KERNEL_MODULE_SYSFS_SECTIONS=y
 CONFIG_PACKAGE_perf=y
 # /sys/kernel/slab and /proc/slabinfo, which releases leave out
 CONFIG_KERNEL_SLUB_DEBUG=y

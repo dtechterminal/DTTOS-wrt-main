@@ -32,6 +32,11 @@ CONFIG_KERNEL_DETECT_HUNG_TASK=y
 CONFIG_KERNEL_DEVMEM=y
 CONFIG_KERNEL_HARDLOCKUP_DETECTOR=y
 # CONFIG_KERNEL_MEMCG is not set
+# Memory (OpenWrt patch 0077). The kernel's symbol table packed: 249 kB less
+# memory for 16 kB more flash. No files for the sections of kernel modules in
+# /sys/module, which only debuggers and perf read (debug.diffconfig has them).
+# CONFIG_KERNEL_KALLSYMS_UNCOMPRESSED is not set
+# CONFIG_KERNEL_MODULE_SYSFS_SECTIONS is not set
 CONFIG_KERNEL_SOFTLOCKUP_DETECTOR=y
 CONFIG_LIBCURL_COOKIES=y
 CONFIG_LIBCURL_FILE=y
