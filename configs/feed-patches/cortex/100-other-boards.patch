@@ -133,8 +133,8 @@ index 3bf0e26..da791b0 100644
  PKG_NAME:=luci-app-cortex
  LUCI_NAME:=luci-app-cortex
  PKG_VERSION:=1.0.0
--PKG_RELEASE:=45
-+PKG_RELEASE:=49
+-PKG_RELEASE:=46
++PKG_RELEASE:=50
  
  LUCI_TITLE:=Cortex network views
  LUCI_DESCRIPTION:=Dashboard, devices, client list with actions, ports, \
@@ -144,15 +144,15 @@ index b16d075..c15ce57 100644
 +++ b/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/set/internet.js
 @@ -642,7 +642,9 @@ return view.extend({
  				E('span', {}, [ up ? _('A fibre (PON) driver is loaded. Fibre WAN is experimental: it is tested on one provider.')
- 					: _('This firmware has no fibre driver installed. Connect the router to the Internet through a modem or ONT on an Ethernet port (above), or through the LAN gateway.') ])
+ 					: _('This firmware has no fibre driver installed. Connect the router to the Internet through a modem or ONT on an Ethernet port (Connections tab), or through the LAN gateway.') ])
  			]),
 -			E('details', { 'class': 'u-hw-details' }, [
 +			/* no fibre package and no Nokia factory record: another model, which
-+			 * these details and steps are not about */
++			 * these details are not about */
 +			!st && !ri.readable ? '' : E('details', { 'class': 'u-hw-details' }, [
  				E('summary', {}, [ _('Fibre hardware details') ]),
- 				f.node,
- 				E('div', { 'class': 'u-fhead' }, [ _('Progress') ]),
+ 				f.node
+ 			])
 diff --git a/packages/luci-app-cortex/root/usr/share/luci/menu.d/luci-app-cortex.json b/packages/luci-app-cortex/root/usr/share/luci/menu.d/luci-app-cortex.json
 index 93e01ef..95c3e65 100644
 --- a/packages/luci-app-cortex/root/usr/share/luci/menu.d/luci-app-cortex.json
