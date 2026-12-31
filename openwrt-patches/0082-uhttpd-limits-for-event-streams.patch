@@ -1,0 +1,160 @@
+From 384da4f3a492e4f77c8124eb519b02514ec83c00 Mon Sep 17 00:00:00 2001
+From: Ankur Pandey <ankurpandeyvns@gmail.com>
+Date: Thu, 31 Dec 2026 10:51:58 +0530
+Subject: [PATCH 82/83] uhttpd: limits for event streams
+
+A stream (GET /ubus/subscribe/...) has no end of its own. Tried with the
+router's own web server under qemu: a page that stops reading makes its
+memory grow without a limit, a pulled cable is noticed after 948 seconds,
+and a browser with six streams cannot load a page any more.
+
+At most five streams are open now, a further one is refused and the page
+polls. A stream ends when more than 64 kB wait for its page, or when the
+page has not acknowledged data for 20 seconds. And when ubusd goes away,
+uhttpd ends and procd starts it again, instead of running on without a bus.
+
+A stream also starts with an empty comment, because Firefox shows it to the
+page only once its first bytes are there, and an event may be 15 seconds away.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ package/network/services/uhttpd/Makefile      |   2 +-
+ .../920-ubus-limits-for-event-streams.patch   | 113 ++++++++++++++++++
+ 2 files changed, 114 insertions(+), 1 deletion(-)
+ create mode 100644 package/network/services/uhttpd/patches/920-ubus-limits-for-event-streams.patch
+
+diff --git a/package/network/services/uhttpd/Makefile b/package/network/services/uhttpd/Makefile
+index a7b8a80..7872243 100644
+--- a/package/network/services/uhttpd/Makefile
++++ b/package/network/services/uhttpd/Makefile
+@@ -5,7 +5,7 @@
+ include $(TOPDIR)/rules.mk
+ 
+ PKG_NAME:=uhttpd
+-PKG_RELEASE:=2
++PKG_RELEASE:=3
+ 
+ PKG_SOURCE_PROTO:=git
+ PKG_SOURCE_URL=$(PROJECT_GIT)/project/uhttpd.git
+diff --git a/package/network/services/uhttpd/patches/920-ubus-limits-for-event-streams.patch b/package/network/services/uhttpd/patches/920-ubus-limits-for-event-streams.patch
+new file mode 100644
+index 0000000..6c5a04b
+--- /dev/null
++++ b/package/network/services/uhttpd/patches/920-ubus-limits-for-event-streams.patch
+@@ -0,0 +1,113 @@
++--- a/ubus.c
+++++ b/ubus.c
++@@ -23,6 +23,8 @@
++ #include <libubox/avl-cmp.h>
++ #include <stdio.h>
++ #include <poll.h>
+++#include <netinet/in.h>
+++#include <netinet/tcp.h>
++ 
++ #include "uhttpd.h"
++ #include "plugin.h"
++@@ -54,6 +56,16 @@
++  * does not read cannot make the server buffer the output of a whole batch. */
++ #define UH_UBUS_MAX_PENDING_WRITE	(256 * 1024)
++ 
+++/* An event stream (GET /ubus/subscribe/...) does not end by itself. So many
+++ * may be open (a browser opens six connections, one must stay free), so many
+++ * bytes may wait for a peer that does not read, and so long (ms) may a peer
+++ * leave data unacknowledged. */
+++#define UH_UBUS_MAX_STREAMS		5
+++#define UH_UBUS_MAX_PENDING_EVENTS	(64 * 1024)
+++#define UH_UBUS_EVENTS_TIMEOUT		20000
+++
+++static int n_streams;	/* streams whose dispatch.free is uh_ubus_subscription_free */
+++
++ enum {
++ 	RPC_JSONRPC,
++ 	RPC_METHOD,
++@@ -394,6 +406,13 @@
++ 	du = container_of(s, struct dispatch_ubus, sub);
++ 	cl = container_of(du, struct client, dispatch.ubus);
++ 
+++	/* The client is closed from the main loop, not from in here. */
+++	if (cl->us->w.data_bytes > UH_UBUS_MAX_PENDING_EVENTS) {
+++		cl->us->write_error = true;
+++		ustream_state_change(cl->us);
+++		return 0;
+++	}
+++
++ 	json = blobmsg_format_json(msg, true);
++ 	if (json) {
++ 		ops->chunk_printf(cl, "event: %s\ndata: %s\n\n", method, json);
++@@ -420,6 +439,8 @@
++ static void uh_ubus_subscription_free(struct client *cl)
++ {
++ 	struct dispatch_ubus *du = &cl->dispatch.ubus;
+++
+++	n_streams--;
++ 	if (du->sub.obj.id)
++ 		ubus_unregister_subscriber(ctx, &du->sub);
++ }
++@@ -427,6 +448,7 @@
++ static void uh_ubus_handle_get_subscribe(struct client *cl, const char *path)
++ {
++ 	struct dispatch_ubus *du = &cl->dispatch.ubus;
+++	const unsigned int timeout = UH_UBUS_EVENTS_TIMEOUT;
++ 	const char *sid;
++ 	uint32_t id;
++ 	int err;
++@@ -439,6 +461,12 @@
++ 		return;
++ 	}
++ 
+++	if (n_streams >= UH_UBUS_MAX_STREAMS) {
+++		uh_ubus_send_header(cl, 200, "OK", "application/json");
+++		uh_ubus_posix_error(cl, EAGAIN);
+++		return;
+++	}
+++
++ 	du->sub.cb = uh_ubus_subscription_notification_cb;
++ 	du->sub.remove_cb = uh_ubus_subscription_notification_remove_cb;
++ 
++@@ -456,13 +484,18 @@
++ 	if (err)
++ 		goto err_unregister;
++ 
+++	setsockopt(cl->sfd.fd.fd, IPPROTO_TCP, TCP_USER_TIMEOUT, &timeout, sizeof(timeout));
++ 	uh_ubus_send_header(cl, 200, "OK", "text/event-stream");
++ 
++ 	if (conf.events_retry)
++ 		ops->chunk_printf(cl, "retry: %d\n", conf.events_retry);
++ 
+++	/* some browsers show a stream only once its first bytes are there */
+++	ops->chunk_printf(cl, ":\n\n");
+++
++ 	/* Ensure cleanup on client disconnect */
++ 	cl->dispatch.free = uh_ubus_subscription_free;
+++	n_streams++;
++ 
++ 	uh_client_unref(cl);
++ 	return;
++@@ -1212,6 +1245,13 @@
++ 	return ops->path_match(conf.ubus_prefix, url);
++ }
++ 
+++/* uloop drops the socket before libubus sees the hang-up, and libubus then
+++ * leaves the main loop running without a bus. End it: procd starts us again. */
+++static void uh_ubus_connection_lost(struct ubus_context *ctx)
+++{
+++	uloop_end();
+++}
+++
++ static int
++ uh_ubus_init(void)
++ {
++@@ -1226,6 +1266,7 @@
++ 		exit(1);
++ 	}
++ 
+++	ctx->connection_lost = uh_ubus_connection_lost;
++ 	ops->dispatch_add(&ubus_dispatch);
++ 
++ 	uloop_done();
+-- 
+2.56.1
+
