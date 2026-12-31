@@ -7,6 +7,7 @@
 #
 # With BUSYBOX=/path/to/busybox the script runs in its ash with its applets.
 set -u
+export LC_ALL=C	# the order of sort, as on the router
 HERE=$(cd "$(dirname "$0")" && pwd)
 TOP=$(cd "$HERE/../../.." && pwd)
 SCRIPT=$TOP/configs/files/usr/sbin/g2425g-apps
@@ -41,11 +42,12 @@ overlay) [ "$x" = "$R/$(cat "$R/nooverlay" 2>/dev/null)" ] && exit 1; echo "g242
 esac'
 stub umount 'if [ -L "$1" ]; then rm "$1"; mkdir "$1"; else grep -v " $1 " "$R/mounts" > "$R/m2"; mv "$R/m2" "$R/mounts"; fi'
 # apk: $R/feed names what the feeds have, $R/etc/apk/world what is asked for
-stub apk 'echo "$*" >> "$R/apk"
-c=$1; shift
+stub apk 'echo "$*" | sed "s/ --wait 600//" >> "$R/apk"
+c=$1; shift; [ "$1" = --wait ] && shift 2
 case "$c" in
 update) [ ! -e "$R/offline" ] ;;
 fix) [ ! -e "$R/offline" ] ;;
+search) grep -x "$2" "$R/feed" || grep -x "$2" "$R/broken" 2>/dev/null || exit 1 ;;
 add) [ ! -e "$R/offline" ] || exit 1; for p; do grep -qx "$p" "$R/feed" || exit 1; done; for p; do grep -qx "$p" "$R/etc/apk/world" || echo "$p" >> "$R/etc/apk/world"; done ;;
 del) shift; for p; do grep -vx "$p" "$R/etc/apk/world" > "$R/w2"; mv "$R/w2" "$R/etc/apk/world"; done ;;
 esac'
@@ -91,15 +93,30 @@ echo asterisk >> "$R/etc/apk/world"; echo asterisk > "$R/lib/g2425g/voice-addon-
 eq "list: not the voice add-on" "$(g list | tr '\n' ' ')" 'nano htop '
 
 # ---- sysupgrade: the root is new, the settings come with the list
-g list > "$R/etc/g2425g-apps.list"; rm "$R/overlay/.g2425g-apps-id"; cp "$R/rom/etc/apk/world" "$R/etc/apk/world"
+init() { mkdir -p "$R/etc/init.d"; printf '#!/bin/sh\necho "%s $1" >> "$R/services"\n[ "$1" != enabled ] || [ -e "$R/on-%s" ]\n' "$1" "$1" > "$R/etc/init.d/$1"; chmod 755 "$R/etc/init.d/$1"; }
+init vpnd; init shared; : > "$R/on-shared"
+g backup > "$R/etc/g2425g-apps.saved"
+eq "a backup: this system's id, the apps, the services switched off" "$(sed "s/$(cat "$R/overlay/.g2425g-apps-id")/ID/" "$R/etc/g2425g-apps.saved" | tr '\n' ' ')" '#ID !vpnd htop nano '
+eq "on this system it means nothing" "$(g status | cut -f4)" 0
+rm "$R/overlay/.g2425g-apps-id"; cp "$R/rom/etc/apk/world" "$R/etc/apk/world"
 again; boot
 no "an update: the old files are out of the way" [ -e "$R/vol/openwrt/usr/upper/nano" ]
 yes "and not lost sight of" sh -c 'ls -d "$R"/vol/.old-*/usr/upper/nano >/dev/null'
 eq "status: two to put back" "$(g status | cut -f4)" 2
 g settle
-eq "the apps are put back" "$(g list | tr '\n' ' ')" 'nano htop '
+eq "the apps are put back" "$(g list | tr '\n' ' ')" 'htop nano '
 no "the old files are deleted" sh -c 'ls -d "$R"/vol/.old-* 2>/dev/null'
 no "the list is done" [ -e "$R/etc/g2425g-apps.list" ]
+no "and the backup's" [ -e "$R/etc/g2425g-apps.saved" ]
+eq "a service that was off is off again, no other" "$(grep -vE ' enabled$' "$R/services" | tr '\n' ' ')" 'vpnd disable vpnd stop '
+
+# a backup made here, an app removed later: it stays removed
+g backup > "$R/etc/g2425g-apps.saved"; grep -v htop "$R/etc/apk/world" > "$R/w"; mv "$R/w" "$R/etc/apk/world"
+again; boot; g settle; eq "a backup doesn't bring a removed app back" "$(g list | tr '\n' ' ')$(cat "$R/apk")" 'nano '
+no "it is tidied up" [ -e "$R/etc/g2425g-apps.saved" ]
+# apps still waiting are in the next backup too
+printf 'tcpdump\n!vpnd\n' > "$R/etc/g2425g-apps.list"; eq "a backup names waiting apps" "$(g backup | grep -v '^#' | tr '\n' ' ')" '!vpnd nano tcpdump '
+rm "$R/etc/g2425g-apps.list"
 again; boot; g settle; eq "once" "$(cat "$R/apk")" ''
 
 # ---- offline first; an app that is gone doesn't keep the others away
@@ -107,9 +124,16 @@ fresh off1; printf 'nano\ngone\nhtop\n' > "$R/etc/g2425g-apps.list"; : > "$R/off
 boot; g settle
 eq "offline: tried again later" "$(cat "$R/sleeps")" 60
 eq "the others are put back" "$(g list | tr '\n' ' ')" 'nano htop '
-yes "the missing one is named" grep -q 'could not be put back: gone' "$R/logger"
+yes "the missing one is named" grep -q 'no longer available: gone' "$R/logger"
+# in the lists, but the download fails: kept, and tried again
+fresh flaky; : > "$R/broken"; printf 'nano\nslow\n' > "$R/etc/g2425g-apps.list"; echo slow > "$R/broken"; boot; g settle
+eq "a failed download: 48 rounds, up to an hour apart" "$(wc -l < "$R/sleeps" | tr -d ' ') $(tail -n 1 "$R/sleeps")" '47 3600'
+yes "and kept for the next start" grep -qx slow "$R/etc/g2425g-apps.list"
 fresh bad1; printf 'nano\n; reboot\n$(x)\n-rf\n' > "$R/etc/g2425g-apps.list"; boot; g settle
 eq "only names are passed on" "$(grep '^add' "$R/apk")" 'add nano'
+
+# every call waits for the lock: the voice add-on may be installing
+eq "each apk call waits for the lock" "$(grep -cE '(^|[^/$a-z])apk (update|fix|add|del) ' "$SCRIPT")" "$(grep -cE 'apk (update|fix|add|del) \$LOCK ' "$SCRIPT")"
 
 # ---- a factory reset: no list, no apps
 fresh reset; boot; g settle; echo x > "$R/vol/openwrt/usr/upper/nano"; rm "$R/overlay/.g2425g-apps-id"; again; boot; g settle
@@ -133,9 +157,24 @@ again; boot
 eq "the fifth is without the apps" "$(state)" skipped
 eq "nothing is mounted" "$(cat "$R/mounts")" ''
 g settle; again; boot; g settle
-eq "healthy: the next one is with new ones" "$(state)" on
+eq "healthy: the next one is with them again" "$(state)" on
+yes "with the old files" [ -e "$R/vol/openwrt/usr/upper/nano" ]
+no "and healthy: no doubt left" [ -e "$R/overlay/.g2425g-apps-doubt" ]
+for n in 1 2; do for i in 1 2 3 4 5; do again; boot; done; g settle; done
+again; boot; g settle
+eq "twice bad: with new ones" "$(state)" on
 eq "and the app is back" "$(g list | tr '\n' ' ')" 'nano '
 no "without the old file" [ -e "$R/vol/openwrt/usr/upper/nano" ]
+
+# ---- a full partition: room is made for the next start
+fresh full; boot; g settle; echo x > "$R/vol/openwrt/usr/upper/nano"; rm "$R/overlay/.g2425g-apps-id"; : > "$R/etc/g2425g-apps.list"
+again; stub mkdir 'for x; do :; done; case "$x" in */openwrt) exit 1 ;; esac; exec /bin/mkdir "$@"'; boot
+eq "full: without the apps" "$(state)" none
+eq "full: nothing over /usr" "$(cat "$R/mounts")" ''
+g settle; no "full: the old files are deleted" sh -c 'ls -d "$R"/vol/.old-* 2>/dev/null'
+yes "full: stock's folder stays" [ -d "$R/vol/lxc" ]
+if [ -n "${BUSYBOX:-}" ]; then ln -sf "$BUSYBOX" "$T/bin/mkdir"; else rm "$T/bin/mkdir"; fi
+again; boot; eq "full: the next start is fine" "$(state)" on
 
 # ---- not healthy: nothing is changed
 fresh gave; rm "$R/tmp/g2425g-boot-healthy"; : > "$R/tmp/g2425g-bootcount-gave-up"; printf 'nano\n' > "$R/etc/g2425g-apps.list"
@@ -153,12 +192,12 @@ fresh uoff; : > "$R/uci-off"; none "turned off" off
 
 # ---- sysupgrade's hook
 H=$T/hook; mkdir -p "$H/etc" "$H/usr/sbin"
-sed "s#/usr/sbin/g2425g-apps#$H/usr/sbin/g2425g-apps#; s#/etc/g2425g-apps.list#$H/etc/g2425g-apps.list#g" "$TOP/configs/files/lib/upgrade/g2425g-apps.sh" > "$H/hook"
+sed "s#/usr/sbin/g2425g-apps#$H/usr/sbin/g2425g-apps#; s#/etc/g2425g-apps.saved#$H/etc/g2425g-apps.saved#g" "$TOP/configs/files/lib/upgrade/g2425g-apps.sh" > "$H/hook"
 hook() { printf '#!/bin/sh\nprintf "%s"\n' "$1" > "$H/usr/sbin/g2425g-apps"; chmod 755 "$H/usr/sbin/g2425g-apps"; : > "$H/files"; sh -c 'sysupgrade_init_conffiles=first; . "$1/hook"; echo "$sysupgrade_init_conffiles"; add_g2425g_apps "$1/files"' x "$H"; }
-eq "the hook adds itself" "$(hook 'nano\\n')" 'first add_g2425g_apps'
-eq "the list goes into the backup" "$(cat "$H/files")" "$H/etc/g2425g-apps.list"
-eq "with the apps" "$(cat "$H/etc/g2425g-apps.list")" nano
-hook '' >/dev/null; eq "without apps there is none" "$(cat "$H/files")$(ls "$H/etc")" ''
+eq "the hook adds itself" "$(hook '#id\\nnano\\n')" 'first add_g2425g_apps'
+eq "the list goes into the backup" "$(cat "$H/files")" "$H/etc/g2425g-apps.saved"
+eq "with the apps" "$(tail -n 1 "$H/etc/g2425g-apps.saved")" nano
+hook '#id\\n' >/dev/null; eq "without apps there is none" "$(cat "$H/files")$(ls "$H/etc")" ''
 
 echo "apps-storage: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

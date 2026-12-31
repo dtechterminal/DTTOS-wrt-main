@@ -113,8 +113,10 @@ turn_over() {
 	last=$(ls -r "$DIR"/messages.*.gz 2>/dev/null | head -n 1)
 	last=${last##*/messages.}; last=${last%.gz}
 	last=$(printf %s "$last" | sed 's/^0*//')
-	head -c "$n" "$CUR" | gzip -c > "$DIR/.new" &&
+	# on the flash before the original goes, or a power cut takes both
+	head -c "$n" "$CUR" | gzip -c > "$DIR/.new" && sync &&
 		mv "$DIR/.new" "$DIR/messages.$(printf %06d $((${last:-0} + 1))).gz" || { rm -f "$DIR/.new"; : > "$CUR"; return 0; }
+	sync
 	# logread appends, so it goes on in the emptied file; what it wrote meanwhile stays
 	tail -c +$((n + 1)) "$CUR" > "$TMP/g2425g-logs.rest"
 	: > "$CUR"
