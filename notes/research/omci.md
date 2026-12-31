@@ -162,6 +162,10 @@ VLAN rules → broadcast GEM → 0xFF19 → get-all-alarms → 0xFF37.
 - **VLAN 4052 has no path in this provisioning.** Default rule 1 drops it and both VLAN filters list 2513 only. Stock's
   DHCP WAN on 4052 must be served some other way (VEIP, a later OMCI session, or TR-069) or not leave the box [O]. It
   is still set up as configured (`wan2_vlan 4052`, network `iptv`, DHCP), flagged `"omci": false` with a note.
+- **A VLAN only the ANI side names** (g2425g-openwrt#191, Airtel): the voice VLAN has a GEM port and a VLAN tagging filter
+  of its own, and no rule on the UNI, because the ONU itself is the phone. omcid lets such a VLAN through unchanged on
+  that GEM port (`add_ani_vlans()`), unless a rule names it, a rule translates to it, or the default rule passes tagged
+  frames anyway. On the line in this trace that adds nothing: 2513 is what 4051 is translated to.
 
 ## 5. Mapping to UCI (coordination with g2425g-cwmp)
 
