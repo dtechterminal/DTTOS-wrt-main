@@ -34,6 +34,8 @@ PIN_slotcompose='@SHA256_slotcompose@'
 PIN_slotwrite='@SHA256_slotwrite@'
 PIN_bootflag='@SHA256_bootflag@'
 PIN_factory='@SHA256_factory@'
+FACTORY_415M='@FACTORY_415M@'
+PIN_factory_415m='@SHA256_factory_415m@'
 # ------------------------------------------------------------------------
 
 BOX=${G2425G_BOX:-}
@@ -58,7 +60,7 @@ while [ $# -gt 0 ]; do
 	shift
 done
 
-case "$RELEASE$FACTORY$PIN_install$PIN_slotcompose$PIN_slotwrite$PIN_bootflag$PIN_factory" in
+case "$RELEASE$FACTORY$PIN_install$PIN_slotcompose$PIN_slotwrite$PIN_bootflag$PIN_factory$FACTORY_415M$PIN_factory_415m" in
 *@*) die "this is the unreleased template. Download install-from-pc.sh from a release (see README)." ;;
 esac
 
@@ -94,12 +96,14 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT TERM HUP
 
-for f in install.sh slotcompose slotwrite bootflag "$FACTORY"; do
+# both images: install.sh on the box picks the one for its flash layout
+for f in install.sh slotcompose slotwrite bootflag "$FACTORY" "$FACTORY_415M"; do
 	case "$f" in
 	install.sh) pin=$PIN_install ;;
 	slotcompose) pin=$PIN_slotcompose ;;
 	slotwrite) pin=$PIN_slotwrite ;;
 	bootflag) pin=$PIN_bootflag ;;
+	"$FACTORY_415M") pin=$PIN_factory_415m ;;
 	*) pin=$PIN_factory ;;
 	esac
 	if [ -n "$BUNDLE" ]; then

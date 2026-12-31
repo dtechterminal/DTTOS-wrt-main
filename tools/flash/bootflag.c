@@ -50,8 +50,10 @@
  * image_oflt (procmtd_layout_415m(), common.h) the slot checks expect
  * slots of SLOT_SIZE_415M, show adds one "layout:" line, and every write
  * command checks its preconditions and prints the record it would write,
- * then refuses, dry run included (exit 1). On every other layout nothing
- * changes.
+ * then refuses, dry run included (exit 1), unless --415m is given: the
+ * installer passes it when it carries the image for that layout. OpenWrt's
+ * own table on it (procmtd_openwrt_415m()) needs no option. On every other
+ * layout nothing changes, and --415m is refused.
  */
 #define _GNU_SOURCE
 #include "common.h"
@@ -72,6 +74,7 @@
 
 /* the issue #72 layout (set once in main): slots of SLOT_SIZE_415M */
 static int lay415;
+static int may415;	/* and writing on it is allowed */
 
 static const char *wname[6] = {
 	"commit", "next_active", "image0_is_valid", "image1_is_valid",
@@ -380,6 +383,8 @@ int main(int argc, char **argv)
 			proc_mtd = argv[++i];
 		else if (!strcmp(argv[i], "--dev-dir") && i + 1 < argc)
 			dev_dir = argv[++i];
+		else if (!strcmp(argv[i], "--415m"))
+			may415 = 1;
 		else if (!strcmp(argv[i], "--save-dir") && i + 1 < argc)
 			save_dir = argv[++i];
 		else if (!strcmp(argv[i], "--test-inject-corrupt") && i + 1 < argc)
@@ -442,6 +447,13 @@ int main(int argc, char **argv)
 	if (lookup(&pm, "flag", &ef) < 0 || lookup(&pm, "flagback", &eb) < 0)
 		return EX_REFUSE;
 	lay415 = procmtd_layout_415m(&pm);
+	if (may415 && !lay415) {
+		fprintf(stderr, "refuse: --415m is only for the stock flash layout "
+			"with 41.5 MiB slots (issue #72)\n");
+		return EX_REFUSE;
+	}
+	if (procmtd_openwrt_415m(&pm))
+		lay415 = may415 = 1;
 
 	snprintf(path, sizeof(path), "%s/mtd%d", dev_dir ? dev_dir : "/dev", ef->idx);
 	if (part_open(&pf, path, ef, file_mode, do_write) < 0)
@@ -508,8 +520,9 @@ int main(int argc, char **argv)
 		}
 		if (lay415)
 			printf("layout: slots of 0x%x (41.5 MiB), no image_oflt: the "
-			       "G-2425G-A flash layout of issue #72. bootflag does "
-			       "not write on it yet.\n", SLOT_SIZE_415M);
+			       "G-2425G-A flash layout of issue #72.%s\n",
+			       SLOT_SIZE_415M, may415 ? "" :
+			       " bootflag does not write on it yet.");
 		rc = EX_OK;
 		goto out;
 	}
@@ -793,7 +806,7 @@ int main(int argc, char **argv)
 		goto out;
 	}
 	/* #72 layout: the same, for any record */
-	if (lay415) {
+	if (lay415 && !may415) {
 		fprintf(stderr, "refuse: this flash has 41.5 MiB slots and no "
 			"image_oflt (the G-2425G-A layout of issue #72), which "
 			"bootflag does not write on yet. Nothing changed.\n");

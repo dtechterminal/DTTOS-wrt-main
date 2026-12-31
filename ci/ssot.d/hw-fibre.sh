@@ -141,7 +141,7 @@ same "g2425g-omci.config lan_ifnames example" \
 L=packages/g2425g-leds/files/g2425g-leds.defaults
 board=$(sed -n 's/^+[[:space:]]*compatible = "\([^"]*\)", "econet,en7528";$/\1/p' "$P0002" | head -1)
 same "g2425g-leds.defaults board = the DTS compatible (patch 0002)" \
-	"$(sed -n 's|^\[ "$(cat /tmp/sysinfo/board_name 2>/dev/null)" = "\([^"]*\)" \] .*$|\1|p' "$L")" "$board"
+	"$(sed -n 's/^\(nokia,[^)]*\)) ;;$/\1/p' "$L")" "$board|$board-415m"
 # the radios' own LEDs board.d gives the WLAN panel LEDs (patch 0046)
 for b in 2g:2ghz 5g:5ghz; do
 	want=$(sed -n "s/^+[[:space:]]*ucidef_set_led_wlan \"wlan${b%%:*}\" \"[^\"]*\" \"\([^\"]*\)\".*$/\1/p" "$P0046")

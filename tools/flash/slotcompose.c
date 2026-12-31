@@ -20,6 +20,10 @@
  * only ever opened read-only. Output is written to <out>.tmp and renamed.
  *
  * --check-stock only validates slot A (HDR2, CRC, LZMA bootram trailer).
+ * --415m: for the G-2425G-A with 41.5 MiB slots (issue #72). The factory
+ * image must be the one for that layout, and slot A's bootram must load slot
+ * B from SLOT_B_415M: it holds that address in its code, and another one
+ * would start whatever lies there.
  * --print-layout prints the slot geometry from common.h as shell assignments
  * ("UBI_AT=0x700000 SLOT_SIZE=0x2200000 KERNEL_MAX=0x5f0000") for
  * installer/install.sh, and touches nothing.
@@ -54,6 +58,7 @@ static void usage(void)
 		"usage: slotcompose <factory.bin> <stock-slot> <out.bin> [--proc-mtd FILE]\n"
 		"       slotcompose --check-stock <stock-slot> [--proc-mtd FILE]\n"
 		"       slotcompose --print-layout\n"
+		"  --415m: for the G-2425G-A with 41.5 MiB slots (issue #72)\n"
 		"  <stock-slot>: a dump of mtd2 \"linux\", or the mtd char device of\n"
 		"  the partition named \"linux\" (opened read-only)\n");
 }
@@ -81,6 +86,30 @@ static void sink_sha(void *ctx, const uint8_t *b, size_t n)
 {
 	sha256_update(ctx, b, n);
 }
+
+/* the unpacked bootram: its hash, and how often its code loads the upper
+ * half of slot B's address ("lui reg, ADDR >> 16") in each layout */
+struct boot_scan {
+	struct sha256 sh;
+	uint32_t w, n34, n415;
+	unsigned nb;
+};
+
+static void sink_scan(void *ctx, const uint8_t *b, size_t n)
+{
+	struct boot_scan *s = ctx;
+
+	sha256_update(&s->sh, b, n);
+	for (size_t i = 0; i < n; i++) {
+		s->w = s->w >> 8 | (uint32_t)b[i] << 24;
+		if (++s->nb % 4 || (s->w & 0xffe00000u) != 0x3c000000u)
+			continue;
+		s->n34 += (s->w & 0xffff) == 0x2280000u >> 16;
+		s->n415 += (s->w & 0xffff) == SLOT_B_415M >> 16;
+	}
+}
+
+static int lay415;	/* --415m */
 
 /* Open <path> read-only; a char device must be slot A per /proc/mtd:
  * "linux" (stock running from slot A, so there is an "image1"), or "image0"
@@ -142,7 +171,7 @@ static int check_stock(struct stock *s)
 	uint8_t *buf;
 	uint32_t crc = 0;
 	uint64_t len;
-	struct sha256 sh;
+	struct boot_scan bs = { 0 };
 	const char *err = NULL;
 
 	if (s->size < HL || read_full_fd(s->fd, 0, s->h, HL) < 0) {
@@ -206,13 +235,22 @@ static int check_stock(struct stock *s)
 			"0x%02x)\n", s->trailer[0]);
 		return -1;
 	}
-	sha256_init(&sh);
-	if (lzma_decode(s->trailer, s->t_len, BOOTRAM_MAX, sink_sha, &sh, &len,
+	sha256_init(&bs.sh);
+	if (lzma_decode(s->trailer, s->t_len, BOOTRAM_MAX, sink_scan, &bs, &len,
 			&err) < 0) {
 		fprintf(stderr, "refuse: stock trailer does not unpack: %s\n", err);
 		return -1;
 	}
-	sha256_final(&sh, s->boot_sha);
+	sha256_final(&bs.sh, s->boot_sha);
+	if (lay415 && (!bs.n415 || bs.n34)) {
+		fprintf(stderr, "refuse: the stock bootram does not load slot B "
+			"from 0x%x (%u and %u address matches)\n", SLOT_B_415M,
+			bs.n415, bs.n34);
+		return -1;
+	}
+	if (lay415)
+		printf("stock bootram loads slot B from 0x%x (%u places)\n",
+		       SLOT_B_415M, bs.n415);
 	s->boot_len = len;
 	printf("stock trailer @0x%x len 0x%x -> bootram %llu bytes\n",
 	       s->t_off, s->t_len, (unsigned long long)len);
@@ -235,13 +273,15 @@ int main(int argc, char **argv)
 	struct stat st;
 	uint8_t *k = NULL, *buf = NULL, *hdr = NULL;
 	uint64_t fsize;
-	uint32_t tl, klen, blen, props, lc, lp, crc;
+	uint32_t tl, klen, blen, props, lc, lp, crc, slot;
 	char tmp[4096], hx[65];
 
 	setvbuf(stdout, NULL, _IOLBF, 0);
 	for (int i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "--check-stock"))
 			check_only = 1;
+		else if (!strcmp(argv[i], "--415m"))
+			lay415 = 1;
 		else if (!strcmp(argv[i], "--print-layout"))
 			print_layout = 1;
 		else if (!strcmp(argv[i], "--proc-mtd") && i + 1 < argc)
@@ -265,6 +305,7 @@ int main(int argc, char **argv)
 		       UBI_OFF, SLOT_SIZE, HDR2_MAX_KERNEL);
 		return EX_OK;
 	}
+	slot = lay415 ? SLOT_SIZE_415M : SLOT_SIZE;
 	if (npos != (check_only ? 1 : 3)) {
 		usage();
 		return EX_USAGE;
@@ -351,6 +392,10 @@ int main(int argc, char **argv)
 		goto out;
 	if (read_full_fd(ffd, 0, k, tl) < 0) {
 		perror("read factory kernel");
+		goto out;
+	}
+	if (mark_check(k + 0x10, lay415) < 0) {
+		rc = EX_REFUSE;
 		goto out;
 	}
 	if (le32(k + 4) != HL) {
@@ -440,9 +485,9 @@ int main(int argc, char **argv)
 		rc = EX_REFUSE;
 		goto out;
 	}
-	if (fsize > SLOT_SIZE) {
+	if (fsize > slot) {
 		fprintf(stderr, "refuse: image 0x%llx larger than the slot 0x%x\n",
-			(unsigned long long)fsize, SLOT_SIZE);
+			(unsigned long long)fsize, slot);
 		rc = EX_REFUSE;
 		goto out;
 	}
@@ -555,7 +600,7 @@ int main(int argc, char **argv)
 	printf("wrote %s: kernel+bootram 0x%x, UBI 0x%llx at 0x%x, total "
 	       "0x%llx of 0x%x\n  sha256 %s\n", pos[2], total,
 	       (unsigned long long)(fsize - UBI_OFF), UBI_OFF,
-	       (unsigned long long)fsize, SLOT_SIZE, hx);
+	       (unsigned long long)fsize, slot, hx);
 	rc = EX_OK;
 	goto out;
 werr:

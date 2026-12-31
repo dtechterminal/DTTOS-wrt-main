@@ -31,7 +31,6 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define UBI_SIZE    0x1b00000u
 /* the HDR2 constants: common.h */
 #define HL          HDR2_LEN
 #define LOAD_ADDR   HDR2_LOAD_ADDR
@@ -182,7 +181,8 @@ int main(int argc, char **argv)
 	const struct procmtd_ent *ea, *eb, *eu;
 	struct part pa = { .fd = -1 }, pb = { .fd = -1 };
 	uint8_t *k = NULL, *tr = NULL, *img = NULL, *rb = NULL;
-	uint32_t tlen = 0, total, ws;
+	uint32_t tlen = 0, total, ws, slot;
+	int m415;
 	char path[300], hx[65];
 	struct stat st;
 	int fd;
@@ -243,10 +243,14 @@ int main(int argc, char **argv)
 	printf(" kernel_len 0x%x CRC OK\n", le32(k + 0x50));
 
 	/* 2. partitions */
-	if (procmtd_load(proc_mtd ? proc_mtd : "/proc/mtd", &pm) < 0 ||
-	    find(&pm, "linux", SLOT_SIZE, &ea) < 0 ||
-	    find(&pm, "image1", SLOT_SIZE, &eb) < 0 ||
-	    find(&pm, "ubi", UBI_SIZE, &eu) < 0)
+	if (procmtd_load(proc_mtd ? proc_mtd : "/proc/mtd", &pm) < 0)
+		goto out;
+	m415 = procmtd_openwrt_415m(&pm);	/* issue #72 */
+	slot = m415 ? SLOT_SIZE_415M : SLOT_SIZE;
+	if (find(&pm, "linux", slot, &ea) < 0 ||
+	    find(&pm, "image1", slot, &eb) < 0 ||
+	    find(&pm, "ubi", slot - UBI_OFF, &eu) < 0 ||
+	    mark_check(k + 0x10, m415) < 0)
 		goto out;
 	snprintf(path, sizeof(path), "%s/mtd%d", dev_dir ? dev_dir : "/dev", ea->idx);
 	if (part_open(&pa, path, ea, file_mode, 0) < 0)

@@ -87,6 +87,9 @@ OPENWRT_BASE=396cb9911d3bb5602696c0963861c1ebc3672c72
 DEVICE_DIR=${DEVICE_DIR:+$(realpath -m "$DEVICE_DIR")}
 NOKIA=nokia_g-2425g
 DEVICE=$NOKIA
+# the G-2425G-A with 41.5 MiB slots (issue #72): a second image from the same
+# build, with the same root filesystem and its own flash layout
+NOKIA_415M=$NOKIA-415m
 # OpenWrt target/subtarget; another device may name its own in device.sh
 TARGET=econet/en7528
 # where the router's own pages are: its child repository
@@ -103,6 +106,7 @@ fi
 # the image files of PROFILE start with $IMG_BASE-PROFILE
 IMG_BASE=openwrt-${TARGET/\//-}
 IMG_PREFIX=$IMG_BASE-$DEVICE
+[ -n "$DEVICE_DIR" ] || PROFILES="$NOKIA $NOKIA_415M"
 PROFILES=${PROFILES:-$DEVICE}
 IMAGES=${IMAGES:-tclinux.trx sysupgrade.bin}
 
@@ -343,7 +347,14 @@ prepare_files() {
 # device without its DROP_PACKAGES and what its own diffconfig sets or unsets
 seed_config() {
 	local base=$TOP/configs/g2425g-test.diffconfig
-	[ -n "$DEVICE_DIR" ] || { cat "$base"; return; }
+	if [ -z "$DEVICE_DIR" ]; then
+		# both images in one build, from one root filesystem
+		grep -vx "CONFIG_TARGET_${TARGET/\//_}_DEVICE_$NOKIA=y" "$base"
+		printf 'CONFIG_TARGET_MULTI_PROFILE=y\n# CONFIG_TARGET_PER_DEVICE_ROOTFS is not set\n'
+		# shellcheck disable=SC2086
+		printf "CONFIG_TARGET_DEVICE_${TARGET/\//_}_DEVICE_%s=y\n" $PROFILES
+		return
+	fi
 	grep -vE "^CONFIG_(TARGET_econet(_.*)?|TARGET_PREINIT_IP|PACKAGE_($DROP_PACKAGES))=" "$base" |
 		awk 'function name() { return /^# CONFIG_[^ ]+ is not set$/ ? $2 : /^CONFIG_[^=]+=/ ? substr($0, 1, index($0, "=") - 1) : "" }
 			NR == FNR { if (name() != "") own[name()]; next }
@@ -398,7 +409,13 @@ prepare_config() {
 		y1=$(grep '^CONFIG_PACKAGE_.*=y$' "$c" | sort)
 		[ "$y0" = "$y1" ] || { diff <(echo "$y0") <(echo "$y1") || true; die "the voice add-on changed the image package set"; }
 	fi
-	grep -q "^CONFIG_TARGET_${TARGET/\//_}_DEVICE_${PROFILES%% *}=y" "$c" || die "device not selected after defconfig"
+	if [ -n "$DEVICE_DIR" ]; then
+		grep -q "^CONFIG_TARGET_${TARGET/\//_}_DEVICE_${PROFILES%% *}=y" "$c" || die "device not selected after defconfig"
+	else
+		for p in $PROFILES; do
+			grep -qx "CONFIG_TARGET_DEVICE_${TARGET/\//_}_DEVICE_$p=y" "$c" || die "$p not selected after defconfig"
+		done
+	fi
 	check_ssh_kex "$c" "the .config after defconfig"
 	# the web phone (WebRTC) needs DTLS-SRTP from the image's libopenssl
 	if grep -q '^CONFIG_PACKAGE_libopenssl=[ym]$' "$c"; then
@@ -480,15 +497,17 @@ image_flash_tools() {
 u32le() { od -An -tu4 -j "$2" -N4 "$1" | tr -d ' '; }
 
 check_image() {
-	local fac=$1 sup=$2 kl
-	log "checking the image"
+	local fac=$1 sup=$2 profile=$3 kl
+	log "checking the image of $profile"
 	[ "$(head -c 4 "$fac")" = HDR2 ] || die "factory image has no HDR2 header"
 	kl=$(u32le "$fac" $((0x50)))
 	[ "$kl" -le "$KERNEL_MAX" ] || die "kernel_len $(printf 0x%x "$kl") > $(printf 0x%x $KERNEL_MAX): the stock bootram cannot load it"
 	printf 'HDR2 kernel_len 0x%x (max 0x%x)\n' "$kl" "$KERNEL_MAX"
 	[ "$(dd if="$fac" bs=1 skip="$UBI_AT" count=4 2>/dev/null)" = "UBI#" ] || die "no UBI at $UBI_AT_HEX in the factory image"
 
-	check_rootfs "$sup" "$DEVICE"
+	"$OPENWRT_DIR/staging_dir/host/bin/fwtool" -q -i - "$sup" | grep -qF "\"${profile/_/,}\"" ||
+		die "$profile: the sysupgrade image does not name this board"
+	check_rootfs "$sup" "$profile"
 }
 
 # check_rootfs SYSUPGRADE PROFILE: the root filesystem of an image
@@ -497,7 +516,7 @@ check_rootfs() {
 	tmp=$(mktemp -d)
 	tar -xOf "$sup" "sysupgrade-$profile/root" > "$tmp/root"
 	"$OPENWRT_DIR/staging_dir/host/bin/unsquashfs4" -no-progress -d "$tmp/r" "$tmp/root" \
-		etc/dropbear etc/uci-defaults etc/g2425g-release lib/preinit lib/g2425g/wifi-cal.sh usr/share/rpcd sbin/g2425g-deadman sbin/mtd usr/sbin \
+		etc/dropbear etc/uci-defaults etc/g2425g-release lib/preinit lib/g2425g/wifi-cal.sh usr/share/rpcd usr/libexec/g2425g-voice sbin/g2425g-deadman sbin/mtd usr/sbin \
 		etc/apk/repositories.d lib/libustream-ssl.so usr/lib/libssl.so.3 usr/lib/libcrypto.so.3 'usr/lib/libcurl.so*' \
 		lib/apk/db/installed >/dev/null
 	if [ "$FLAVOUR" = release ]; then
@@ -513,7 +532,7 @@ check_rootfs() {
 	if [ -z "$DEVICE_DIR" ]; then
 		want="$want etc/uci-defaults/99-g2425g-slotb-test lib/preinit/15_early_ssh sbin/g2425g-deadman
 			usr/sbin/g2425g-bootflag usr/share/rpcd/ucode/g2425g-slot.uc usr/share/rpcd/acl.d/g2425g-slot.json
-			lib/preinit/82_g2425g_wifi_cal lib/g2425g/wifi-cal.sh"
+			lib/preinit/82_g2425g_wifi_cal lib/g2425g/wifi-cal.sh usr/libexec/g2425g-voice/run"
 	else
 		check_device_rootfs "$tmp/root"
 	fi
@@ -663,9 +682,21 @@ stage_bundle_device() {
 
 # check_image on the images the build stage left in bin/
 stage_check() {
-	local bin=$OPENWRT_DIR/bin/targets/$TARGET
-	[ -f "$bin/$1" ] && [ -f "$bin/$2" ] || die "images missing in $bin (build stage)"
-	check_image "$bin/$1" "$bin/$2"
+	local pre p mark v
+	# the flash tools tell the two images apart by this mark
+	mark=$(sed -n 's/^#define MARK_415M *"\(.*\)"$/\1/p' "$TOP/tools/flash/common.h")
+	[ -n "$mark" ] || die "tools/flash/common.h: no MARK_415M"
+	for p in $PROFILES; do
+		pre=$OPENWRT_DIR/bin/targets/$TARGET/$IMG_BASE-$p-squashfs
+		[ -f "$pre-factory.bin" ] && [ -f "$pre-sysupgrade.bin" ] || die "images of $p missing in ${pre%/*} (build stage)"
+		check_image "$pre-factory.bin" "$pre-sysupgrade.bin" "$p"
+		v=$(dd if="$pre-factory.bin" bs=1 skip=16 count=${#mark} 2>/dev/null)
+		if [ "$p" = "$NOKIA_415M" ]; then
+			[ "$v" = "$mark" ] || die "$p: the image's version does not start with $mark"
+		else
+			[ "$v" != "$mark" ] || die "$p: the image is marked $mark, for the other flash layout"
+		fi
+	done
 	check_openssl_pq
 }
 
@@ -673,12 +704,13 @@ stage_bundle() {
 	if [ -n "$DEVICE_DIR" ]; then stage_bundle_device; return; fi
 	local bin=$OPENWRT_DIR/bin/targets/$TARGET
 	local fac=$IMG_PREFIX-squashfs-factory.bin sup=$IMG_PREFIX-squashfs-sysupgrade.bin
-	stage_check "$fac" "$sup"
+	local fac415=$IMG_BASE-$NOKIA_415M-squashfs-factory.bin sup415=$IMG_BASE-$NOKIA_415M-squashfs-sysupgrade.bin
+	stage_check
 
 	log "bundle $RELEASE -> $DIST"
 	rm -rf "$DIST"
 	mkdir -p "$DIST"
-	cp "$bin/$fac" "$bin/$sup" "$DIST/"
+	cp "$bin/$fac" "$bin/$sup" "$bin/$fac415" "$bin/$sup415" "$DIST/"
 	local t
 	for t in $TOOLS; do cp "$TOP/tools/flash/build/mipsel/$t" "$DIST/"; done
 	local addon=
@@ -689,12 +721,12 @@ stage_bundle() {
 	file "$DIST/slotcompose" 2>/dev/null | grep -q 'MIPS.*statically linked' ||
 		{ command -v file >/dev/null && die "slotcompose is not a static MIPS binary"; }
 	# shellcheck disable=SC2086
-	ISHA=$(python3 "$TOP/ci/stamp.py" "$DIST" "$RELEASE" "$BASE_URL" "$fac" $TOOLS)
+	ISHA=$(python3 "$TOP/ci/stamp.py" "$DIST" "$RELEASE" "$BASE_URL" "$fac" "$fac415" $TOOLS)
 	# shellcheck disable=SC2086
-	(cd "$DIST" && sha256sum install.sh install-from-pc.sh install-from-pc.ps1 $TOOLS "$fac" "$sup" $addon > SHA256SUMS)
+	(cd "$DIST" && sha256sum install.sh install-from-pc.sh install-from-pc.ps1 $TOOLS "$fac" "$sup" "$fac415" "$sup415" $addon > SHA256SUMS)
 	# the pins inside install.sh must be the published hashes
 	local name pin
-	for name in $TOOLS factory; do
+	for name in $TOOLS factory factory_415m; do
 		pin=$(sed -n "s/^PIN_$name='\([0-9a-f]\{64\}\)'$/\1/p" "$DIST/install.sh")
 		grep -q "^$pin  " "$DIST/SHA256SUMS" || die "install.sh pin for $name is not in SHA256SUMS"
 	done
@@ -702,7 +734,7 @@ stage_bundle() {
 	check_updater_assets
 	check_release_tag
 	grep -q "  $sup\$" "$DIST/SHA256SUMS" || die "SHA256SUMS does not list $sup"
-	write_notes "$fac" "$sup"
+	write_notes "$fac" "$sup" "$fac415" "$sup415"
 	# a preview for the log: awk reads the whole file, so a section longer
 	# than the preview cannot fail on a closed pipe (sed | head did: sed
 	# exits 4 when head stops reading, and pipefail ended the bundle)
@@ -934,6 +966,7 @@ check_updater_assets() {
 	fi
 	[ "$asset" = "$IMG_PREFIX-squashfs-sysupgrade.bin" ] ||
 		die "update.uc ASSET '$asset' is not the sysupgrade image this build makes ($IMG_PREFIX-squashfs-sysupgrade.bin)"
+	grep -q '^export function asset(' "$u" || die "update.uc has no asset(): $NOKIA_415M would be offered the image for the other flash layout"
 	[ "$sums" = "$SUMS_ASSET" ] || die "update.uc SUMS '$sums' is not $SUMS_ASSET"
 	# SIG: a feed from before release signatures (the cortex pin up to
 	# 431b5fb) has none; then there is nothing to compare yet
@@ -1166,7 +1199,7 @@ changelog_cortex() {
 }
 
 write_notes() {
-	local fac=$1 sup=$2 kl mins
+	local fac=$1 sup=$2 fac415=$3 sup415=$4 kl mins
 	kl=$(u32le "$DIST/$fac" $((0x50)))
 	mins=$(deadman_minutes)
 	changelog > "$DIST/release-notes.md"
@@ -1237,6 +1270,16 @@ Boxes running a release show this update in the web UI (Settings > System >
 Firmware, and a popup) and install it with one click. By hand: use
 \`$sup\` with sysupgrade (LuCI: System > Backup / Flash Firmware).
 
+## G-2425G-A with 41.5 MiB firmware slots
+
+This is hardware version 3TN00562DBAA. The install lines above work there too:
+the installer recognises the flash layout and takes the image made for it.
+OpenWrt has run on one such router. **It had no fibre internet**, because its
+optics chip is not supported yet; the LAN ports and WiFi drivers start. The
+stock firmware stays in slot A, and Settings > System > Firmware > Return to
+stock goes back to it. The manual install and \`$sup\`
+are not for this router: updates by hand use \`$sup415\`.
+
 ## Files
 
 | File | What |
@@ -1247,6 +1290,8 @@ Firmware, and a popup) and install it with one click. By hand: use
 | ${TOOLS// /, } | static MIPS tools the installer runs (source: tools/flash) |
 | $fac | slot-B image without the stock loader (slotcompose adds the box's own) |
 | $sup | sysupgrade image for a box that already runs OpenWrt |
+| $fac415 | the slot-B image for 41.5 MiB slots |
+| $sup415 | the sysupgrade image for 41.5 MiB slots |
 | $VOICE_ADDON | voice add-on: Asterisk for the phone port (Settings > Phone installs it) |
 | $SUMS_ASSET | SHA-256 of every file |
 | $SIG_ASSET | the owner's signature of $SUMS_ASSET (Ed25519 and post-quantum ML-DSA-65), added before the release is marked latest |
@@ -1321,7 +1366,7 @@ for s in "${stages[@]}"; do
 	toolchain) stage_toolchain ;;
 	image) stage_image ;;
 	bundle) stage_bundle ;;
-	check) stage_check "$IMG_PREFIX-squashfs-factory.bin" "$IMG_PREFIX-squashfs-sysupgrade.bin" ;;
+	check) stage_check ;;
 	readme) stage_readme ;;
 	notes) changelog ;;
 	tckey) stage_tckey ;;

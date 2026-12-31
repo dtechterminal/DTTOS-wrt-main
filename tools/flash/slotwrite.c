@@ -31,9 +31,11 @@
 
 #define ALLOWED_NAME      "image1"
 #define BOOTED_NAME       "linux"    /* slot A's /proc/mtd name while stock boots it */
-#define EXPECT_PART_SIZE  SLOT_SIZE
+/* the issue #72 layout, with --415m on its exact table */
+static int lay415;
+#define EXPECT_PART_SIZE  (lay415 ? SLOT_SIZE_415M : SLOT_SIZE)
 #define EXPECT_ERASESIZE  ERASE_BLK
-#define EXPECT_PART_OFFSET 0x2280000ull   /* checked if sysfs exposes it */
+#define EXPECT_PART_OFFSET (lay415 ? (unsigned long long)SLOT_B_415M : 0x2280000ull)   /* checked if sysfs exposes it */
 
 /* HDR2_LEN, HDR2_LOAD_ADDR: common.h */
 
@@ -43,6 +45,7 @@ static void usage(void)
 		"usage: slotwrite <mtd-dev> image1 <image.trx> [--write] "
 		"[--ubi-at OFFSET]\n"
 		"  [--running-slot NAME]  (the slot the boot flags say is running)\n"
+		"  [--415m]  (the G-2425G-A with 41.5 MiB slots, issue #72)\n"
 		"  test/file mode: --proc-mtd FILE [--fake-bad-block OFF]... "
 		"[--test-inject-corrupt]\n");
 }
@@ -466,6 +469,8 @@ int main(int argc, char **argv)
 				usage();
 				return EX_USAGE;
 			}
+		} else if (!strcmp(argv[i], "--415m")) {
+			lay415 = 1;
 		} else if (!strcmp(argv[i], "--running-slot") && i + 1 < argc) {
 			running_slot = argv[++i];
 			if (strcmp(running_slot, BOOTED_NAME) &&
@@ -511,6 +516,11 @@ int main(int argc, char **argv)
 	}
 	if (procmtd_load(proc_mtd ? proc_mtd : "/proc/mtd", &pm) < 0)
 		return EX_REFUSE;
+	if (lay415 && !procmtd_layout_415m(&pm)) {
+		fprintf(stderr, "refuse: --415m is only for the stock flash layout "
+			"with 41.5 MiB slots (issue #72)\n");
+		return EX_REFUSE;
+	}
 	e = procmtd_by_idx(&pm, idx);
 	if (!e) {
 		fprintf(stderr, "refuse: mtd%d not in /proc/mtd\n", idx);
@@ -543,7 +553,8 @@ int main(int argc, char **argv)
 	}
 	memset(&im, 0, sizeof(im));
 	im.ubi_off = ubi_at;
-	if (validate_image(ifd, e->size, &im) < 0)
+	if (validate_image(ifd, e->size, &im) < 0 ||
+	    mark_check((const uint8_t *)im.version, lay415) < 0)
 		return EX_REFUSE;
 	{
 		char hx[65];

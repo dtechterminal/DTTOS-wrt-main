@@ -367,7 +367,56 @@ mkdir -p $C/d72x; cp $C/d72a/mtd2 $C/d72a/mtd3 $C/d72a/mtd4 $C/d72x/
 cp $C/d72a/mtd9 $C/d72x/mtd10; cp $C/d72a/mtd10 $C/d72x/mtd11
 run "#72 slots next to an image_oflt: not the #72 layout, slot check at 34 MiB" 1 $BFC oneshot-slot1 --proc-mtd $C/pm72x --dev-dir $C/d72x
 check "  no layout line, slot size refusal" "grep -q 'need exactly one \"image1\" of size 0x2200000' $OUT && ! grep -q 'issue #72' $OUT"
-rm -rf $C/d72a $C/d72b $C/d72x $C/save72 $C/mtd9.72 $C/blk72 $C/pm72x $C/k72.hdr2
+
+echo "=== issue #72 with --415m: the image for that layout, and only there"
+KW=$HERE/build/host/kernelwrite
+mkdir -p $C/save72b $C/save72c $C/save72d
+$FX factory $C/f415.bin --lclppb 3,0,2 --version OpenWrt-415M-FIXT
+$FX factory $C/f34.bin --lclppb 3,0,2 --version OpenWrt-r0-FIXT
+$FX devset $C/d34
+P34="--proc-mtd $C/d34/proc_mtd --dev-dir $C/d34"
+run "compose the 41.5 MiB image, slot A's bootram loads 0x2a00000" 0 $SC $C/f415.bin $C/d72a/mtd2 $C/s415.bin --415m
+check "  the check ran, slot size 0x2980000" "grep -q '^stock bootram loads slot B from 0x2a00000 (1 places)' $OUT && grep -q 'of 0x2980000' $OUT"
+run "compose the 34 MiB image with --415m: refused" 1 $SC $C/f34.bin $C/d72a/mtd2 $C/x.bin --415m
+check "  says why, no output" "grep -q 'this image is for 34 MiB slots' $OUT && [ ! -e $C/x.bin ]"
+run "compose the 41.5 MiB image without --415m: refused" 1 $SC $C/f415.bin $C/d34/mtd2 $C/x.bin
+check "  says why, no output" "grep -q 'this flash has 34 MiB slots' $OUT && [ ! -e $C/x.bin ]"
+run "--415m, a bootram without slot B's address: refused" 1 $SC --check-stock $C/d34/mtd2 --415m
+check "  says why" "grep -q 'does not load slot B from 0x2a00000' $OUT"
+$FX stock $C/st34.bin --slot-b 0x2280000
+run "--415m, a bootram with the 34 MiB address: refused" 1 $SC --check-stock $C/st34.bin --415m
+run "compose the 34 MiB image as before" 0 $SC $C/f34.bin $C/d34/mtd2 $C/s34.bin
+W72="--ubi-at 0x700000 --running-slot linux --write"
+run "slotwrite --415m, the 34 MiB image: refused" 1 $SWC $C/d72a/mtd4 image1 $C/s34.bin $W72 --proc-mtd $C/d72a/proc_mtd --415m
+check "  untouched" kept72
+run "slotwrite --415m on slot A: refused" 1 $SWC $C/d72a/mtd2 image1 $C/s415.bin $W72 --proc-mtd $C/d72a/proc_mtd --415m
+check "  untouched" kept72
+run "slotwrite the 41.5 MiB image on 34 MiB slots: refused" 1 $SWC $C/d34/mtd4 image1 $C/s415.bin $W72 --proc-mtd $C/d34/proc_mtd
+check "  slot B still erased" "[ -z \"\$(tr -d '\\377' < $C/d34/mtd4 | head -c 1)\" ]"
+run "slotwrite --415m on 34 MiB slots: refused" 1 $SWC $C/d34/mtd4 image1 $C/s415.bin $W72 --proc-mtd $C/d34/proc_mtd --415m
+run "bootflag --415m on 34 MiB slots: refused" 1 $BFC oneshot-slot1 --415m $P34
+A2=$(sha256sum < $C/d72a/mtd2)
+run "slotwrite --415m writes slot B" 0 $SWC $C/d72a/mtd4 image1 $C/s415.bin $W72 --proc-mtd $C/d72a/proc_mtd --415m
+check "  the image, then erased to the end of 41.5 MiB" "cmp -s -n $(stat -c %s $C/s415.bin) $C/d72a/mtd4 $C/s415.bin && [ -z \"\$(tail -c +$(( $(stat -c %s $C/s415.bin) + 1 )) $C/d72a/mtd4 | tr -d '\\377' | head -c 1)\" ]"
+check "  slot A untouched" "[ \"\$(sha256sum < $C/d72a/mtd2)\" = \"$A2\" ]"
+run "bootflag --415m arms the one-time trial" 0 $BFC oneshot-slot1 --415m --write --save-dir $C/save72 $P72A
+check "  next start B, default stays A (0 1 1 1 0 0), both records" "[ \"\$(od -An -tu4 -N24 $C/d72a/mtd9 | tr -s ' \n' ' ')\" = ' 0 1 1 1 0 0 ' ] && cmp -s $C/d72a/mtd9 $C/d72a/mtd10"
+run "bootflag --415m: stock in B goes back to slot A" 0 $BFC commit-slot0 --415m --write --save-dir $C/save72b $P72B
+# the same flash as OpenWrt's device tree names it
+sed -e '/"rootfs"/d' -e 's/"image1"/"image1"\nmtd3: 02280000 00020000 "ubi"/' $C/d72a/proc_mtd > $C/pmow
+cp $C/d72a/mtd4 $C/ubi72; tail -c +$((0x700001)) $C/ubi72 > $C/d72a/mtd3; rm $C/ubi72
+POW="--proc-mtd $C/pmow --dev-dir $C/d72a"
+for b in 415 34; do head -c $(( $(od -An -tu4 -j8 -N4 $C/f$b.bin) )) $C/f$b.bin > $C/k$b; done
+run "kernelwrite under OpenWrt takes the 41.5 MiB kernel" 0 $KW $C/k415 --write $POW
+check "  same slot B as slotwrite's" "cmp -s -n $(stat -c %s $C/s415.bin) $C/d72a/mtd4 $C/s415.bin"
+run "kernelwrite refuses the 34 MiB kernel there" 1 $KW $C/k34 --write $POW
+check "  says why" "grep -q 'this image is for 34 MiB slots' $OUT"
+for m in mtd9 mtd10; do setw72 $C/d72a/$m 1 0; setw72 $C/d72a/$m 5 1; done	# what the bootbase leaves on the trial start
+run "bootflag under OpenWrt needs no option: Keep OpenWrt" 0 $BFC commit-slot1 --write --save-dir $C/save72c $POW
+check "  default B (1 1 1 1 0 1)" "[ \"\$(od -An -tu4 -N24 $C/d72a/mtd9 | tr -s ' \n' ' ')\" = ' 1 1 1 1 0 1 ' ]"
+run "bootflag under OpenWrt: back to stock" 0 $BFC commit-slot0 --write --save-dir $C/save72d $POW
+check "  slot A untouched by all of this" "[ \"\$(sha256sum < $C/d72a/mtd2)\" = \"$A2\" ]"
+rm -rf $C/d72a $C/d72b $C/d72x $C/d34 $C/save72* $C/mtd9.72 $C/blk72 $C/pm72x $C/k72.hdr2 $C/pmow $C/k415 $C/k34 $C/s415.bin $C/s34.bin $C/st34.bin $C/f415.bin $C/f34.bin
 
 echo "=== slotcompose: real images (local only, never committed)"
 REALF=$TOP/openwrt/bin/targets/econet/en7528/openwrt-econet-en7528-nokia_g-2425g-squashfs-factory.bin

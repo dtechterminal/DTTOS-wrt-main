@@ -16,7 +16,7 @@ import hashlib, http.server, os, pty, re, select, shutil, socket, subprocess, sy
 
 BOX, OWRT = "192.168.1.1", "192.168.1.254"
 REASON = "ERROR: this flash layout is not supported yet."
-FILES = ["install.sh", "slotcompose", "slotwrite", "bootflag", "factory.bin"]
+FILES = ["install.sh", "slotcompose", "slotwrite", "bootflag", "factory.bin", "factory_415m.bin"]
 SAYS = {
     "refuse": [REASON, "the installer on the box stopped"],
     "download": ["could not get the installer from this PC"],
@@ -66,7 +66,7 @@ def main(helper, case, limit=60):
            "ok": "echo 'installer ran'; (sleep 1; touch $BOXDIR/restart) & exit 0"}[case]
     for f in FILES:
         with open(os.path.join(bundle, f), "w") as o:
-            o.write(f"#!/bin/sh\n{end}\n" if f == "install.sh" else f * (300000 if f == "factory.bin" else 1))
+            o.write(f"#!/bin/sh\n{end}\n" if f == "install.sh" else f * (300000 if f.startswith("factory") else 1))
     if case == "download":      # a firewall on the PC
         for n in ("curl", "wget"):
             with open(os.path.join(box, n), "w") as o:
@@ -80,7 +80,7 @@ def main(helper, case, limit=60):
     # the helper, pinned to these files the way ci/stamp.py does it
     with open(helper) as f:
         s = f.read()
-    pins = {"RELEASE": "vTEST", "BASE_URL": "http://127.0.0.1:8099", "FACTORY": "factory.bin"}
+    pins = {"RELEASE": "vTEST", "BASE_URL": "http://127.0.0.1:8099", "FACTORY": "factory.bin", "FACTORY_415M": "factory_415m.bin"}
     for f in FILES:
         with open(os.path.join(bundle, f), "rb") as i:
             pins["SHA256_" + f.split(".")[0]] = hashlib.sha256(i.read()).hexdigest()

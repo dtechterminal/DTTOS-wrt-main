@@ -59,6 +59,16 @@ else
 		no "$i: want $S415P on five lines (EXPECT72 and its slot-B sed), found $(grep -c "$S415P" "$i")"
 	grep -q "VARIANT=72 SLOT=$S415 " "$i" || no "$i: the #72 rootfs bound is not SLOT=$S415 ($h)"
 	has tools/flash/mkfixture.py "^SLOT_415M = $S415 " "SLOT_SIZE_415M"
+	# the device tree and image of that layout (patch 0086): slot B, the UBI
+	# from UBI_OFF to the slot's end, wifi-cal in the last block below it
+	p86=$(ls openwrt-patches/0086-*.patch)
+	B415=$(def SLOT_B_415M)
+	hx() { printf '0x%x' $(($1)); }
+	has "$p86" "^\+			reg = <0x80000 $S415>;" "slot A of the 41.5 MiB layout"
+	has "$p86" "^\+			reg = <$B415 $S415>;" "SLOT_B_415M"
+	has "$p86" "^\+			reg = <$(hx "$B415 + $(def UBI_OFF)") $(hx "$S415 - $(def UBI_OFF)")>;" "the UBI of the 41.5 MiB layout"
+	has "$p86" "^\+			reg = <$(hx "$B415 + $(def UBI_OFF) - $(def ERASE_BLK)") $(def ERASE_BLK)>;" "wifi-cal of the 41.5 MiB layout"
+	has "$p86" "^\+  HDR2_VERSION := $(sed -n 's/^#define MARK_415M *"\(.*\)"$/\1/p' "$h")-" "MARK_415M"
 fi
 
 # ---- failed-start limit ---------------------------------------------------

@@ -73,13 +73,16 @@ chmod 755 "$T/stub/curl" "$T/stub/reboot"
 # ---- a release made from synthetic parts ---------------------------------
 D=$T/dist
 FACT=openwrt-econet-en7528-nokia_g-2425g-squashfs-factory.bin
+F415=openwrt-econet-en7528-nokia_g-2425g-415m-squashfs-factory.bin
 mkdir -p "$D"
 # the release tools (ci/build.sh TOOLS)
 TOOLS="slotcompose slotwrite bootflag"
 for t in $TOOLS; do cp "$TOP/tools/flash/build/host/$t" "$D/"; done
 $FX factory "$D/$FACT" --ubi-size 0x400000
+# the image for 41.5 MiB slots (issue #72), in the same release
+$FX factory "$D/$F415" --lclppb 3,0,2 --version OpenWrt-415M-FIXT
 BASE=https://example.invalid/releases/download/vTEST
-ISHA=$(python3 -I "$TOP/ci/stamp.py" "$D" vTEST "$BASE" "$FACT" $TOOLS) || { echo "stamp failed"; exit 1; }
+ISHA=$(python3 -I "$TOP/ci/stamp.py" "$D" vTEST "$BASE" "$FACT" "$F415" $TOOLS) || { echo "stamp failed"; exit 1; }
 cp "$D"/* "$T/remote/"
 $FX devset "$T/devmaster"
 python3 -I "$TOP/tools/compose-slot.py" "$D/$FACT" "$T/devmaster/mtd2" "$T/expected-slotb.bin" >/dev/null ||
@@ -471,7 +474,7 @@ box "15 partitions, 0/1 flags, --allow-67 changes nothing" 0 -- -y --allow-67
 check "  flag: commit=0 next_active=1 img0=1 img1=1 fail=0" '[ "$(word $T/dev/mtd10 0)$(word $T/dev/mtd10 1)$(word $T/dev/mtd10 2)$(word $T/dev/mtd10 3)$(word $T/dev/mtd10 4)" = 01110 ]'
 check "  no #67 lines" "! grep -q 'issue #67' $OUT"
 
-echo "=== install.sh: 41.5 MiB slots, no image_oflt (issue #72): diagnostics only"
+echo "=== install.sh: 41.5 MiB slots, no image_oflt (issue #72): its own image"
 # mkfixture devset --layout 415m: 14 partitions, slots of 0x2980000,
 # flag/flagback/ri at mtd9/10/11; --running B as the unit in #72 reported
 # it (mtd2 "image0", mtd3 "linux", flags {1,1,0,1,0,1})
@@ -484,42 +487,39 @@ fresh72() {	# fresh72 a|b
 	ALL72=$(cat $T/dev/mtd* | sha256sum | cut -d' ' -f1)
 }
 same72() { [ "$(cat $T/dev/mtd* | sha256sum | cut -d' ' -f1)" = "$ALL72" ]; }
-says72() {
-	check "  every partition untouched, no reboot" 'same72 && [ ! -e $T/reboot.log ]'
-	check "  no flag blocks saved" "[ -z \"\$(ls -d $T/work/flag-save-* 2>/dev/null)\" ]"
-	check "  only slotcompose and bootflag downloaded" "[ \"\$(cat $T/curl.log)\" = \"\$(printf 'curl $BASE/slotcompose\ncurl $BASE/bootflag')\" ]"
-	says "Nothing was written to flash"
-	says "41.5 MiB slots and no image_oflt (14 partitions)"
-	says "is not supported yet (issue #72"
-	says "^--- bootflag show"
-	says "^layout: slots of 0x2980000 (41.5 MiB), no image_oflt"
-	says "^--- slotcompose --check-stock"
-	says "^slot A: HDR2 version \"3FE49362FIXT01\" total 0x[0-9a-f]* crc 0x[0-9a-f]* OK, bootram trailer OK"
-	check "  no DRY RUN line (bootflag refuses before it)" "! grep -q '^DRY RUN' $OUT"
-}
-fresh72 a
-box "#72 layout, stock in slot A: diagnostics, refused" 1 -- -y
-says72
-says "running from slot A"
-says "^--- bootflag oneshot-slot1 (dry run)"
-says "^slot B check: image1 mtd4 HDR2"
-says "change: w1 next_active 0->1"
-says "which bootflag does not write on yet. Nothing changed."
-fresh72 b
-box "#72 layout, stock in slot B: diagnostics, refused" 1 -- -y
-says72
-says "running from slot B"
-says "^--- bootflag commit-slot0 (dry run)"
-says "precondition: w2 image0_is_valid = 0"
-fresh72 a
-printf 'y\ny\n' > $T/ans; IN=$T/ans box "#72 layout: no question is asked, still refused" 1 --
+fresh72 a; SLOTA=$(sha $T/dev/mtd2)
+box "#72 layout, no terminal and no -y: stops after the dry run" 1 --
 check "  every partition untouched, no reboot" 'same72 && [ ! -e $T/reboot.log ]'
-check "  no question asked" "! grep -q '\\[y/n\\]' $OUT"
+says "41.5 MiB slots and no image_oflt (14 partitions), running from slot A"
+says "NO FIBRE INTERNET"; says "^DRY RUN"; says "Nothing was written to flash"
+fresh72 a
+box "#72 layout, stock in slot A: installs" 0 -- -y
+check "  its own image downloaded, not the other" "grep -q '/$F415\$' $T/curl.log && ! grep -q '/$FACT\$' $T/curl.log"
+says "stock bootram loads slot B from 0x2a00000"
+check "  slot B holds the image and its UBI at 7 MiB" "[ \"\$(dd if=$T/dev/mtd4 bs=1 skip=16 count=12 2>/dev/null)\" = OpenWrt-415M ] && [ \"\$(dd if=$T/dev/mtd4 bs=1 skip=$((0x700000)) count=4 2>/dev/null)\" = 'UBI#' ]"
+check "  slot A untouched" '[ "$(sha $T/dev/mtd2)" = "$SLOTA" ]'
+check "  one trial start: next B, default A" '[ "$(word $T/dev/mtd9 0) $(word $T/dev/mtd9 1) $(word $T/dev/mtd9 2)" = "0 1 1" ] && cmp -s $T/dev/mtd9 $T/dev/mtd10'
+check "  rebooted" "[ -e $T/reboot.log ]"
+fresh72 b; SLOTA=$(sha $T/dev/mtd2); SLOTB=$(sha $T/dev/mtd3)
+box "#72 layout, stock in slot B: slot A becomes the default first" 0 -- -y
+check "  default A, neither slot written" '[ "$(word $T/dev/mtd9 0) $(word $T/dev/mtd9 1) $(word $T/dev/mtd9 2)" = "0 0 1" ] && [ "$(sha $T/dev/mtd2)$(sha $T/dev/mtd3)" = "$SLOTA$SLOTB" ]'
 fresh72 a; printf '\377' | dd of=$T/dev/mtd2 bs=1 seek=8192 conv=notrunc status=none; ALL72=$(cat $T/dev/mtd* | sha256sum | cut -d' ' -f1)
-box "#72 layout, bad slot A: the check says so, still refused" 1 -- -y
+box "#72 layout, bad slot A: refused" 1 -- -y
 check "  every partition untouched" same72
 says "CRC mismatch"
-says "is not supported yet (issue #72"
+fresh; box "34 MiB layout: takes the normal image" 0 -- -y
+check "  the 41.5 MiB image is not downloaded" "! grep -q '/$F415\$' $T/curl.log"
+check "  no word about the 41.5 MiB layout" "! grep -q '41.5 MiB' $OUT"
+# a release whose two images got mixed up: the tools refuse either way
+DX=$T/distx; rm -rf $DX; mkdir -p $DX; cp $D/slotcompose $D/slotwrite $D/bootflag $DX/
+cp $D/$FACT $DX/$F415; cp $D/$F415 $DX/$FACT
+python3 -I "$TOP/ci/stamp.py" $DX vTEST http://test.invalid/rel $FACT $F415 slotcompose slotwrite bootflag >/dev/null
+SCRIPT=$DX/install.sh
+fresh72 a; box "#72 layout, given the normal image: refused" 1 -- -y --bundle $DX
+check "  every partition untouched" same72
+fresh; box "34 MiB layout, given the 41.5 MiB image: refused" 1 -- -y --bundle $DX; untouched
+SCRIPT=$D/install.sh
+
 fresh72 a; sed -i 's/^mtd4: 02980000 00020000 "image1"/mtd4: 02200000 00020000 "image1"/' $T/dev/proc_mtd
 box "#72 layout with one 34 MiB slot: unknown layout" 1 -- -y; says "not the stock G-2425G-A layout"
 check "  nothing downloaded" "[ ! -e $T/curl.log ]"
@@ -557,7 +557,7 @@ cp "$D/slotcompose" "$D/slotwrite" "$T/real/"
 layout_release() {	# layout_release DIR MODE SWMODE
 	local d=$1
 	rm -rf "$d"; mkdir -p "$d"
-	cp "$D/bootflag" "$D/$FACT" "$d/"
+	cp "$D/bootflag" "$D/$FACT" "$D/$F415" "$d/"
 	cat > "$d/slotcompose" <<EOF
 #!/bin/sh
 case " \$* " in
@@ -577,7 +577,7 @@ echo "slotwrite \$*" >> "$T/sw.log"
 exec "$T/real/slotwrite" "\$@"
 EOF
 	chmod 755 "$d/slotcompose" "$d/slotwrite"
-	python3 -I "$TOP/ci/stamp.py" "$d" vTEST "$BASE" "$FACT" $TOOLS >/dev/null || { echo "stamp failed ($2)"; exit 1; }
+	python3 -I "$TOP/ci/stamp.py" "$d" vTEST "$BASE" "$FACT" "$F415" $TOOLS >/dev/null || { echo "stamp failed ($2)"; exit 1; }
 }
 for mode in old malformed; do
 	layout_release "$T/lay-$mode" $mode run
@@ -608,7 +608,7 @@ if [ -n "$REALCURL" ] && command -v python3 >/dev/null; then
 	PC=$!
 	for i in $(seq 100); do grep -q '^curl -fsSo /tmp/i.sh' $T/pc.log && break; sleep 0.1; done
 	LINE=$(grep '^curl -fsSo /tmp/i.sh' $T/pc.log)
-	check "PC helper verified the files and printed the paste line" "[ -n \"\$LINE\" ] && [ \$(grep -c 'SHA-256 OK' $T/pc.log) = 5 ]"
+	check "PC helper verified the files and printed the paste line" "[ -n \"\$LINE\" ] && [ \$(grep -c 'SHA-256 OK' $T/pc.log) = 6 ]"
 	check "  the line pins install.sh's SHA-256" "echo \"\$LINE\" | grep -q '$ISHA  /tmp/i.sh'"
 	fresh; mkdir -p $T/boxtmp
 	ln -sf "$REALCURL" $T/pcbin/curl

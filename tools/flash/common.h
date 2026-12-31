@@ -141,15 +141,30 @@ int parse_u64(const char *s, uint64_t *out);
  * are SLOT_SIZE_415M (41.5 MiB) each: slot A at 0x80000, slot B at
  * 0x2a00000. config and everything after it sit at the same offsets as on
  * the 15-partition layout. procmtd_layout_415m() recognises its exact
- * /proc/mtd; bootflag reads it but never writes on it, and slotwrite,
- * kernelwrite and slotcompose's compose refuse its slots by size.
+ * /proc/mtd. It has an image of its own (device nokia_g-2425g-415m), whose
+ * HDR2 version starts with MARK_415M; the 34 MiB image must never run on it,
+ * as its UBI lies in this layout's slot A. On the stock table bootflag,
+ * slotwrite and slotcompose write only with --415m, which the installer
+ * passes when it carries that image; under OpenWrt
+ * (procmtd_openwrt_415m()) bootflag and kernelwrite know it by themselves.
+ * mark_check() keeps each image on its own layout.
  * installer/install.sh and tools/flash/mkfixture.py hold literal copies
  * (ci/ssot.d/release.sh checks them). */
 #define SLOT_SIZE_415M 0x2980000u
+#define SLOT_B_415M    0x2a00000u
+#define MARK_415M      "OpenWrt-415M"
 
 /* 1 if pm is exactly the issue #72 table, in either naming (stock running
  * from slot A: mtd2 "linux", mtd3 "rootfs", mtd4 "image1"; from slot B:
  * mtd2 "image0", mtd3 "linux", mtd4 "rootfs"), else 0 */
 int procmtd_layout_415m(const struct procmtd *pm);
+
+/* 1 if pm is the issue #72 layout as OpenWrt's device tree names it: "linux"
+ * and "image1" of SLOT_SIZE_415M, "ubi" from UBI_OFF to the slot's end */
+int procmtd_openwrt_415m(const struct procmtd *pm);
+
+/* 0 if the HDR2 version field (32 bytes) belongs on this layout, else -1
+ * with a message: MARK_415M exactly on the 41.5 MiB slots */
+int mark_check(const uint8_t *version, int is_415m);
 
 #endif

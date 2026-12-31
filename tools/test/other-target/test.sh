@@ -73,7 +73,11 @@ seed "$W/mips" > "$W/seed"
 is "mips: the target is the shared one" "$(grep TARGET_econet "$W/seed" | sort | tr '\n' ' ')" \
 	"CONFIG_TARGET_econet=y CONFIG_TARGET_econet_en7528=y CONFIG_TARGET_econet_en7528_DEVICE_some_mips=y "
 is "mips: everything else stays" "$(grep -c 'DEVMEM\|PACKAGE_[abc]' "$W/seed")" 5
-is "no device: the shared config as it is" "$(seed '' | cmp - "$W/p/configs/g2425g-test.diffconfig" && echo same)" same
+seed '' > "$W/seed"
+grep -v '_DEVICE_' "$W/p/configs/g2425g-test.diffconfig" > "$W/rest"
+is "no device: both of the G-2425G's images, one root filesystem" "$(grep -E '_DEVICE_|MULTI|PER_DEVICE' "$W/seed" | tr '\n' ' ')" \
+	"CONFIG_TARGET_MULTI_PROFILE=y # CONFIG_TARGET_PER_DEVICE_ROOTFS is not set CONFIG_TARGET_DEVICE_econet_en7528_DEVICE_nokia_g-2425g=y CONFIG_TARGET_DEVICE_econet_en7528_DEVICE_nokia_g-2425g-415m=y "
+is "no device: the rest of the shared config as it is" "$(grep -vE '_DEVICE_|MULTI|PER_DEVICE' "$W/seed" | cmp - "$W/rest" && echo same)" same
 
 # images TARGET PROFILE FILE...: what a build leaves behind
 images() {

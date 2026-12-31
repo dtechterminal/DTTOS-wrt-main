@@ -1,0 +1,143 @@
+From 6b15f47d8f146aaf637c3dce8c0bc5d66881225c Mon Sep 17 00:00:00 2001
+From: Ankur Pandey <ankurpandeyvns@gmail.com>
+Date: Thu, 31 Dec 2026 16:57:24 +0530
+Subject: [PATCH] econet: nokia g-2425g: a device for the 41.5 MiB slots
+
+Some G-2425G-A units (hardware 3TN00562DBAA) have no image_oflt partition
+and two slots of 41.5 MiB instead of 34. Slot B then starts at 0x2a00000,
+and the G-2425G image would put its UBI into the stock slot. Add a device
+with its own partition table and board name.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../econet/base-files/etc/board.d/01_leds     |  3 +-
+ .../econet/base-files/etc/board.d/02_network  |  3 +-
+ .../econet/base-files/lib/upgrade/platform.sh |  6 ++-
+ .../econet/dts/en7528_nokia_g-2425g-415m.dts  | 42 +++++++++++++++++++
+ target/linux/econet/image/en7528.mk           | 12 ++++++
+ 5 files changed, 62 insertions(+), 4 deletions(-)
+ create mode 100644 target/linux/econet/dts/en7528_nokia_g-2425g-415m.dts
+
+diff --git a/target/linux/econet/base-files/etc/board.d/01_leds b/target/linux/econet/base-files/etc/board.d/01_leds
+index 6df2b78c..d6c2c28a 100644
+--- a/target/linux/econet/base-files/etc/board.d/01_leds
++++ b/target/linux/econet/base-files/etc/board.d/01_leds
+@@ -35,7 +35,8 @@ jiofiber,jcow414)
+ 	ucidef_set_led_netdev "lan3-green" "lan3" "mt7530-0:0b:green:lan-3" "lan3" "tx rx"
+ 	ucidef_set_led_netdev "lan4-green" "lan4" "mt7530-0:0c:green:lan-4" "lan4" "tx rx"
+ 	;;
+-nokia,g-2425g)
++nokia,g-2425g|\
++nokia,g-2425g-415m)
+ 	ucidef_set_led_netdev "lan1" "lan1" "mt7530-0:09:green:lan-1" "lan1" "link tx rx"
+ 	ucidef_set_led_netdev "lan2" "lan2" "mt7530-0:0a:green:lan-2" "lan2" "link tx rx"
+ 	ucidef_set_led_netdev "lan3" "lan3" "mt7530-0:0b:green:lan-3" "lan3" "link tx rx"
+diff --git a/target/linux/econet/base-files/etc/board.d/02_network b/target/linux/econet/base-files/etc/board.d/02_network
+index 88fd3356..1c1c328c 100644
+--- a/target/linux/econet/base-files/etc/board.d/02_network
++++ b/target/linux/econet/base-files/etc/board.d/02_network
+@@ -12,7 +12,8 @@ econet_setup_interfaces()
+ 	econet,en7528-generic|\
+ 	jiofiber,jcow407|\
+ 	jiofiber,jcow414|\
+-	nokia,g-2425g)
++	nokia,g-2425g|\
++	nokia,g-2425g-415m)
+ 		ucidef_set_interface_lan "lan1 lan2 lan3 lan4"
+ 		;;
+ 	*)
+diff --git a/target/linux/econet/base-files/lib/upgrade/platform.sh b/target/linux/econet/base-files/lib/upgrade/platform.sh
+index 88e4b3cc..326e80a1 100644
+--- a/target/linux/econet/base-files/lib/upgrade/platform.sh
++++ b/target/linux/econet/base-files/lib/upgrade/platform.sh
+@@ -94,7 +94,8 @@ platform_check_image() {
+ 	jiofiber,jcow414)
+ 		return 0
+ 		;;
+-	nokia,g-2425g)
++	nokia,g-2425g|\
++	nokia,g-2425g-415m)
+ 		nand_do_platform_check "${board//,/_}" "$1" || return 1
+ 		[ "$(tar xOf "$1" "sysupgrade-${board//,/_}/kernel" 2>/dev/null |
+ 			head -c 4)" = HDR2 ] || {
+@@ -125,7 +126,8 @@ platform_do_upgrade() {
+ 		CI_KERNPART="tclinux_kernel"
+ 		nand_do_upgrade "$1"
+ 		;;
+-	nokia,g-2425g)
++	nokia,g-2425g|\
++	nokia,g-2425g-415m)
+ 		g2425g_do_upgrade "$1"
+ 		;;
+ 	esac
+diff --git a/target/linux/econet/dts/en7528_nokia_g-2425g-415m.dts b/target/linux/econet/dts/en7528_nokia_g-2425g-415m.dts
+new file mode 100644
+index 00000000..ab0fe1fb
+--- /dev/null
++++ b/target/linux/econet/dts/en7528_nokia_g-2425g-415m.dts
+@@ -0,0 +1,42 @@
++// SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
++/*
++ * Nokia G-2425G-A with two 41.5 MiB firmware slots (hardware 3TN00562DBAA):
++ * no image_oflt, its 15 MiB went to the two slots. Slot A starts at the same
++ * offset, slot B 7.5 MiB later, and everything from config on is where it is
++ * on the G-2425G.
++ *
++ * The partition nodes keep the names of the G-2425G's (its offsets), so that
++ * this file only changes "reg" and the partitions keep their order.
++ */
++#include "en7528_nokia_g-2425g.dts"
++
++/ {
++	model = "Nokia G-2425G (41.5 MiB slots)";
++	compatible = "nokia,g-2425g-415m", "nokia,g-2425g", "econet,en7528";
++};
++
++&nand {
++	partitions {
++		/* linux: slot A, stock */
++		partition@80000 {
++			reg = <0x80000 0x2980000>;
++		};
++
++		/* image1: slot B */
++		partition@2280000 {
++			reg = <0x2a00000 0x2980000>;
++		};
++
++		/* ubi: slot B + 7 MiB to its end */
++		partition@2980000 {
++			reg = <0x3100000 0x2280000>;
++		};
++
++		/* wifi-cal: slot B + 0x6e0000 */
++		partition@2960000 {
++			reg = <0x30e0000 0x20000>;
++		};
++
++		/delete-node/ partition@4480000;
++	};
++};
+diff --git a/target/linux/econet/image/en7528.mk b/target/linux/econet/image/en7528.mk
+index 1b754703..8d274622 100644
+--- a/target/linux/econet/image/en7528.mk
++++ b/target/linux/econet/image/en7528.mk
+@@ -94,3 +94,15 @@ define Device/nokia_g-2425g
+     kmod-usb3 kmod-usb-ledtrig-usbport kmod-ramoops
+ endef
+ TARGET_DEVICES += nokia_g-2425g
++
++# The G-2425G-A whose flash has two 41.5 MiB slots and no image_oflt. Only
++# the flash layout differs. A board name of its own keeps each sysupgrade
++# image off the other layout, where it would write into the stock slot, and
++# the flash tools check the "OpenWrt-415M" at the start of the version.
++define Device/nokia_g-2425g-415m
++  $(Device/nokia_g-2425g)
++  DEVICE_VARIANT := 41.5 MiB slots
++  DEVICE_DTS := en7528_nokia_g-2425g-415m
++  HDR2_VERSION := OpenWrt-415M-$(REVISION)
++endef
++TARGET_DEVICES += nokia_g-2425g-415m
+-- 
+2.56.1
+

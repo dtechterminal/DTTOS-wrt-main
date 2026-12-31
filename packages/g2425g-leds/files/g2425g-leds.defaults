@@ -6,7 +6,10 @@
 
 . /lib/functions.sh
 
-[ "$(cat /tmp/sysinfo/board_name 2>/dev/null)" = "nokia,g-2425g" ] || exit 0
+case "$(cat /tmp/sysinfo/board_name 2>/dev/null)" in
+nokia,g-2425g|nokia,g-2425g-415m) ;;
+*) exit 0 ;;
+esac
 
 fix() {
 	local sysfs
