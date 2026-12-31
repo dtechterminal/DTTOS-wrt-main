@@ -1,0 +1,110 @@
+From 0e36c0718684a62be137de66ff01ab5f167f2b8e Mon Sep 17 00:00:00 2001
+From: Jouni Malinen <j@w1.fi>
+Date: Tue, 29 Dec 2026 23:05:55 +0200
+Subject: [PATCH] hostapd: backport SAE association check (hostap
+ 2ce5ce3a3bff)
+
+Backport upstream hostap commit 2ce5ce3a3bffc5c212ef44d98e959ea8248d41b5
+("SAE: Reject association without a completed SAE authentication",
+Jouni Malinen, 2026-12-29).
+
+A device that does not know the SAE password can send Commit messages
+using the MAC address of a station that has already completed SAE
+authentication. If those Commit messages clear or replace the PMK, the
+attacker can then associate and complete the 4-way handshake as that
+station, because the association path checked only WLAN_STA_AUTH and not
+the SAE state. The fix rejects association with an SAE AKM unless the
+SAE state is Accepted.
+
+Normal WPA3 joins, PMKSA caching (auth_alg OPEN), FT-SAE roaming
+(auth_alg FT) and WPA2/WPA3 mixed mode are not affected: the new check
+fires only when auth_alg is SAE and the SAE exchange is not in the
+Accepted state.
+
+No earlier hostap commit is needed; the fix is self-contained against
+the pinned source (96e58eab7e).
+
+Co-Authored-By: Claude Opus 4.6 <noreply@anthropic.com>
+---
+ package/network/services/hostapd/Makefile     |  2 +-
+ ...ion-without-completed-authentication.patch | 56 +++++++++++++++++++
+ 2 files changed, 57 insertions(+), 1 deletion(-)
+ create mode 100644 package/network/services/hostapd/patches/158-SAE-reject-association-without-completed-authentication.patch
+
+diff --git a/package/network/services/hostapd/Makefile b/package/network/services/hostapd/Makefile
+index 708271dc31..867b65d305 100644
+--- a/package/network/services/hostapd/Makefile
++++ b/package/network/services/hostapd/Makefile
+@@ -5,7 +5,7 @@
+ include $(TOPDIR)/rules.mk
+
+ PKG_NAME:=hostapd
+-PKG_RELEASE:=6
++PKG_RELEASE:=7
+
+ PKG_SOURCE_URL:=https://w1.fi/hostap.git
+ PKG_SOURCE_PROTO:=git
+diff --git a/package/network/services/hostapd/patches/158-SAE-reject-association-without-completed-authentication.patch b/package/network/services/hostapd/patches/158-SAE-reject-association-without-completed-authentication.patch
+new file mode 100644
+index 0000000000..352ccab6c9
+--- /dev/null
++++ b/package/network/services/hostapd/patches/158-SAE-reject-association-without-completed-authentication.patch
+@@ -0,0 +1,56 @@
++From: Jouni Malinen <j@w1.fi>
++Date: Tue, 29 Dec 2026 23:05:55 +0200
++Subject: SAE: Reject association without a completed SAE authentication
++
++A new SAE Commit message can start a new SAE authentication exchange when
++the previous one is in Accepted state. The sender of that Commit message
++is not authenticated, so the STA entry, including WLAN_STA_AUTH, is
++maintained as is. However, the PMK from the accepted exchange is either
++replaced or cleared at that point. (Re)Association Request frame
++processing checked only WLAN_STA_AUTH, so the association was accepted
++even if the new exchange was never completed.
++
++In the case where the PMK was cleared, e.g., due to a Commit message
++using another group, FT-SAE ended up deriving the PTK from an XXKey that
++is all zeros. This allowed a device that does not know the password to
++send such Commit messages using the MAC address of a STA that has
++completed SAE authentication and then complete association and 4-way
++handshake as that STA. This applied to a STA that had not yet associated
++and to an associated STA that uses PMF, but does not reply to SA Query.
++
++Fix this by rejecting association with an SAE AKM after SAE
++authentication unless the SAE state is Accepted. If this happens due to
++Commit messages from another device, the STA needs to authenticate again.
++That was the case already before this change since the STA and the AP
++would not have had the same PMK.
++
++Upstream: https://git.w1.fi/cgit/hostap/commit/?id=2ce5ce3a3bffc5c212ef44d98e959ea8248d41b5
++
++Signed-off-by: Jouni Malinen <j@w1.fi>
++---
++ src/ap/ieee802_11.c | 14 ++++++++++++++
++ 1 file changed, 14 insertions(+)
++
++--- a/src/ap/ieee802_11.c
+++++ b/src/ap/ieee802_11.c
++@@ -7388,6 +7388,20 @@ skip_pmkid_update:
++ 		if (assoc_wpa_sm)
++ 			goto skip_sae_owe;
++ #ifdef CONFIG_SAE
+++		if (wpa_auth_uses_sae(sta->wpa_sm) &&
+++		    sta->auth_alg == WLAN_AUTH_SAE &&
+++		    (!sta->sae || sta->sae->state != SAE_ACCEPTED)) {
+++			/* WLAN_STA_AUTH remains set from the previously
+++			 * accepted SAE authentication if a new Commit message
+++			 * is received after that, but the PMK from that
+++			 * exchange is not available anymore. */
+++			wpa_printf(MSG_DEBUG, "SAE: STA " MACSTR
+++				   " tried to associate without completed SAE authentication",
+++				   MAC2STR(sta->addr));
+++			resp = WLAN_STATUS_UNSPECIFIED_FAILURE;
+++			goto out;
+++		}
+++
++ 		if (wpa_auth_uses_sae(sta->wpa_sm) && sta->sae &&
++ 		    sta->sae->state == SAE_ACCEPTED) {
++ 			if (!sta->sae->h2e &&
+--
+2.56.1
