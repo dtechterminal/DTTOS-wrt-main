@@ -264,8 +264,19 @@ function commit() {
 		c.commit(conf);
 }
 
-/* procd's triggers reload network, firewall, dnsmasq and odhcpd */
+/*
+ * procd's triggers reload network, firewall, dnsmasq and odhcpd. The events
+ * are sent here because reload_config only sends them for files that differ
+ * from its record, and that record can be of these very settings: the start
+ * script makes it before boot() below undoes a trial, so the next trial would
+ * look like no change. procd joins events that come within a second.
+ */
 function reload_config() {
+	let bus = connect();
+
+	for (let conf in pt.CONFIGS)
+		bus?.call('service', 'event', { type: 'config.change', data: { package: conf } });
+	bus?.disconnect();
 	system([ '/sbin/reload_config' ]);
 }
 

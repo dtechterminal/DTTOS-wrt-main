@@ -52,7 +52,7 @@ X
 chmod 755 /run/o/bu/* /run/o/eu/init.d/*
 mount -t overlay overlay -o lowerdir="$sbin",upperdir=/run/o/bu,workdir=/run/o/bw,userxattr "$sbin"
 mount -t overlay overlay -o lowerdir=/etc,upperdir=/run/o/eu,workdir=/run/o/ew,userxattr /etc
-export PT_TEST_UCI=/run/w/uci.json PT_TEST_UBUS=/run/w/ubus.json
+export PT_TEST_UCI=/run/w/uci.json PT_TEST_UBUS=/run/w/ubus.json PT_TEST_EVENTS=/run/w/events
 cp "$here/fixture-uci.json" $PT_TEST_UCI; chmod 644 $PT_TEST_UCI
 
 n=0 bad=0
@@ -167,6 +167,8 @@ main_dhcp
 ip link set lan1.100 up; sysctl -qw net.ipv6.conf.lan1/100.disable_ipv6=1
 ok '[ "$($P trial 5)" = "{ \"ok\": true }" ]' "trial: on, with bridge mode's ports"
 ok 'grep -q reload_config /run/w/log && [ -s /run/g2425g-passthrough/trial ]' "trial: settings loaded, the clock runs"
+events='config.change cortex-multiwan config.change dhcp config.change firewall config.change network '
+ok '[ "$(sort -u /run/w/events | tr "\n" " ")" = "$events" ]' "trial: network, firewall and dhcp are told to reload"
 state "" "" ""
 $P hotplug ifup ptlan
 ok '[ "$(rules)" = 0 ] && [ ! -s /run/w/dhcp.pid ]' "no session: nothing is set up"
@@ -293,7 +295,11 @@ cp /run/w/on.json $PT_TEST_UCI
 echo 999999999 > /run/g2425g-passthrough/trial
 ok '[ "$($P confirm)" = "{ \"ok\": true }" ] && [ "$($P boot)" = "{ \"ok\": true }" ] && ! same' "confirmed: a restart keeps it"
 ok '[ "$($P trial 5)" = "{ \"error\": \"already\" }" ]' "no trial on top of it"
+: > /run/w/events
 ok '[ "$($P revert)" = "{ \"ok\": true }" ] && same' "revert: the settings from before"
+# reload_config alone says nothing when its record is of these settings already
+# (a trial, a restart, the same trial again)
+ok '[ "$(sort -u /run/w/events | tr "\n" " ")" = "$events" ]' "revert: network, firewall and dhcp are told to reload"
 ok '[ "$(rules)" = 0 ] && [ -z "$(ip -6 rule show | grep 6051)" ] && [ -z "$(ip -4 route show table 6051)" ] && ! ip -4 -o addr show dev lan1.100 | grep -q inet && [ "$(cat /sys/class/net/lan1.100/mtu)" = 1500 ] && [ ! -s /run/w/dhcp.pid ]' "revert: nothing is left in the kernel"
 # a trial that runs out
 $P trial 1 >/dev/null; echo 1 > /run/g2425g-passthrough/trial
