@@ -1,7 +1,7 @@
-From 4d6ac1abf47fb45c65c86b394f25576962ce0abc Mon Sep 17 00:00:00 2001
+From 32e3e2e723c0f503b50bbcf9c8f564f45a7c93f7 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Wed, 30 Dec 2026 02:05:05 +0530
-Subject: [PATCH 79/79] rpcd: compile the ucode plugins when the image is built
+Subject: [PATCH 78/87] rpcd: compile the ucode plugins when the image is built
 
 rpcd now frees a plugin nobody has used for five minutes, and compiles it again
 when it is called. On this router that takes 894 ms for all 22 plugins, and up
@@ -29,7 +29,7 @@ Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
  create mode 100644 package/system/rpcd/patches/110-ucode-load-compiled-copies-of-scripts.patch
 
 diff --git a/package/system/rpcd/Makefile b/package/system/rpcd/Makefile
-index 3fcf328..03df492 100644
+index 3fcf3284..03df492b 100644
 --- a/package/system/rpcd/Makefile
 +++ b/package/system/rpcd/Makefile
 @@ -8,7 +8,7 @@
@@ -93,7 +93,7 @@ index 3fcf328..03df492 100644
 +$(eval $(call BuildPlugin,ucode,+libucode,Allows implementing plugins using ucode scripts.,,$(CompilePlugins),$(INSTALL_DIR) $$(1)/usr/libexec; $(INSTALL_BIN) ./files/rpcd-ucode-compile $$(1)/usr/libexec/))
 diff --git a/package/system/rpcd/files/rpcd-ucode-compile b/package/system/rpcd/files/rpcd-ucode-compile
 new file mode 100644
-index 0000000..528df31
+index 00000000..528df310
 --- /dev/null
 +++ b/package/system/rpcd/files/rpcd-ucode-compile
 @@ -0,0 +1,84 @@
@@ -183,7 +183,7 @@ index 0000000..528df31
 +printf("rpcd-ucode-compile: %d plugins, %d kB\n", made, total / 1024);
 diff --git a/package/system/rpcd/patches/110-ucode-load-compiled-copies-of-scripts.patch b/package/system/rpcd/patches/110-ucode-load-compiled-copies-of-scripts.patch
 new file mode 100644
-index 0000000..e72c09e
+index 00000000..e72c09ed
 --- /dev/null
 +++ b/package/system/rpcd/patches/110-ucode-load-compiled-copies-of-scripts.patch
 @@ -0,0 +1,124 @@
@@ -312,5 +312,5 @@ index 0000000..e72c09e
 + 	if (!prog)
 + 		fprintf(stderr, "Unable to compile ucode script %s: %s\n",
 -- 
-2.56.1
+2.47.3
 

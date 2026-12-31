@@ -1,7 +1,7 @@
-From 314da43df1b2d01cd6e7a7c4595fff328cfc8264 Mon Sep 17 00:00:00 2001
+From c6392c9e2010c0321f7a59f9d795a976c8037e33 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Tue, 1 Dec 2026 21:20:52 +0530
-Subject: [PATCH 28/61] econet-eth: leave the PPE and the GDM forwarding in a
+Subject: [PATCH 28/87] econet-eth: leave the PPE and the GDM forwarding in a
  known state
 
 Nothing reset the PPE at probe. en75_ppe_stop() cleared GLO_CFG and the

@@ -1,7 +1,7 @@
-From f2710afb708b53df6c4be400a8556961da4b8dca Mon Sep 17 00:00:00 2001
+From ce20d0febaa94c7bc0b2d670b7235684b076067f Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Wed, 30 Dec 2026 01:55:58 +0530
-Subject: [PATCH 65/79] econet: smaller receive buffer pools
+Subject: [PATCH 65/87] econet: smaller receive buffer pools
 
 - econet-eth 126: the page pool of an RX ring keeps one ring's worth of
   spare pages instead of 256.
@@ -23,7 +23,7 @@ Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
  create mode 100644 target/linux/econet/patches-6.18/734-page_pool-no-bulk-larger-than-the-pool.patch
 
 diff --git a/package/kernel/econet-eth/Makefile b/package/kernel/econet-eth/Makefile
-index b6860b0..48573c2 100644
+index b6860b0d..48573c25 100644
 --- a/package/kernel/econet-eth/Makefile
 +++ b/package/kernel/econet-eth/Makefile
 @@ -1,7 +1,7 @@
@@ -37,7 +37,7 @@ index b6860b0..48573c2 100644
  PKG_SOURCE_URL:=https://github.com/cjdelisle/econet_eth.git
 diff --git a/package/kernel/econet-eth/patches/126-qdma-rx-pool-as-large-as-the-ring.patch b/package/kernel/econet-eth/patches/126-qdma-rx-pool-as-large-as-the-ring.patch
 new file mode 100644
-index 0000000..c24fc5c
+index 00000000..c24fc5c9
 --- /dev/null
 +++ b/package/kernel/econet-eth/patches/126-qdma-rx-pool-as-large-as-the-ring.patch
 @@ -0,0 +1,25 @@
@@ -68,7 +68,7 @@ index 0000000..c24fc5c
 + 		.max_len = PAGE_SIZE,
 diff --git a/target/linux/econet/patches-6.18/734-page_pool-no-bulk-larger-than-the-pool.patch b/target/linux/econet/patches-6.18/734-page_pool-no-bulk-larger-than-the-pool.patch
 new file mode 100644
-index 0000000..824988f
+index 00000000..824988fd
 --- /dev/null
 +++ b/target/linux/econet/patches-6.18/734-page_pool-no-bulk-larger-than-the-pool.patch
 @@ -0,0 +1,20 @@
@@ -93,5 +93,5 @@ index 0000000..824988f
 + 	bool dma_map = pool->dma_map;
 + 	netmem_ref netmem;
 -- 
-2.56.1
+2.47.3
 

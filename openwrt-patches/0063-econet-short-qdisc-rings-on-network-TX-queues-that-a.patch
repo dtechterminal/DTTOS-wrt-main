@@ -1,7 +1,7 @@
-From b2ebe27354b13d1b3f3ceb82979127d85f309b67 Mon Sep 17 00:00:00 2001
+From 9fc330870014c2cdb7f17f4d11d92465be88f6a1 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Tue, 29 Dec 2026 19:27:55 +0530
-Subject: [PATCH 63/79] econet: short qdisc rings on network TX queues that are
+Subject: [PATCH 63/87] econet: short qdisc rings on network TX queues that are
  not in use
 
 The 64 TX queues of eth0 that wait for offloaded QoS each held 12 KB of
@@ -16,7 +16,7 @@ Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/target/linux/econet/patches-6.18/733-net-sched-short-rings-on-unused-TX-queues.patch b/target/linux/econet/patches-6.18/733-net-sched-short-rings-on-unused-TX-queues.patch
 new file mode 100644
-index 0000000..05db984
+index 00000000..05db984c
 --- /dev/null
 +++ b/target/linux/econet/patches-6.18/733-net-sched-short-rings-on-unused-TX-queues.patch
 @@ -0,0 +1,65 @@
@@ -86,5 +86,5 @@ index 0000000..05db984
 + EXPORT_SYMBOL(mq_change_real_num_tx);
 + 
 -- 
-2.56.1
+2.47.3
 

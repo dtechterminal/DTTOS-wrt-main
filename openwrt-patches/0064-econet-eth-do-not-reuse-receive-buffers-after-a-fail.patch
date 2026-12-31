@@ -1,7 +1,7 @@
-From 8cae306c43a869ab57acb9770f147d4638ef2027 Mon Sep 17 00:00:00 2001
+From 1f7af19ad816e94aa815505357b6ffcded130551 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Tue, 29 Dec 2026 20:10:49 +0530
-Subject: [PATCH 64/79] econet-eth: do not reuse receive buffers after a failed
+Subject: [PATCH 64/87] econet-eth: do not reuse receive buffers after a failed
  refill
 
 When the page pool had no memory, the next poll started with ring entries
@@ -19,7 +19,7 @@ Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/package/kernel/econet-eth/patches/125-qdma-rx-refill-out-of-memory.patch b/package/kernel/econet-eth/patches/125-qdma-rx-refill-out-of-memory.patch
 new file mode 100644
-index 0000000..17b3528
+index 00000000..17b35282
 --- /dev/null
 +++ b/package/kernel/econet-eth/patches/125-qdma-rx-refill-out-of-memory.patch
 @@ -0,0 +1,68 @@
@@ -92,5 +92,5 @@ index 0000000..17b3528
 + 	/* The RX hardware side considers that hwi == cpui means the queue is
 + 	 * full, not empty. Since cpui starts at 0, we initialize hwi to 1. */
 -- 
-2.56.1
+2.47.3
 

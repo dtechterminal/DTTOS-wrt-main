@@ -1,7 +1,7 @@
-From 3bfce64c08018582932309ffb7e6fb6168742392 Mon Sep 17 00:00:00 2001
+From ebe4d1cf6cb314b96ef431aa5aef917975a8a52a Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Thu, 31 Dec 2026 10:51:58 +0530
-Subject: [PATCH 83/83] rpcd: tell when a session ends
+Subject: [PATCH 82/87] rpcd: tell when a session ends
 
 Whoever keeps something open for a session, such as an event stream of the
 web server, does not hear of a sign-out, and the stream goes on. The object
@@ -16,7 +16,7 @@ Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
  create mode 100644 package/system/rpcd/patches/120-session-tell-when-a-session-ends.patch
 
 diff --git a/package/system/rpcd/Makefile b/package/system/rpcd/Makefile
-index 03df492..f245198 100644
+index 03df492b..f2451982 100644
 --- a/package/system/rpcd/Makefile
 +++ b/package/system/rpcd/Makefile
 @@ -8,7 +8,7 @@
@@ -30,7 +30,7 @@ index 03df492..f245198 100644
  PKG_SOURCE_URL=$(PROJECT_GIT)/project/rpcd.git
 diff --git a/package/system/rpcd/patches/120-session-tell-when-a-session-ends.patch b/package/system/rpcd/patches/120-session-tell-when-a-session-ends.patch
 new file mode 100644
-index 0000000..98ceb0a
+index 00000000..98ceb0a2
 --- /dev/null
 +++ b/package/system/rpcd/patches/120-session-tell-when-a-session-ends.patch
 @@ -0,0 +1,35 @@
@@ -70,5 +70,5 @@ index 0000000..98ceb0a
 + }
 + 
 -- 
-2.56.1
+2.47.3
 

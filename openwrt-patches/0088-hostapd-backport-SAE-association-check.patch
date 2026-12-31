@@ -1,7 +1,8 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From 71f92b76e8d4b9b8ffd217b055c22c43b87d9ad3 Mon Sep 17 00:00:00 2001
 From: Jouni Malinen <j@w1.fi>
 Date: Tue, 29 Dec 2026 23:05:55 +0200
-Subject: [PATCH] hostapd: backport SAE association check (hostap 2ce5ce3a3bff)
+Subject: [PATCH 87/87] hostapd: backport SAE association check (hostap
+ 2ce5ce3a3bff)
 
 Backport upstream hostap commit 2ce5ce3a3bffc5c212ef44d98e959ea8248d41b5
 ("SAE: Reject association without a completed SAE authentication",
@@ -31,7 +32,7 @@ Co-Authored-By: Claude Opus 4.6 <noreply@anthropic.com>
  create mode 100644 package/network/services/hostapd/patches/158-SAE-reject-association-without-completed-authentication.patch
 
 diff --git a/package/network/services/hostapd/Makefile b/package/network/services/hostapd/Makefile
-index 708271d..867b65d 100644
+index 708271dc..867b65d3 100644
 --- a/package/network/services/hostapd/Makefile
 +++ b/package/network/services/hostapd/Makefile
 @@ -5,7 +5,7 @@
@@ -45,7 +46,7 @@ index 708271d..867b65d 100644
  PKG_SOURCE_PROTO:=git
 diff --git a/package/network/services/hostapd/patches/158-SAE-reject-association-without-completed-authentication.patch b/package/network/services/hostapd/patches/158-SAE-reject-association-without-completed-authentication.patch
 new file mode 100644
-index 0000000..352ccab
+index 00000000..352ccab6
 --- /dev/null
 +++ b/package/network/services/hostapd/patches/158-SAE-reject-association-without-completed-authentication.patch
 @@ -0,0 +1,56 @@
@@ -106,5 +107,5 @@ index 0000000..352ccab
 + 		    sta->sae->state == SAE_ACCEPTED) {
 + 			if (!sta->sae->h2e &&
 -- 
-2.56.1
+2.47.3
 

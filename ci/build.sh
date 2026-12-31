@@ -81,7 +81,7 @@ OPENWRT_URL=${OPENWRT_URL:-https://github.com/openwrt/openwrt.git}
 # OpenWrt's feeds.conf.default (check_openwrt_feeds), by name. Any other
 # feed in configs/feeds.conf is this build's own (own_feeds).
 OPENWRT_FEEDS="packages luci routing telephony video"
-OPENWRT_BASE=396cb9911d3bb5602696c0963861c1ebc3672c72
+OPENWRT_BASE=dbc8ddaee20e71ac988ba8f9c9a98150ee192b55
 # Another router: DEVICE_DIR is its device directory (a child repository's
 # device/), and its device.sh sets DEVICE. Without one this is the G-2425G.
 DEVICE_DIR=${DEVICE_DIR:+$(realpath -m "$DEVICE_DIR")}

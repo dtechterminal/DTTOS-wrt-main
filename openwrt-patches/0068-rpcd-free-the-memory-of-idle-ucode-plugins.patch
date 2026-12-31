@@ -1,7 +1,7 @@
-From f2c5ff163b0f0c75754d6a4eac5505596916cf71 Mon Sep 17 00:00:00 2001
+From b7d37a22be60d0b80e0c1817b6c156be001e8a3c Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Tue, 29 Dec 2026 19:25:16 +0530
-Subject: [PATCH 68/79] rpcd: free the memory of idle ucode plugins
+Subject: [PATCH 67/87] rpcd: free the memory of idle ucode plugins
 
 rpcd keeps every ucode plugin compiled in a VM of its own from boot on. The 22
 plugins of the web interface take 3.9 MB of the 4.4 MB rpcd holds, also on a
@@ -23,7 +23,7 @@ Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
  create mode 100644 package/system/rpcd/patches/100-ucode-free-the-VM-of-idle-scripts.patch
 
 diff --git a/package/system/rpcd/Makefile b/package/system/rpcd/Makefile
-index 165ba09..3fcf328 100644
+index 165ba09e..3fcf3284 100644
 --- a/package/system/rpcd/Makefile
 +++ b/package/system/rpcd/Makefile
 @@ -8,7 +8,7 @@
@@ -37,7 +37,7 @@ index 165ba09..3fcf328 100644
  PKG_SOURCE_URL=$(PROJECT_GIT)/project/rpcd.git
 diff --git a/package/system/rpcd/patches/100-ucode-free-the-VM-of-idle-scripts.patch b/package/system/rpcd/patches/100-ucode-free-the-VM-of-idle-scripts.patch
 new file mode 100644
-index 0000000..705a0e2
+index 00000000..705a0e24
 --- /dev/null
 +++ b/package/system/rpcd/patches/100-ucode-free-the-VM-of-idle-scripts.patch
 @@ -0,0 +1,312 @@
@@ -354,5 +354,5 @@ index 0000000..705a0e2
 + 
 + static int
 -- 
-2.56.1
+2.47.3
 

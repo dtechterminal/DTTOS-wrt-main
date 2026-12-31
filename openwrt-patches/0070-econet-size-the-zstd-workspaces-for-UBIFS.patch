@@ -1,7 +1,7 @@
-From 4e9df5bd4e525764916a8946c9db85813270b3b2 Mon Sep 17 00:00:00 2001
+From abd0d9c70577f79c47fbb7ae3257f24e97b0c8c7 Mon Sep 17 00:00:00 2001
 From: dttos <dttos@localhost>
 Date: Tue, 29 Dec 2026 20:01:20 +0530
-Subject: [PATCH 70/79] econet: size the zstd workspaces for UBIFS
+Subject: [PATCH 69/87] econet: size the zstd workspaces for UBIFS
 
 The kernel kept one zstd workspace of 1.5 MiB for each CPU, rounded up to
 2 MiB: 8 MiB on EN7528. UBIFS compresses at most 4 KiB at a time and
@@ -16,7 +16,7 @@ Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/target/linux/econet/patches-6.18/940-crypto-zstd-size-the-streams-for-one-page.patch b/target/linux/econet/patches-6.18/940-crypto-zstd-size-the-streams-for-one-page.patch
 new file mode 100644
-index 0000000..3a9a9e1
+index 00000000..3a9a9e17
 --- /dev/null
 +++ b/target/linux/econet/patches-6.18/940-crypto-zstd-size-the-streams-for-one-page.patch
 @@ -0,0 +1,417 @@
@@ -438,5 +438,5 @@ index 0000000..3a9a9e1
 + 	.base = {
 + 		.cra_name = "zstd",
 -- 
-2.56.1
+2.47.3
 
