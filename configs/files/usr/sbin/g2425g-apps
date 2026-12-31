@@ -113,7 +113,7 @@ added() {
 		sed 's/^/- /' "$ROM/etc/apk/world"
 		[ "$1" = apps ] && sed 's/^/- /' "$VOICE_LIST"
 		sed 's/^/+ /' "$R/etc/apk/world"
-	} 2>/dev/null | awk '$1 == "-" { no[$2] = 1; next } { sub(/[=<>~@].*/, "", $2) } !no[$2]++ { print $2 }'
+	} 2>/dev/null | awk '{ sub(/[=<>~@].*/, "", $2) } $1 == "-" { no[$2] = 1; next } !no[$2]++ { print $2 }'
 }
 
 valid() { grep -E '^[a-z0-9][A-Za-z0-9._+-]*$' "$1" 2>/dev/null; }
