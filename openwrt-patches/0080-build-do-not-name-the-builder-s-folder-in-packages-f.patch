@@ -1,8 +1,8 @@
-From 31923cae2fd72cdaf8dfd0e5fba2b0d8b24c26b7 Mon Sep 17 00:00:00 2001
+From bd6b0e5324433078c7831e43122f6f71b38c5d45 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Wed, 30 Dec 2026 15:50:15 +0530
-Subject: [PATCH 80/80] build: do not name the builder's folder in packages from
- outside the tree
+Subject: [PATCH 79/87] build: do not name the builder's folder in packages
+ from outside the tree
 
 A package that is linked into package/ from another folder is built in that
 folder, so the origin in its package information was the full path on the
@@ -15,7 +15,7 @@ Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
  1 file changed, 3 insertions(+)
 
 diff --git a/include/package.mk b/include/package.mk
-index 103ef38..6967941 100644
+index 103ef383..69679411 100644
 --- a/include/package.mk
 +++ b/include/package.mk
 @@ -194,6 +194,9 @@ ifeq ($(DUMP),)
@@ -29,5 +29,5 @@ index 103ef38..6967941 100644
  endif
  
 -- 
-2.56.1
+2.47.3
 

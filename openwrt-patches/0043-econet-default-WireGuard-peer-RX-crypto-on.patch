@@ -1,7 +1,7 @@
-From 05ed53cfb598bf94df64d19aee37273377b11c86 Mon Sep 17 00:00:00 2001
+From 6bacfdddab2d89acdcef229af31ee1bbe99afb1e Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Thu, 3 Dec 2026 06:59:10 +0530
-Subject: [PATCH 43/61] econet: default WireGuard peer RX crypto on
+Subject: [PATCH 43/87] econet: default WireGuard peer RX crypto on
 
 The peer RX crypto path is a measured win on the EN7528 (perf-round4)
 and the G-2425G turned it on with an overlay modules.d file that shadows

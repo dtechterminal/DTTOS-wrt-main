@@ -1,7 +1,7 @@
-From ce2985f2c870a4bdc6d31ffd683ebe7629be89bb Mon Sep 17 00:00:00 2001
+From 219ac182dbdfc01322f13148af30c585791f2852 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Tue, 29 Dec 2026 19:17:52 +0530
-Subject: [PATCH 74/79] econet: en7528: small kernel objects of 32, 64 and 96
+Subject: [PATCH 73/87] econet: en7528: small kernel objects of 32, 64 and 96
  bytes
 
 The smallest kmalloc() object was 128 bytes, the safe default for MIPS
@@ -23,7 +23,7 @@ Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/target/linux/econet/patches-6.18/132-mips-econet-32-byte-kmalloc-alignment-on-EN7528.patch b/target/linux/econet/patches-6.18/132-mips-econet-32-byte-kmalloc-alignment-on-EN7528.patch
 new file mode 100644
-index 0000000..b09d344
+index 00000000..b09d344e
 --- /dev/null
 +++ b/target/linux/econet/patches-6.18/132-mips-econet-32-byte-kmalloc-alignment-on-EN7528.patch
 @@ -0,0 +1,40 @@
@@ -69,7 +69,7 @@ index 0000000..b09d344
 ++#endif /* __ASM_MACH_ECONET_KMALLOC_H */
 diff --git a/target/linux/econet/patches-6.18/304-spi-airoha-snfi-use-whole-pages-for-the-DMA-buffer.patch b/target/linux/econet/patches-6.18/304-spi-airoha-snfi-use-whole-pages-for-the-DMA-buffer.patch
 new file mode 100644
-index 0000000..9ecd41e
+index 00000000..9ecd41ec
 --- /dev/null
 +++ b/target/linux/econet/patches-6.18/304-spi-airoha-snfi-use-whole-pages-for-the-DMA-buffer.patch
 @@ -0,0 +1,29 @@
@@ -103,5 +103,5 @@ index 0000000..9ecd41e
 + 		return -ENOMEM;
 + 
 -- 
-2.56.1
+2.47.3
 

@@ -1,7 +1,7 @@
-From 384da4f3a492e4f77c8124eb519b02514ec83c00 Mon Sep 17 00:00:00 2001
+From 78f9e7ca1c549768d958947eb4dbcf5ccc371354 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Thu, 31 Dec 2026 10:51:58 +0530
-Subject: [PATCH 82/83] uhttpd: limits for event streams
+Subject: [PATCH 81/87] uhttpd: limits for event streams
 
 A stream (GET /ubus/subscribe/...) has no end of its own. Tried with the
 router's own web server under qemu: a page that stops reading makes its
@@ -24,7 +24,7 @@ Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
  create mode 100644 package/network/services/uhttpd/patches/920-ubus-limits-for-event-streams.patch
 
 diff --git a/package/network/services/uhttpd/Makefile b/package/network/services/uhttpd/Makefile
-index a7b8a80..7872243 100644
+index a7b8a80b..7872243c 100644
 --- a/package/network/services/uhttpd/Makefile
 +++ b/package/network/services/uhttpd/Makefile
 @@ -5,7 +5,7 @@
@@ -38,7 +38,7 @@ index a7b8a80..7872243 100644
  PKG_SOURCE_URL=$(PROJECT_GIT)/project/uhttpd.git
 diff --git a/package/network/services/uhttpd/patches/920-ubus-limits-for-event-streams.patch b/package/network/services/uhttpd/patches/920-ubus-limits-for-event-streams.patch
 new file mode 100644
-index 0000000..6c5a04b
+index 00000000..6c5a04b9
 --- /dev/null
 +++ b/package/network/services/uhttpd/patches/920-ubus-limits-for-event-streams.patch
 @@ -0,0 +1,113 @@
@@ -156,5 +156,5 @@ index 0000000..6c5a04b
 + 
 + 	uloop_done();
 -- 
-2.56.1
+2.47.3
 

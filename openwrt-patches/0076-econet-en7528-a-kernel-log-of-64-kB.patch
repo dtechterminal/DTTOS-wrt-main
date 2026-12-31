@@ -1,7 +1,7 @@
-From 5b19fd4490b638412b05f4a3cfa82f2404e6ac17 Mon Sep 17 00:00:00 2001
+From 6120d33bb95446c27ada8bea18b514471a96cddb Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Tue, 29 Dec 2026 19:17:53 +0530
-Subject: [PATCH 76/79] econet: en7528: a kernel log of 64 kB
+Subject: [PATCH 75/87] econet: en7528: a kernel log of 64 kB
 
 The kernel log took 528 kB: 128 kB of text and 400 kB of records for it.
 A boot of the G-2425G writes 30 kB of text in 485 records, so half of that
@@ -13,7 +13,7 @@ Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
  1 file changed, 1 insertion(+)
 
 diff --git a/target/linux/econet/en7528/config-6.18 b/target/linux/econet/en7528/config-6.18
-index 1aea9a8..5f25170 100644
+index 1aea9a82..5f25170d 100644
 --- a/target/linux/econet/en7528/config-6.18
 +++ b/target/linux/econet/en7528/config-6.18
 @@ -108,6 +108,7 @@ CONFIG_IRQ_WORK=y
@@ -25,5 +25,5 @@ index 1aea9a8..5f25170 100644
  CONFIG_LZO_DECOMPRESS=y
  CONFIG_MDIO_BUS=y
 -- 
-2.56.1
+2.47.3
 

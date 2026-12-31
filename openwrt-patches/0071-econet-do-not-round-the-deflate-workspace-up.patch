@@ -1,7 +1,7 @@
-From e0b6616e1b1b4b567f51714e0e34b158bdb33c45 Mon Sep 17 00:00:00 2001
+From b349b6463048ef7e0c6b822b6faa022ee522cdb0 Mon Sep 17 00:00:00 2001
 From: dttos <dttos@localhost>
 Date: Tue, 29 Dec 2026 20:01:20 +0530
-Subject: [PATCH 71/79] econet: do not round the deflate workspace up
+Subject: [PATCH 70/87] econet: do not round the deflate workspace up
 
 UBIFS allocates it at boot. It took 256 KiB for a need of 144 KiB.
 
@@ -13,7 +13,7 @@ Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/target/linux/econet/patches-6.18/941-crypto-deflate-do-not-round-the-workspace-up.patch b/target/linux/econet/patches-6.18/941-crypto-deflate-do-not-round-the-workspace-up.patch
 new file mode 100644
-index 0000000..68faf94
+index 00000000..68faf947
 --- /dev/null
 +++ b/target/linux/econet/patches-6.18/941-crypto-deflate-do-not-round-the-workspace-up.patch
 @@ -0,0 +1,36 @@
@@ -54,5 +54,5 @@ index 0000000..68faf94
 + 
 + static struct crypto_acomp_streams deflate_streams = {
 -- 
-2.56.1
+2.47.3
 

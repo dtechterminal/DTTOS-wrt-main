@@ -1,7 +1,7 @@
-From 7301431e401e98a551658f0287ee7d78e3d4e9a8 Mon Sep 17 00:00:00 2001
+From 2f86059bd3fe8cd6dddfc7dc47010931efc87517 Mon Sep 17 00:00:00 2001
 From: Abhinav <look4abhinav@users.noreply.github.com>
 Date: Tue, 29 Dec 2026 17:19:19 +0530
-Subject: [PATCH] mt76: mt7603: fix a TX status race in tx_prepare_skb
+Subject: [PATCH 80/87] mt76: mt7603: fix a TX status race in tx_prepare_skb
 
 mt7603_tx_prepare_skb() adds the skb to the wcid's status IDR before it
 builds the TXWI. Once the skb is there, a matching TX status makes
@@ -41,7 +41,7 @@ Signed-off-by: Abhinav <look4abhinav@users.noreply.github.com>
 
 diff --git a/package/kernel/mt76/patches/109-wifi-mt76-mt7603-build-TXWI-before-tx-status.patch b/package/kernel/mt76/patches/109-wifi-mt76-mt7603-build-TXWI-before-tx-status.patch
 new file mode 100644
-index 0000000..2f38667
+index 00000000..5a6399f6
 --- /dev/null
 +++ b/package/kernel/mt76/patches/109-wifi-mt76-mt7603-build-TXWI-before-tx-status.patch
 @@ -0,0 +1,74 @@
@@ -121,7 +121,7 @@ index 0000000..2f38667
 +
 diff --git a/package/kernel/mt76/patches/110-wifi-mt76-mt7603-quarantine-removed-WCIDs.patch b/package/kernel/mt76/patches/110-wifi-mt76-mt7603-quarantine-removed-WCIDs.patch
 new file mode 100644
-index 0000000..8f3f1d0
+index 00000000..8f3f1d0a
 --- /dev/null
 +++ b/package/kernel/mt76/patches/110-wifi-mt76-mt7603-quarantine-removed-WCIDs.patch
 @@ -0,0 +1,154 @@
@@ -280,5 +280,5 @@ index 0000000..8f3f1d0
 +2.43.0
 +
 -- 
-2.43.0
+2.47.3
 

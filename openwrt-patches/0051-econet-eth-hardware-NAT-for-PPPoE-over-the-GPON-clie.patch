@@ -1,7 +1,7 @@
-From 9758240ac6ee006dc944d0f21d2fdf35faf74a43 Mon Sep 17 00:00:00 2001
+From be5b620dc972b6650cde8ef72588cfb9547224ef Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Mon, 7 Dec 2026 03:44:50 +0530
-Subject: [PATCH 51/61] econet-eth: hardware NAT for PPPoE over the GPON client
+Subject: [PATCH 51/87] econet-eth: hardware NAT for PPPoE over the GPON client
  (PON <-> LAN)
 
 Flows between the LAN and pon0 (the gpon-onu client's netdev, PPPoE on a

@@ -1,7 +1,7 @@
-From 8c0b9757faf22282d756c8e711d5456aaf6807f3 Mon Sep 17 00:00:00 2001
+From e1f355e81dfe3b636ebd502e648b03f152b7a2d3 Mon Sep 17 00:00:00 2001
 From: dttos <dttos@localhost>
 Date: Tue, 29 Dec 2026 19:27:45 +0530
-Subject: [PATCH 77/79] kernel: pack modules on MIPS, optional sections files
+Subject: [PATCH 76/87] kernel: pack modules on MIPS, optional sections files
  and compressed kallsyms
 
 Three ways to spend less memory on the kernel and its modules.
@@ -30,7 +30,7 @@ Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
  create mode 100644 target/linux/generic/hack-6.18/213-module-make-the-sections-files-in-sysfs-optional.patch
 
 diff --git a/config/Config-kernel.in b/config/Config-kernel.in
-index 7c531ce..28f26b9 100644
+index 7c531cef..28f26b92 100644
 --- a/config/Config-kernel.in
 +++ b/config/Config-kernel.in
 @@ -371,6 +371,23 @@ config KERNEL_KALLSYMS
@@ -58,7 +58,7 @@ index 7c531ce..28f26b9 100644
  	bool "Compile the kernel with tracing support"
  	depends on !TARGET_uml
 diff --git a/include/kernel-defaults.mk b/include/kernel-defaults.mk
-index 724bcba..f731beb 100644
+index 724bcbab..f731bebb 100644
 --- a/include/kernel-defaults.mk
 +++ b/include/kernel-defaults.mk
 @@ -118,7 +118,6 @@ define Kernel/Configure/Default
@@ -70,7 +70,7 @@ index 724bcba..f731beb 100644
  	$(SCRIPT_DIR)/kconfig.pl 'm+' '+' $(LINUX_DIR)/.config.target /dev/null $(LINUX_DIR)/.config.override > $(LINUX_DIR)/.config.set
  	$(call Kernel/SetNoInitramfs)
 diff --git a/target/linux/generic/config-6.18 b/target/linux/generic/config-6.18
-index 2293a0e..3a2a655 100644
+index 2293a0e8..3a2a6556 100644
 --- a/target/linux/generic/config-6.18
 +++ b/target/linux/generic/config-6.18
 @@ -4095,6 +4095,7 @@ CONFIG_MODULES=y
@@ -83,7 +83,7 @@ index 2293a0e..3a2a655 100644
  # CONFIG_MODVERSIONS is not set
 diff --git a/target/linux/generic/hack-6.18/212-module-keep-code-and-data-in-one-allocation.patch b/target/linux/generic/hack-6.18/212-module-keep-code-and-data-in-one-allocation.patch
 new file mode 100644
-index 0000000..917533b
+index 00000000..917533be
 --- /dev/null
 +++ b/target/linux/generic/hack-6.18/212-module-keep-code-and-data-in-one-allocation.patch
 @@ -0,0 +1,130 @@
@@ -219,7 +219,7 @@ index 0000000..917533b
 + 			continue;
 diff --git a/target/linux/generic/hack-6.18/213-module-make-the-sections-files-in-sysfs-optional.patch b/target/linux/generic/hack-6.18/213-module-make-the-sections-files-in-sysfs-optional.patch
 new file mode 100644
-index 0000000..3661010
+index 00000000..36610109
 --- /dev/null
 +++ b/target/linux/generic/hack-6.18/213-module-make-the-sections-files-in-sysfs-optional.patch
 @@ -0,0 +1,57 @@
@@ -281,5 +281,5 @@ index 0000000..3661010
 + static void del_usage_links(struct module *mod)
 + {
 -- 
-2.56.1
+2.47.3
 

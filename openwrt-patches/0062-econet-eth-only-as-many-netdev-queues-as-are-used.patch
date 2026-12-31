@@ -1,7 +1,7 @@
-From 080d2a29fad95b4148bb2a7f5467a94da4fdadc1 Mon Sep 17 00:00:00 2001
+From 70960ca02f343b5f5a934919fe3f8fc2c13c96a4 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Tue, 29 Dec 2026 19:27:55 +0530
-Subject: [PATCH 62/79] econet-eth: only as many netdev queues as are used
+Subject: [PATCH 62/87] econet-eth: only as many netdev queues as are used
 
 eth0 had 264 TX queues, and the stack gives 256 of them their own fq_codel
 of 68 KB: 17 MB of idle memory on a router with 256 MB. Traffic behind the
@@ -21,7 +21,7 @@ Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
  create mode 100644 package/kernel/econet-eth/patches/123-netdev-queues-only-as-many-as-used.patch
 
 diff --git a/package/kernel/econet-eth/Makefile b/package/kernel/econet-eth/Makefile
-index 3fcdc86..b6860b0 100644
+index 3fcdc86d..b6860b0d 100644
 --- a/package/kernel/econet-eth/Makefile
 +++ b/package/kernel/econet-eth/Makefile
 @@ -1,7 +1,7 @@
@@ -35,7 +35,7 @@ index 3fcdc86..b6860b0 100644
  PKG_SOURCE_URL:=https://github.com/cjdelisle/econet_eth.git
 diff --git a/package/kernel/econet-eth/patches/123-netdev-queues-only-as-many-as-used.patch b/package/kernel/econet-eth/patches/123-netdev-queues-only-as-many-as-used.patch
 new file mode 100644
-index 0000000..6a881ea
+index 00000000..6a881ea5
 --- /dev/null
 +++ b/package/kernel/econet-eth/patches/123-netdev-queues-only-as-many-as-used.patch
 @@ -0,0 +1,234 @@
@@ -274,5 +274,5 @@ index 0000000..6a881ea
 + int en75_qos_setup_htb(struct en75_qos *qos, struct tc_htb_qopt_offload *opt);
 + 
 -- 
-2.56.1
+2.47.3
 

@@ -1,7 +1,7 @@
-From c5eeab5e65336d9fd95e918bb9e87e0b382a2796 Mon Sep 17 00:00:00 2001
+From 750e0f93ba1025c5a178fc9b7682a6fad9f0cab2 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Tue, 29 Dec 2026 19:27:55 +0530
-Subject: [PATCH 67/79] mac80211: fewer queue flows on routers with 256 MB or
+Subject: [PATCH 66/87] mac80211: fewer queue flows on routers with 256 MB or
  less
 
 1024 flows per radio instead of 4096: frees 288 KB per radio.
@@ -14,7 +14,7 @@ Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/package/kernel/mac80211/patches/subsys/990-wifi-mac80211-fewer-queue-flows-with-little-memory.patch b/package/kernel/mac80211/patches/subsys/990-wifi-mac80211-fewer-queue-flows-with-little-memory.patch
 new file mode 100644
-index 0000000..0aae4fd
+index 00000000..0aae4fd6
 --- /dev/null
 +++ b/package/kernel/mac80211/patches/subsys/990-wifi-mac80211-fewer-queue-flows-with-little-memory.patch
 @@ -0,0 +1,38 @@
@@ -57,5 +57,5 @@ index 0000000..0aae4fd
 + 		return ret;
 + 
 -- 
-2.56.1
+2.47.3
 

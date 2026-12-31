@@ -1,7 +1,7 @@
-From 4038a6ae9572f5ebdd48c76b18587dc0591ac9ac Mon Sep 17 00:00:00 2001
+From 627db2cce42ad6687fa3291543c06de1d776c4e2 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Tue, 29 Dec 2026 20:26:10 +0530
-Subject: [PATCH 78/79] econet: a smaller window for the crash log
+Subject: [PATCH 77/87] econet: a smaller window for the crash log
 
 The workspace is taken at boot and only used in a crash: about 190 kB less.
 
@@ -13,7 +13,7 @@ Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/target/linux/econet/patches-6.18/943-pstore-a-smaller-window-for-the-crash-log.patch b/target/linux/econet/patches-6.18/943-pstore-a-smaller-window-for-the-crash-log.patch
 new file mode 100644
-index 0000000..79414b6
+index 00000000..79414b6b
 --- /dev/null
 +++ b/target/linux/econet/patches-6.18/943-pstore-a-smaller-window-for-the-crash-log.patch
 @@ -0,0 +1,44 @@
@@ -62,5 +62,5 @@ index 0000000..79414b6
 + 		pr_err("Failed to allocate zlib deflate workspace\n");
 + 		kvfree(buf);
 -- 
-2.56.1
+2.47.3
 
