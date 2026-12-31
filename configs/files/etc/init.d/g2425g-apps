@@ -1,0 +1,17 @@
+#!/bin/sh /etc/rc.common
+# Room for apps on the flash's "data" partition: see /usr/sbin/g2425g-apps.
+# START: before every service whose program may be an app (boot is S10).
+START=01
+USE_PROCD=1
+
+boot() {
+	/usr/sbin/g2425g-apps mount
+	start
+}
+
+start_service() {
+	procd_open_instance
+	procd_set_param command /usr/sbin/g2425g-apps settle
+	procd_set_param nice 10
+	procd_close_instance
+}

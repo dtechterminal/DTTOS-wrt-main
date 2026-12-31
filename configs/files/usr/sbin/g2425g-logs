@@ -30,9 +30,7 @@
 # system.@system[0].keep_logs='0' turns it off. /etc/g2425g-logs-clear asks for
 # our own files to be deleted too: 97-g2425g-logs, after a factory reset.
 
-MNT=${LOGS_MNT:-/var/log/saved}
-PROC_MTD=${LOGS_PROC_MTD:-/proc/mtd}
-SYS=${LOGS_SYS:-/sys/class}
+MNT=${LOGS_MNT:-/tmp/log/saved}	# not /var: a link, and /proc/mounts has the real path
 PSTORE=${LOGS_PSTORE:-/sys/fs/pstore}
 TMP=${LOGS_TMP:-/tmp}
 CLEAR=${LOGS_CLEAR:-/etc/g2425g-logs-clear}
@@ -48,39 +46,10 @@ CONSOLE_KEEP=8
 READ_FILES=7				# 8 files of FILE_MAX: 8 MB
 STARTED='g2425g-logs: the router started'
 
+# shellcheck source=/dev/null
+. "${LOGS_LIB:-/lib/g2425g}/stock-volume.sh"
+
 say() { logger -t g2425g-logs "$*"; }
-
-ubi_of() {
-	local d
-
-	for d in "$SYS"/ubi/ubi*; do
-		[ "$(cat "$d/mtd_num" 2>/dev/null)" = "$1" ] && { echo "${d##*/}"; return 0; }
-	done
-	return 1
-}
-
-# the UBI device with the volume "logs" on the log partition
-find_dev() {
-	local mtd dev v
-
-	mtd=$(sed -n "s/^mtd\([0-9]*\): .* \"$PART\"\$/\1/p" "$PROC_MTD" | head -n 1)
-	[ -n "$mtd" ] || { say "no $PART partition, the log stays in memory"; return 1; }
-	# MTD_WRITEABLE
-	[ $(($(cat "$SYS/mtd/mtd$mtd/flags" 2>/dev/null || echo 0) & 0x400)) -ne 0 ] ||
-		{ say "the $PART partition is read-only, the log stays in memory"; return 1; }
-	dev=$(ubi_of "$mtd") || {
-		ubiattach -m "$mtd" >/dev/null 2>&1
-		dev=$(ubi_of "$mtd") || { say "the $PART partition can't be attached, the log stays in memory"; return 1; }
-	}
-	for v in "$SYS"/ubi/"${dev}"_*; do
-		[ "$(cat "$v/name" 2>/dev/null)" = "$VOL" ] && { echo "$dev"; return 0; }
-	done
-	# blank flash only: with any other volume there, it isn't ours to change
-	[ "$(cat "$SYS/ubi/$dev/volumes_count" 2>/dev/null)" = 0 ] &&
-		ubimkvol "/dev/$dev" -N "$VOL" -m >/dev/null 2>&1 && { echo "$dev"; return 0; }
-	say "no volume $VOL on the $PART partition, the log stays in memory"
-	return 1
-}
 
 mounted() { grep -q " $MNT ubifs rw" "${LOGS_MOUNTS:-/proc/mounts}"; }
 
@@ -88,7 +57,7 @@ open_store() {
 	local dev f n=0
 
 	mounted || {
-		dev=$(find_dev) || return 1
+		dev=$(stock_volume "$PART" "$VOL") || { say "$dev, the log stays in memory"; return 1; }
 		mkdir -p "$MNT"
 		mount -t ubifs -o noatime "$dev:$VOL" "$MNT" && mounted ||
 			{ say "the volume $VOL can't be mounted, the log stays in memory"; return 1; }

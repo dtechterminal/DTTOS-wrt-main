@@ -1,5 +1,5 @@
 diff --git a/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/hw.js b/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/hw.js
-index a1eaadc..508e7de 100644
+index a9d8a0e..80c5c25 100644
 --- a/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/hw.js
 +++ b/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/hw.js
 @@ -13,6 +13,7 @@
@@ -20,7 +20,7 @@ index a1eaadc..508e7de 100644
  	offload: () => quiet(callOffload()),
  	gponStatus: () => quiet(callGponStatus()),
 diff --git a/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/devices.js b/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/devices.js
-index e93de3b..4d961fd 100644
+index 03a0165..247b7ce 100644
 --- a/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/devices.js
 +++ b/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/devices.js
 @@ -9,6 +9,7 @@
@@ -56,7 +56,7 @@ index e93de3b..4d961fd 100644
  	 * Wi-Fi throughput per SSID interface (collectd interface plugin, in RAM),
  	 * shown only for interfaces with recorded data; kept across refreshes.
 diff --git a/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/set/management.js b/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/set/management.js
-index dbcee30..901e893 100644
+index 811738b..e178c00 100644
 --- a/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/set/management.js
 +++ b/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/set/management.js
 @@ -10,6 +10,7 @@
@@ -67,31 +67,31 @@ index dbcee30..901e893 100644
  'require cortex.voice as voice';
  'require cortex.report as report';
  
-@@ -35,11 +36,11 @@ return view.extend({
+@@ -39,11 +40,11 @@ return view.extend({
  
  	load() {
  		return Promise.all([ set.useStyles(), set.loadOpt([ 'system', 'luci', 'dropbear' ]), set.timezones(), slot.status(), data.deviceIcons(), upd.status(),
 -			null, set.countries(), null, data.info(), data.board(), voice.status(),
 +			null, set.countries(), hw.cpuTemp(), data.info(), data.board(), voice.status(),
- 			data.isp({}), report.available() ]);
+ 			data.isp({}), report.available(), L.resolveDefault(callMounts(), []) ]);
  	},
  
--	render([ , , zones, st, devIcons, us, , cl, , info, board, vs, isp, canReport ]) {
-+	render([ , , zones, st, devIcons, us, , cl, temp, info, board, vs, isp, canReport ]) {
+-	render([ , , zones, st, devIcons, us, , cl, , info, board, vs, isp, canReport, mounts ]) {
++	render([ , , zones, st, devIcons, us, , cl, temp, info, board, vs, isp, canReport, mounts ]) {
  		/* System › Firmware moved to Updates; a trial boot keeps it here */
  		if (location.hash == '#firmware' && us && !slot.isTrial(st)) {
  			location.replace(L.url('admin/settings/updates'));
-@@ -52,6 +53,7 @@ return view.extend({
+@@ -56,6 +57,7 @@ return view.extend({
  		this.ispOn = isp?.enabled !== false;
  		this.slot = st;
  		this.info = info || {};
 +		this.temp = temp;
+ 		this.apps = appRoom(mounts);
  		this.board = board || {};
  		this.voice = vs;
- 		this.countries = cl || [];
-@@ -118,6 +120,9 @@ return view.extend({
- 				key([ [ 'u-mem-used', _('Used %s').format(data.fmtBytes(rused)) ], [ 'u-mem-free', _('Free %s').format(data.fmtBytes(free)) ], [ '', _('Total %s').format(data.fmtBytes(total)) ] ]));
- 		}
+@@ -129,6 +131,9 @@ return view.extend({
+ 		if (this.apps)
+ 			store(_('Storage for Apps'), this.apps.size, this.apps.avail ?? this.apps.free);
  
 +		if (this.temp)
 +			out.push(head(_('CPU Temperature')), key([ [ '', this.temp ] ]));
@@ -100,7 +100,7 @@ index dbcee30..901e893 100644
  	},
  
 diff --git a/packages/luci-app-cortex/root/usr/share/rpcd/acl.d/luci-app-cortex.json b/packages/luci-app-cortex/root/usr/share/rpcd/acl.d/luci-app-cortex.json
-index 32cb687..005f5ff 100644
+index e603ee3..b0a7a60 100644
 --- a/packages/luci-app-cortex/root/usr/share/rpcd/acl.d/luci-app-cortex.json
 +++ b/packages/luci-app-cortex/root/usr/share/rpcd/acl.d/luci-app-cortex.json
 @@ -15,7 +15,7 @@

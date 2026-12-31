@@ -29,7 +29,8 @@
 # Trial-state files (names spelled out in each user; the full list with
 # all readers is in /sbin/g2425g-deadman):
 #   /etc/g2425g-commit-pending  read and removed here
-#   /tmp/g2425g-boot-healthy    written here; read by g2425g-voice, g2425g-logs
+#   /tmp/g2425g-boot-healthy    written here; read by g2425g-voice, g2425g-logs,
+#                               g2425g-apps
 #   /tmp/g2425g-bootcount-gave-up  written here when the boot never got
 #                               healthy; read by g2425g-logs, g2425g-voice (status text,
 #                               slower polling) and sysupgrade's image check

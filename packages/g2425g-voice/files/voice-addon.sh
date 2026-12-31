@@ -13,7 +13,7 @@
 # Installs the voice add-on of THIS release: Asterisk and the libraries the
 # image does not carry, published as voice-addon.tar next to the image.
 #   1. RELEASE from /etc/g2425g-release, repo from cortex-update (uci)
-#   2. free space: the overlay needs ADDON_KB, /tmp twice the download
+#   2. free space: /usr needs ADDON_KB, /tmp twice the download
 #   3. SHA256SUMS and voice-addon.tar over HTTPS only (curl, CA checked)
 #   4. the tar's SHA-256 must be the one in SHA256SUMS
 #   5. apk add from the tar's packages.adb, signed with this build's key
@@ -27,7 +27,7 @@
 # on the router
 ROOT=${ADDON_TEST_ROOT:-}
 
-# STATE_DIR, ADDON_STATE, ADDON_LOCK, ADDON_KB (free overlay space the
+# STATE_DIR, ADDON_STATE, ADDON_LOCK, ADDON_KB (free space the
 # install needs; see voice-paths.sh), ASTERISK_BIN, MODULE_DIR, CA_BUNDLE
 # and write_state()
 . "$ROOT/usr/share/g2425g-voice/paths.sh"
@@ -137,6 +137,8 @@ install_from() {
 		> "$WORK/apk.log" 2>&1 || fail "apk: $(tail -n 3 "$WORK/apk.log")"
 	command -v asterisk >/dev/null || [ -x "$ROOT$ASTERISK_BIN" ] || fail "apk finished but asterisk is missing"
 
+	# not apps of the user's: /usr/sbin/g2425g-apps leaves them to us
+	mkdir -p "$ROOT/lib/g2425g" && printf '%s\n' $names > "$ROOT/lib/g2425g/voice-addon-packages"
 	rm -rf "$WORK"
 	if [ "$(uci -q get g2425g-voice.main.enabled)" = 1 ]; then
 		state restarting g2425g-voice
@@ -200,8 +202,8 @@ auto_install() {
 space_check() {
 	local free kb
 
-	free=$(df -k /overlay 2>/dev/null | awk 'NR==2 { print $4 }')
-	[ -n "$free" ] || free=$(df -k / | awk 'NR==2 { print $4 }')
+	# where /usr goes: the big partition (/usr/sbin/g2425g-apps) or the overlay
+	free=$(df -k /usr | awk 'NR==2 { print $4 }')
 	[ "${free:-0}" -ge "$ADDON_KB" ] || fail "not enough flash: ${free:-0} KB free, the add-on needs about $ADDON_KB KB"
 	kb=$(df -k /tmp | awk 'NR==2 { print $4 }')
 	[ "${kb:-0}" -ge $((ADDON_KB * 2)) ] || fail "not enough memory in /tmp for the download"
