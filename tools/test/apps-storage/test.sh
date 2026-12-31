@@ -56,7 +56,7 @@ fresh() {
 	cp "$TOP/configs/files/lib/g2425g/stock-volume.sh" "$R/lib/g2425g/"
 	printf 'dev:    size   erasesize  name\nmtd14: 06e00000 00020000 "data"\n' > "$R/mtd"
 	echo 0x400 > "$R/sys/mtd/mtd14/flags"; echo 4 > "$R/sys/ubi/ubi0/mtd_num"
-	printf 'busybox\nluci\n' > "$R/rom/etc/apk/world"; cp "$R/rom/etc/apk/world" "$R/etc/apk/world"
+	printf 'busybox\nluci\nlibc=1.2.6-r1\nkernel=6.18.71~0abc-r1\n' > "$R/rom/etc/apk/world"; cp "$R/rom/etc/apk/world" "$R/etc/apk/world"
 	printf 'P:busybox\nV:1\n\nP:luci\nV:1\n' > "$R/rom/lib/apk/db/installed"; cp "$R/rom/lib/apk/db/installed" "$R/lib/apk/db/installed"
 	printf 'nano\nhtop\ntcpdump\n' > "$R/feed"
 	: > "$R/mounts"; : > "$R/apk"; : > "$R/tmp/g2425g-boot-healthy"
