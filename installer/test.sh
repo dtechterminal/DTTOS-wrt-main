@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Host tests for install.sh and install-from-pc.sh.
+# Host tests for install.sh, install-from-pc.sh and install-from-pc.ps1
+# (the last with pwsh, in test-from-pc.py).
 #
 #   BUSYBOX=/path/to/busybox installer/test.sh
 #
@@ -667,6 +668,20 @@ NSEOF
 		check "PC helper takes --box without searching" "! grep -q 'Looking for the box' $T/pc6.log && grep -q '^curl -fsSo /tmp/i.sh http://192.168.1.1:' $T/pc6.log"
 		unshare -rn sh $T/boxns.sh $D/install-from-pc.sh $D $T/pc7.log '' --box '192.168.1.1;x' --serve-only
 		check "PC helper refuses a --box that is not an IPv4 address" "grep -q 'not an IPv4 address' $T/pc7.log && ! grep -q '^curl -fsSo' $T/pc7.log"
+		# How the helpers end when the installer on the box ends; all at once
+		cases='refuse download ok'
+		helpers=sh
+		if command -v pwsh >/dev/null; then helpers='sh ps1'; else echo "SKIP install-from-pc.ps1: no pwsh"; fi
+		pids=
+		for h in $helpers; do for c in $cases; do
+			( unshare -rn python3 -I "$HERE/test-from-pc.py" "$HERE/install-from-pc.$h" $c > $T/end-$h-$c.log 2>&1
+			  echo $? > $T/end-$h-$c.rc ) &
+			pids="$pids $!"
+		done; done
+		wait $pids
+		for h in $helpers; do for c in $cases; do
+			check "install-from-pc.$h ends by itself and says why ($c)" "[ \"\$(cat $T/end-$h-$c.rc)\" = 0 ]"
+		done; done
 	else
 		echo "SKIP finding the box: no unprivileged network namespace (unshare -rn)"
 	fi

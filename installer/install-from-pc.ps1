@@ -52,6 +52,35 @@ function Install-G2425GFromPC {
 		Write-Host 'ERROR: this is the unreleased template. Use install-from-pc.ps1 from a release (see README).' -ForegroundColor Red
 		return
 	}
+	# Download with a percentage. A connection that stands still for 30 seconds
+	# is an error (the caller tries again), not an endless wait.
+	function Download($uri, $dst, $name) {
+		$rq = [Net.WebRequest]::Create($uri)
+		$rq.Timeout = 30000
+		$rq.ReadWriteTimeout = 30000
+		$rq.UserAgent = 'install-from-pc'
+		$rs = $rq.GetResponse()
+		try {
+			$total = $rs.ContentLength
+			$in = $rs.GetResponseStream()
+			$out = [IO.File]::Create($dst)
+			try {
+				$buf = New-Object byte[] 65536
+				$done = 0; $shown = -1
+				while (($n = $in.Read($buf, 0, $buf.Length)) -gt 0) {
+					$out.Write($buf, 0, $n)
+					$done += $n
+					if ($total -gt 1MB) {
+						$pc = [int][Math]::Floor(100 * $done / $total)
+						if ($pc -ne $shown) { Write-Host -NoNewline ("`r  {0,3}% of {1:N0} MB  {2}" -f $pc, ($total / 1MB), $name); $shown = $pc }
+					}
+				}
+				if ($shown -ge 0) { Write-Host '' }
+				if ($total -ge 0 -and $done -ne $total) { throw 'the connection closed early' }
+			} finally { $out.Close() }
+		} finally { $rs.Close() }
+	}
+
 	Write-Host "OpenWrt $RELEASE for the Nokia G-2425G: install helper for a box without internet"
 
 	$Dir = Join-Path ([IO.Path]::GetTempPath()) ("g2425g-$RELEASE-" + [Guid]::NewGuid().ToString('N').Substring(0, 8))
@@ -60,7 +89,7 @@ function Install-G2425GFromPC {
 	$ps = $null
 	try {
 		# ---- step 1: release files -----------------------------------------------
-		Step 'Step 1 of 2: downloading and checking the release (about 12 MB)'
+		Step 'Step 1 of 2: downloading and checking the release'
 		try {
 			[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 		} catch { }
@@ -74,9 +103,13 @@ function Install-G2425GFromPC {
 				$ok = $false
 				for ($i = 0; $i -lt 3 -and -not $ok; $i++) {
 					try {
-						Invoke-WebRequest -UseBasicParsing -Uri ($BASE_URL.TrimEnd('/') + "/$f") -OutFile $dst
+						Download ($BASE_URL.TrimEnd('/') + "/$f") $dst $f
 						$ok = $true
-					} catch { Start-Sleep -Seconds 2 }
+					} catch {
+						Write-Host ''
+						Write-Host "  ${f}: $($_.Exception.Message)" -ForegroundColor Yellow
+						Start-Sleep -Seconds 2
+					}
 				}
 				if (-not $ok) { Fail "download of $BASE_URL/$f failed. This PC needs internet for this step." }
 			}
@@ -225,7 +258,22 @@ function Install-G2425GFromPC {
 		# survives Windows PowerShell's argument passing to ssh.exe unchanged.
 		# -y: the one question is asked here, not on the box.
 		$pin = $Pins['install.sh']
-		$line = "cd /tmp && (curl -fsSo i.sh $url/install.sh || wget -qO i.sh $url/install.sh) && echo '$pin  i.sh' > i.sum && sha256sum -c i.sum && sh i.sh -y --base-url $url"
+		$get = "cd /tmp && (curl -fsS --connect-timeout 20 -o i.sh $url/install.sh || wget -qO i.sh $url/install.sh) && echo '$pin  i.sh' > i.sum && sha256sum -c i.sum"
+		$run = "sh i.sh -y --base-url $url"
+		$line = "$get && $run"
+		# The same, run from here: it also says how it ended, in a line for
+		# telnet and as the exit status for SSH. 76: the box did not get
+		# install.sh from this PC. 77: install.sh stopped with an error. The
+		# shell echoes the command itself, but with `$r, not with a number.
+		$auto = "if $get; then $run && r=0 || r=77; else r=76; fi; echo g2425g-exit=`$r; exit `$r"
+		function StopIfFailed($rc) {	# 76 and 77: say what happened and stop
+			if ($rc -eq '76') {
+				Fail "the box could not get the installer from this PC ($url). Nothing was changed on the box. Allow PowerShell in Windows Firewall (or set the network to Private), then run this again."
+			}
+			if ($rc -eq '77') {
+				Fail 'the installer on the box stopped, so OpenWrt was not installed. The reason is above, in the line that starts with ERROR.'
+			}
+		}
 		Write-Host "  ok  shared from this PC at $url"
 		Write-Host '  If Windows Firewall asks about PowerShell, click Allow.' -ForegroundColor Yellow
 
@@ -236,12 +284,20 @@ function Install-G2425GFromPC {
 		function BoxPing {	# the box answers ping within a second
 			try { return (New-Object Net.NetworkInformation.Ping).Send($Box, 1000).Status -eq 'Success' } catch { return $false }
 		}
-		function WaitDown($secs) {	# 0 = forever; $true once the box stops answering ping
+		function StopKey {	# Q was pressed (never, without a real console)
+			try { while ([Console]::KeyAvailable) { if ([Console]::ReadKey($true).Key -eq 'Q') { return $true } } } catch { }
+			return $false
+		}
+		function WaitDown($secs) {	# 0 = until Q is pressed; $true once the box stops answering ping
 			$t0 = [DateTime]::Now
+			$note = 30
 			while ($secs -eq 0 -or ([DateTime]::Now - $t0).TotalSeconds -lt $secs) {
 				$down = $true
 				for ($k = 0; $k -lt 3 -and $down; $k++) { if (BoxPing) { $down = $false } }
 				if ($down) { return $true }
+				if ($secs -eq 0 -and (StopKey)) { return $false }
+				$el = [int]([DateTime]::Now - $t0).TotalSeconds
+				if ($el -ge $note) { Write-Host "  still waiting ($el seconds)"; $note = $el + 30 }
 				Start-Sleep -Seconds 1
 			}
 			return $false
@@ -249,10 +305,12 @@ function Install-G2425GFromPC {
 
 		# Telnet login and command, for stock firmware that has telnet but no SSH.
 		# Every option the server offers is refused, so it is a plain text session.
+		# Returns how it ended: '0', '76' or '77' (see $auto), 'auth' wrong login,
+		# 'nologin' no shell, 'dropped' the connection ended, 'timeout'.
 		function TelnetRun($user, $pass, $cmd) {
 			$c = New-Object Net.Sockets.TcpClient
 			try {
-				if (-not $c.ConnectAsync($Box, 23).Wait(5000)) { return $false }
+				if (-not $c.ConnectAsync($Box, 23).Wait(5000)) { return 'nologin' }
 				$s = $c.GetStream()
 				$buf = New-Object byte[] 4096
 				$pump = {	# read for up to $ms, answer option requests, return the text
@@ -291,7 +349,7 @@ function Install-G2425GFromPC {
 					$s.Write($b, 0, $b.Length)
 				}
 				$t = & $pump 10000 '(?i)(login|user ?name)\s*:\s*$'
-				if ($t -notmatch '(?i)(login|user ?name)\s*:\s*$') { Write-Host '  Telnet: no login prompt.'; return $false }
+				if ($t -notmatch '(?i)(login|user ?name)\s*:\s*$') { Write-Host '  Telnet: no login prompt.'; return 'nologin' }
 				& $send $user
 				$t = & $pump 10000 '(?i)password\s*:\s*$'
 				if ($t -match '(?i)password\s*:\s*$') { & $send $pass }
@@ -301,21 +359,32 @@ function Install-G2425GFromPC {
 				$t = & $pump 15000 "$prompt|(?i)(incorrect|denied|invalid)[^\n]*\n.*$"
 				if ($t -notmatch $prompt) {
 					if ($t -match '(?i)incorrect|denied|invalid') { Write-Host '  Telnet: wrong login name or password.' -ForegroundColor Yellow; return 'auth' }
-					Write-Host '  Telnet: logged in, but no shell prompt.'; return $false
+					Write-Host '  Telnet: logged in, but no shell prompt.'; return 'nologin'
 				}
 				& $send $cmd
-				# show the installer's output until the box restarts and drops the session
+				# show the installer's output until it ends or the box restarts
 				$t0 = [DateTime]::Now
+				$last = $t0
+				$tail = ''
 				while (([DateTime]::Now - $t0).TotalMinutes -lt 20) {
-					$t = & $pump 2000 ''
-					if ($t) { Write-Host -NoNewline $t }
-					if ($c.Client.Poll(0, [Net.Sockets.SelectMode]::SelectRead) -and $c.Client.Available -eq 0) { break }
+					$t = & $pump 2000 'g2425g-exit=[0-9]+'
+					if ($t) {
+						Write-Host -NoNewline $t
+						$last = [DateTime]::Now
+						$tail += $t
+						if ($tail -match 'g2425g-exit=([0-9]+)\s') { Write-Host ''; return $Matches[1] }
+						if ($tail.Length -gt 200) { $tail = $tail.Substring($tail.Length - 200) }
+					} elseif (([DateTime]::Now - $last).TotalSeconds -ge 30) {
+						Write-Host '  (still working, please wait)'
+						$last = [DateTime]::Now
+					}
+					if ($c.Client.Poll(0, [Net.Sockets.SelectMode]::SelectRead) -and $c.Client.Available -eq 0) { Write-Host ''; return 'dropped' }
 				}
 				Write-Host ''
-				return $true
+				return 'timeout'
 			} catch {
 				Write-Host ''
-				return $true	# the connection dropped: usually the restart
+				return 'dropped'	# usually the restart
 			} finally { $c.Close() }
 		}
 
@@ -344,11 +413,14 @@ function Install-G2425GFromPC {
 				$bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec)
 				try { $pass = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr) } finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr) }
 				Write-Host "  Logging in to $user@$Box over telnet..."
-				$r = TelnetRun $user $pass $line
+				$r = TelnetRun $user $pass $auto
 				$pass = $null
-				if ($r -eq $true) {
+				StopIfFailed $r
+				if ($r -eq 'timeout') { Fail 'the installer on the box did not finish within 20 minutes. Do not unplug the box while it still writes: look at the last lines above first.' }
+				if ($r -eq '0' -or $r -eq 'dropped') {
 					Write-Host '  Waiting for the box to restart...'
-					$installed = WaitDown 60
+					$installed = WaitDown 180
+					if (-not $installed -and $r -eq '0') { Fail 'the installer finished, but the box did not restart. Restart it yourself (unplug its power for a few seconds) to start OpenWrt.' }
 					if (-not $installed) { Write-Host '  The box did not restart, so the install did not finish over telnet (see above).' -ForegroundColor Yellow }
 					break
 				}
@@ -363,14 +435,15 @@ function Install-G2425GFromPC {
 			# known_hosts, so the OpenWrt host key later is no conflict
 			& $ssh.Source -tt -o KexAlgorithms=+diffie-hellman-group1-sha1 -o HostKeyAlgorithms=+ssh-rsa `
 				-o StrictHostKeyChecking=no -o UserKnownHostsFile="$Dir\known_hosts" -o ConnectTimeout=10 `
-				-o NumberOfPasswordPrompts=3 "$user@$Box" $line
+				-o NumberOfPasswordPrompts=3 "$user@$Box" $auto
 			$rc = $LASTEXITCODE
 			Write-Host ''
+			StopIfFailed $rc
 			# 255: ssh itself failed (password refused, no connection): the
 			# command never ran, so there is no restart to wait for
 			if ($rc -ne 255) {
 				Write-Host '  Waiting for the box to restart...'
-				$installed = WaitDown 60
+				$installed = WaitDown 180
 			}
 			if (-not $installed) { Write-Host '  The install did not run over SSH (see above).' -ForegroundColor Yellow }
 		}
@@ -388,8 +461,9 @@ function Install-G2425GFromPC {
 			Write-Host ''
 			Write-Host $line -ForegroundColor Cyan
 			Write-Host ''
-			Write-Host '  Waiting for the box to restart (Ctrl+C to give up)...'
-			[void](WaitDown 0)
+			Write-Host '  If the box shows a line that starts with ERROR, the install has stopped: press Q here.'
+			Write-Host '  Waiting for the box to restart (Q to stop)...'
+			if (-not (WaitDown 0)) { Write-Host '  Stopped. This PC no longer shares the files.'; return }
 			$installed = $true
 		}
 

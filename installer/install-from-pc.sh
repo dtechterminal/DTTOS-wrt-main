@@ -216,7 +216,7 @@ esac
 # ---- serve -----------------------------------------------------------------
 PORTFILE=$DIR/.port
 "$PY" - "$IP" "$PORT" "$DIR" "$PORTFILE" <<'PYEOF' &
-import functools, http.server, os, sys
+import functools, http.server, os, socketserver, sys
 ip, port, d, pf = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]
 
 class H(http.server.SimpleHTTPRequestHandler):
@@ -226,7 +226,14 @@ class H(http.server.SimpleHTTPRequestHandler):
     def log_message(self, fmt, *a):
         sys.stderr.write("  box %s: %s\n" % (self.client_address[0], fmt % a))
 
-s = http.server.ThreadingHTTPServer((ip, port), functools.partial(H, directory=d))
+class S(http.server.ThreadingHTTPServer):
+    # HTTPServer looks up this PC's name here, which takes too long when the
+    # box is the DNS server and has no internet
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+s = S((ip, port), functools.partial(H, directory=d))
 tmp = pf + ".tmp"
 with open(tmp, "w") as f:
     f.write(str(s.server_address[1]))
@@ -245,6 +252,10 @@ PORT=$(cat "$PORTFILE")
 URL="http://$IP:$PORT"
 
 LINE="curl -fsSo /tmp/i.sh $URL/install.sh && echo \"$PIN_install  /tmp/i.sh\" > /tmp/i.sum && sha256sum -c /tmp/i.sum && sh /tmp/i.sh --base-url $URL"
+# The same for SSH from here, with an exit status that says how it ended (as
+# in install-from-pc.ps1). 76: the box did not get install.sh from this PC.
+# 77: install.sh stopped with an error.
+AUTO="if ${LINE% && sh /tmp/i.sh*}; then sh /tmp/i.sh --base-url $URL && exit 0; exit 77; fi; exit 76"
 WLINE="wget -qO /tmp/i.sh $URL/install.sh && echo \"$PIN_install  /tmp/i.sh\" > /tmp/i.sum && sha256sum -c /tmp/i.sum && sh /tmp/i.sh --base-url $URL"
 
 say ""
@@ -274,12 +285,17 @@ if [ "$NOSSH" = 0 ] && [ -n "$SSHUSER" ]; then
 		# stdin must not be this script (curl ... | sh): use the terminal
 		if tty_ok; then IN=/dev/tty; else IN=/dev/null; fi
 		# shellcheck disable=SC2086
-		if ssh -tt $LEGACY "$SSHUSER@$BOX" "$LINE" <"$IN"; then
-			say "The installer on the box finished."
-		else
-			say "SSH did not work or the installer stopped (exit $?). Paste the line above"
-			say "into the stock shell instead; this PC keeps serving."
-		fi
+		ssh -tt $LEGACY "$SSHUSER@$BOX" "$AUTO" <"$IN"
+		rc=$?
+		case "$rc" in
+		0) say "The installer on the box finished." ;;
+		76) die "the box could not get the installer from this PC ($URL). Nothing was changed on the box. Allow incoming TCP connections in this PC's firewall, then run this again." ;;
+		77) die "the installer on the box stopped, so OpenWrt was not installed. The reason is above, in the line that starts with ERROR." ;;
+		*)
+			say "SSH did not work (exit $rc). Paste the line above into the stock shell"
+			say "instead; this PC keeps serving."
+			;;
+		esac
 	fi
 fi
 
