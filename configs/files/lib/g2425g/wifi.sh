@@ -22,12 +22,19 @@ WIFI_NEW='system.@system[0].g2425g_wifi'
 
 wifi_log() { logger -t wifi "$*"; }
 
-# wifi_ri SKIP COUNT: bytes of the factory record as hex
-wifi_ri() {
+# the factory record's device
+wifi_ri_dev() {
 	local n
 	n=$(sed -n 's/^mtd\([0-9]*\): [0-9a-f]* [0-9a-f]* "ri"$/\1/p' "${WIFI_ROOT:-}/proc/mtd" 2>/dev/null)
 	case $n in ''|*[!0-9]*) return 1 ;; esac
-	hexdump -v -s "$1" -n "$2" -e '1/1 "%02X"' "${WIFI_ROOT:-}/dev/mtd$n"
+	echo "${WIFI_ROOT:-}/dev/mtd$n"
+}
+
+# wifi_ri SKIP COUNT: bytes of the factory record as hex
+wifi_ri() {
+	local dev
+	dev=$(wifi_ri_dev) || return 1
+	hexdump -v -s "$1" -n "$2" -e '1/1 "%02X"' "$dev"
 }
 
 # the serial number on the label, or nothing and 1
@@ -39,7 +46,7 @@ wifi_label_serial() {
 	case $serial in 00000000|FFFFFFFF) return 1 ;; esac
 	# four letters or digits
 	echo "$vendor" | grep -Eqx '(3[0-9]|4[1-9A-F]|5[0-9A]){4}' || return 1
-	printf "$(echo "$vendor" | sed 's/../\\x&/g')%s\n" "$serial"
+	echo "$(dd if="$(wifi_ri_dev)" bs=1 skip="${WIFI_RI_VENDOR% *}" count="${WIFI_RI_VENDOR#* }" 2>/dev/null)$serial"
 }
 
 wifi_default_name() {
