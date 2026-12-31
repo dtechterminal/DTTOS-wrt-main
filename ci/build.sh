@@ -1276,8 +1276,8 @@ This is hardware version 3TN00562DBAA. The install lines above work there too:
 the installer recognises the flash layout and takes the image made for it.
 OpenWrt has run on one such router. **It had no fibre internet**, because its
 optics chip is not supported yet; the LAN ports and WiFi drivers start. The
-stock firmware stays in slot A, and Settings > System > Firmware > Return to
-stock goes back to it. The manual install and \`$sup\`
+stock firmware stays in slot A, and "Return to stock" under Settings > Management >
+Backup and Restart goes back to it. The manual install and \`$sup\`
 are not for this router: updates by hand use \`$sup415\`.
 
 ## Files
