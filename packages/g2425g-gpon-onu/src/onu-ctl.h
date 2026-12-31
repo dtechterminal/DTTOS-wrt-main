@@ -26,9 +26,11 @@
  *     must see no light and no burst counter may move. This catches an
  *     inverted or stuck burst enable.
  *
- * Standby (standby_ms, off by default): some OLTs deactivate an ONU they
+ * Standby (standby_ms): some OLTs deactivate an ONU they
  * have just identified and provision it only if it is back within about two
  * seconds, as stock is, which leaves the laser path released all the time.
+ * With standby_early_ms (the Nokia) only a Deactivate that soon after O5
+ * counts as one of those; any later one ends in laser off and disarm.
  * So a Deactivate_ONU-ID from O5 may keep the path released in O2 for that
  * long: upstream sending stops at once (MAC O2, MPI TX stopped, PHY
  * formatter off), and the next Upstream_Overhead goes straight to O3. The
@@ -118,6 +120,7 @@ struct onu_params {
 	enum onu_o3_preamble o3_preamble;
 	bool o3_auto_preranged;	/* ONU_O3_PRE_AUTO starts with the O3/O4 length */
 	u32 standby_ms;		/* fast return after a Deactivate in O5, 0: none */
+	u32 standby_early_ms;	/* only for one this soon after O5, 0: for any */
 };
 
 /* One poll's worth of hardware state, filled by the glue. */

@@ -1129,6 +1129,13 @@ This OLT also deactivates the ONU once after O5 and wants it back within 2 s (`e
 module option `standby_ms`). Not tested on a Nokia; the reporters of #75 and #77 could try
 `standby_ms=7000`.
 
+**The same pattern on two more OLTs, with a Nokia** (g2425g-openwrt#129; one is a GX OLT):
+both send the same delimiter, options and lengths (70/25) as above. The ONU reaches O5, answers 7 OMCI Gets (classes 257, 256, 65530 twice, 7 three
+times) and gets Deactivate_ONU-ID about 0.8 s after O5, every time. The next Upstream_Overhead
+comes 2 s later and finds the driver disarmed. Stock registers there; one stock capture shows
+the 7 Gets twice in a row. So the Nokia now uses `standby_ms` 7000 too, but only when the
+Deactivate comes within 3 s of O5. Not proven to be the cause, not tested on a router.
+
 
 ### 13.5 MAC interrupt bits in stock, and TX late start (2026-12-19, issue #89)
 

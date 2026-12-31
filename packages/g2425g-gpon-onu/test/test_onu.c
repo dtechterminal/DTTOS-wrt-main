@@ -459,7 +459,7 @@ static struct onu_params params(void)
 }
 
 static enum onu_o3_preamble setup_o3_preamble = ONU_O3_PRE_AUTO;
-static u32 setup_standby;
+static u32 setup_standby, setup_standby_early;
 
 static void setup(const char *name, bool identity)
 {
@@ -467,6 +467,7 @@ static void setup(const char *name, bool identity)
 
 	p.o3_preamble = setup_o3_preamble;
 	p.standby_ms = setup_standby;
+	p.standby_early_ms = setup_standby_early;
 
 	cur_test = name;
 	printf("%s\n", name);
@@ -1131,6 +1132,27 @@ static void t_standby(void)
 		rx(ONU_ID, PLOAMD_DEACTIVATE_ONU_ID, NULL);
 	}
 	CHECK(!C.standby && !F.laser && !C.armed && C.pp.state == ONU_O2);
+
+	/* the Nokia: only for a Deactivate right after O5 */
+	setup_standby_early = 3000;
+	setup("standby, early only: soon after O5", true);
+	to_o5();
+	run(800, true, 1);
+	F.tx_power_uw = 1;
+	rx(ONU_ID, PLOAMD_DEACTIVATE_ONU_ID, NULL);
+	CHECK(F.laser && C.standby && C.armed && C.pp.state == ONU_O2 && !F.mpi_tx);
+	run(2000, true, 0);
+	rx_uo();
+	CHECK(C.pp.state == ONU_O3 && F.laser && F.mpi_tx && !C.standby && !C.halted);
+
+	setup("standby, early only: later on laser off and disarm", true);
+	to_o5();
+	run(3500, true, 1);
+	CHECK(C.pp.state == ONU_O5 && !C.halted);
+	F.tx_power_uw = 1;
+	rx(ONU_ID, PLOAMD_DEACTIVATE_ONU_ID, NULL);
+	CHECK(!F.laser && !C.standby && !C.armed && !C.halted && C.pp.state == ONU_O2);
+	setup_standby_early = 0;
 	setup_standby = 0;
 }
 

@@ -186,6 +186,9 @@
 
 #define ONU_SLOW_MS			1000
 #define ONU_OPTICS_FAIL_MAX		3
+/* standby_ms unless given, and how soon after O5 an OLT that identifies first deactivates */
+#define ONU_STANDBY_MS			7000
+#define ONU_STANDBY_EARLY_MS		3000
 
 /* --- module parameters (read-only at runtime) --- */
 static bool arm_at_load;
@@ -208,7 +211,7 @@ module_param(dark_tx_uw, uint, 0444);
 MODULE_PARM_DESC(dark_tx_uw, "TX power (uW) above which the laser counts as emitting while it must be dark (default 50)");
 static int standby_ms = -1;
 module_param(standby_ms, int, 0444);
-MODULE_PARM_DESC(standby_ms, "after a Deactivate_ONU-ID in O5 keep the laser path ready (nothing sent) this long for a fast return, 0..10000 ms; 0 = laser off and disarm (default: RH821GWV-DG 7000, else 0)");
+MODULE_PARM_DESC(standby_ms, "after a Deactivate_ONU-ID in O5 keep the laser path ready (nothing sent) this long for a fast return, 0..10000 ms; 0 = laser off and disarm (default: 7000, on the G-2425G only for a Deactivate within 3 s of O5)");
 static uint tx_power_max_uw = 5000;
 module_param(tx_power_max_uw, uint, 0444);
 MODULE_PARM_DESC(tx_power_max_uw, "TX power (uW) above which the ONU halts (default 5000, about +7 dBm)");
@@ -2795,8 +2798,14 @@ static int onu_probe(struct platform_device *pdev)
 	o->txdis_pin = (uintptr_t)device_get_match_data(dev);
 	/* measured there: the OLT answers the long preamble only */
 	p.o3_auto_preranged = o->txdis_pin == TXDIS_PIN_RH821GWV;
-	/* the same OLT provisions only an ONU that is back in 2 s */
-	p.standby_ms = standby_ms >= 0 ? standby_ms : o->txdis_pin == TXDIS_PIN_RH821GWV ? 7000 : 0;
+	/*
+	 * The same OLT provisions only an ONU that is back in 2 s. The Nokia
+	 * meets OLTs that drop it the same way (g2425g-openwrt#129); there only a
+	 * Deactivate right after O5 counts, so other lines keep the laser off.
+	 */
+	p.standby_ms = standby_ms >= 0 ? standby_ms : ONU_STANDBY_MS;
+	if (standby_ms < 0 && o->txdis_pin != TXDIS_PIN_RH821GWV)
+		p.standby_early_ms = ONU_STANDBY_EARLY_MS;
 	mutex_init(&o->lock);
 	INIT_DELAYED_WORK(&o->poll, onu_poll);
 	INIT_WORK(&o->flow_flush_work, onu_flow_flush_work);

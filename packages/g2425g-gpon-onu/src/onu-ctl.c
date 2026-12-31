@@ -417,6 +417,8 @@ static bool ctl_stand_by(struct onu_ctl *c)
 	if (!c->p.standby_ms || c->pp.state != ONU_O5 || !c->armed || !c->laser_on ||
 	    c->halted || !c->on_base_valid)
 		return false;
+	if (c->p.standby_early_ms && c->now - c->o5_at > c->p.standby_early_ms)
+		return false;
 	if (c->now - c->o5_at >= ONU_STANDBY_GOOD_MS)
 		c->standby_count = 0;
 	if (c->standby_count >= ONU_STANDBY_MAX)
