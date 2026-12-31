@@ -9,8 +9,8 @@ index 3812ee6..bd458fe 100644
 -      - name: luci-app-cortex (brand, vlan, wan, ssot, data, net, voice, vpn, health, hw)
 +      - name: luci-app-cortex (brand, slot, vlan, wan, ssot, data, net, voice, vpn, health, hw)
          run: |
--          for t in block brand vlan wan ssot data net voice vpn health hw relay; do
-+          for t in block brand slot vlan wan ssot data net voice vpn health hw relay; do
+-          for t in block brand vlan wan ssot data net voice vpn health hw relay live; do
++          for t in block brand slot vlan wan ssot data net voice vpn health hw relay live; do
              echo "::group::$t"; sh "packages/luci-app-cortex/tests/$t/run.sh"; echo "::endgroup::"
            done
  
