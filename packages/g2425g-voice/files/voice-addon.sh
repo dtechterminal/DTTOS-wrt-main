@@ -131,9 +131,10 @@ install_from() {
 	[ -n "$names" ] || fail "the add-on lists no packages"
 
 	state installing "$(echo $names | wc -w) packages"
-	# only this index: no feeds from the internet, no cache on flash
+	# only this index: no feeds from the internet, no cache on flash; the lock
+	# may be held by /usr/sbin/g2425g-apps, which puts the apps back
 	# shellcheck disable=SC2086
-	apk add --no-cache --repositories-file /dev/null --repository "$WORK/x/packages.adb" $names \
+	apk add --wait 600 --no-cache --repositories-file /dev/null --repository "$WORK/x/packages.adb" $names \
 		> "$WORK/apk.log" 2>&1 || fail "apk: $(tail -n 3 "$WORK/apk.log")"
 	command -v asterisk >/dev/null || [ -x "$ROOT$ASTERISK_BIN" ] || fail "apk finished but asterisk is missing"
 

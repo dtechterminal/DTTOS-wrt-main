@@ -11,6 +11,8 @@ start_service() {
 	procd_set_param respawn 3600 10 3
 	procd_set_param term_timeout 10
 	procd_set_param nice 10
+	# a changed switch restarts it
+	procd_set_param data keep="$(uci -q get system.@system[0].keep_logs)"
 	procd_close_instance
 }
 

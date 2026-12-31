@@ -1,5 +1,5 @@
 # topic apps-storage: apps on stock's data partition. /usr/sbin/g2425g-apps is
 # the home of its folder, marks and list; stock-volume.sh attaches the volume.
-/tmp/g2425g-apps|\.g2425g-apps-(id|tries|lost|fix)	the apps folder and marks: g2425g-apps (ask g2425g-apps status|list)	configs/files/usr/sbin/g2425g-apps|tools/test/apps-storage/test.sh	-	df /tmp/g2425g-apps
-/etc/g2425g-apps\.list	apps to put back: g2425g-apps LIST, written by its sysupgrade hook	configs/files/usr/sbin/g2425g-apps|configs/files/lib/upgrade/g2425g-apps.sh|tools/test/apps-storage/test.sh	-	cat /etc/g2425g-apps.list
+/tmp/g2425g-apps|\.g2425g-apps-(id|tries|lost|fix|doubt)	the apps folder and marks: g2425g-apps (ask g2425g-apps status|list)	configs/files/usr/sbin/g2425g-apps|tools/test/apps-storage/test.sh	-	df /tmp/g2425g-apps
+/etc/g2425g-apps\.(list|saved)	apps to put back: g2425g-apps LIST, written by its sysupgrade hook	configs/files/usr/sbin/g2425g-apps|configs/files/lib/upgrade/g2425g-apps.sh|tools/test/apps-storage/test.sh	-	cat /etc/g2425g-apps.list
 \bubi(attach|mkvol) 	attaching stock's volumes: lib/g2425g/stock-volume.sh stock_volume	configs/files/lib/g2425g/stock-volume.sh|configs/files/lib/g2425g/wifi-cal.sh	configs/files/*	ubiattach -m 14
