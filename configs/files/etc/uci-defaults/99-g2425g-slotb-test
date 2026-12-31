@@ -16,7 +16,8 @@
 #   straight to a LAN port gets an address: static 192.168.1.254/24 with the
 #   DHCP server on (dnsmasq stays quiet if it sees another DHCP server on
 #   the LAN), IPv6 RA/DHCPv6 as stock OpenWrt (a /64 from the delegation,
-#   91-g2425g-lan-ipv6), Wi-Fi configured but off,
+#   91-g2425g-lan-ipv6), WiFi on with WPA2 and the label's serial number
+#   as password (/lib/g2425g/wifi.sh),
 #   the normal dropbear on :22 with password logins. Root has no password
 #   until one is set (LuCI asks for one). This is stock OpenWrt behaviour,
 #   kept on purpose (release users have no SSH key to fall back on): until
@@ -74,11 +75,19 @@ commit system
 UCI
 fi
 
-# Radios stay configured but disabled: no SSID is broadcast.
+# dev: radios configured but disabled, no SSID is broadcast. release: the
+# default network gets a name and a password and is switched on.
 [ -f /etc/board.json ] && /sbin/wifi config >/dev/null 2>&1
-for s in $(uci -q show wireless | sed -n "s/^wireless\.\([^.=]*\)=wifi-\(device\|iface\)$/\1/p"); do
-	uci -q set wireless."$s".disabled='1'
-done
+if [ "$flavour" = dev ]; then
+	for s in $(uci -q show wireless | sed -n "s/^wireless\.\([^.=]*\)=wifi-\(device\|iface\)$/\1/p"); do
+		uci -q set wireless."$s".disabled='1'
+	done
+else
+	. /lib/g2425g/wifi.sh
+	uci set "$WIFI_NEW=1"
+	uci commit system
+	wifi_apply_defaults
+fi
 uci -q commit wireless
 
 grep -q 'G-2425G slot B' /etc/banner 2>/dev/null || \

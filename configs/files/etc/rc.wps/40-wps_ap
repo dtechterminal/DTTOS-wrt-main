@@ -1,0 +1,53 @@
+#!/bin/sh
+# The WPS button: for two minutes a device can join without the password. The
+# WPS LED blinks meanwhile. Replaces OpenWrt's script of the same name, which
+# starts WPS only where the network's settings already allow it.
+[ "${SEEN:-0}" -ge 3 ] && exit 1
+. /lib/g2425g/wifi.sh
+
+wps_start() {
+	local o r=1
+	for o in $(ubus -S list 'hostapd.*'); do
+		ubus -S call "$o" wps_start >/dev/null 2>&1 && r=0
+	done
+	return $r
+}
+
+wps_active() {
+	local o
+	for o in $(ubus -S list 'hostapd.*'); do
+		ubus -S call "$o" wps_status 2>/dev/null | grep -q '"pbc_status":"Active"' && return 0
+	done
+	return 1
+}
+
+wps_led() {
+	local l=/sys/class/leds/green:wps
+	[ -d $l ] && [ ! -e /var/run/leds-off ] || return 0
+	echo "$1" > $l/trigger
+	[ "$1" = none ] && echo 0 > $l/brightness
+}
+
+wifi_on ap || { wifi_log "WPS button: WiFi is off"; exit 0; }
+(
+	if wifi_allow_wps; then
+		uci commit wireless
+		wifi reload
+		sleep 5
+	fi
+	n=0
+	until wps_start; do
+		n=$((n + 1))
+		[ $n -lt 15 ] || { wifi_log "WPS button: no WiFi network here can use WPS"; exit 0; }
+		sleep 2
+	done
+	wifi_log "WPS button: a device can join for two minutes"
+	wps_led timer
+	n=0
+	while [ $n -lt 62 ] && wps_active; do
+		n=$((n + 1))
+		sleep 2
+	done
+	wps_led none
+) </dev/null >/dev/null 2>&1 &
+exit 0

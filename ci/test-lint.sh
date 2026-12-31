@@ -383,9 +383,10 @@ if command -v mksquashfs >/dev/null && command -v unsquashfs >/dev/null; then
 		mkdir -p "$bin" "$ow/staging_dir/host/bin" "$tmp/t/tools/flash/build/mipsel"
 		ln -s "$(command -v unsquashfs)" "$ow/staging_dir/host/bin/unsquashfs4"
 		printf 'bootflag fixture\n' >"$tmp/t/tools/flash/build/mipsel/bootflag"
-		mkdir -p "$r/etc/dropbear" "$r/etc/uci-defaults" "$r/lib/preinit" "$r/lib/g2425g" "$r/sbin" \
+		mkdir -p "$r/etc/dropbear" "$r/etc/uci-defaults" "$r/etc/rc.button" "$r/etc/rc.wps" "$r/lib/preinit" "$r/lib/g2425g" "$r/sbin" \
 			"$r/usr/sbin" "$r/usr/share/rpcd/ucode" "$r/usr/share/rpcd/acl.d" "$r/usr/libexec/g2425g-voice"
 		for f in etc/uci-defaults/99-g2425g-slotb-test etc/uci-defaults/93-g2425g-apk-feeds lib/preinit/15_early_ssh sbin/g2425g-deadman \
+			lib/g2425g/wifi.sh etc/rc.button/rfkill etc/rc.button/reset etc/rc.button/lights_toggle etc/rc.button/wps etc/rc.wps/40-wps_ap \
 			usr/share/rpcd/ucode/g2425g-slot.uc usr/share/rpcd/acl.d/g2425g-slot.json \
 			lib/preinit/82_g2425g_wifi_cal lib/g2425g/wifi-cal.sh usr/libexec/g2425g-voice/run usr/sbin/ubiattach usr/sbin/ubidetach sbin/mtd; do
 			echo x >"$r/$f"

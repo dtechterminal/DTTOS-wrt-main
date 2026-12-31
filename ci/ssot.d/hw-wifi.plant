@@ -1,3 +1,5 @@
 ubiattach -m 6; cp /mnt/RT30xxEEPROM.bin /tmp/
 grep -q "G2425G-WIFICAL 1" /tmp/blk
 off=0x6e0000
+uci set wireless.x.ssid="DTTOS-${mac}"
+uci set system.@system[0].g2425g_wifi=1

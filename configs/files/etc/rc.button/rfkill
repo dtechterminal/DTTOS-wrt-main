@@ -1,0 +1,8 @@
+#!/bin/sh
+# The WLAN button switches WiFi off and on. OpenWrt's own script only switches
+# the radios, which does nothing where the networks themselves are off.
+[ "$ACTION" = released ] || exit 0
+. /lib/g2425g/wifi.sh
+wifi_toggle
+wifi up
+exit 0

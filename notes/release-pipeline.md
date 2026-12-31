@@ -100,7 +100,7 @@ The owner was away when this was built (2026-12-01), so the choices are recorded
   `dev` when the read-only image carries a non-empty
   `etc/dropbear/authorized_keys`, else `release`. The owner's builds (key present)
   behave exactly as before. Release: LAN .254/24 with DHCP on, RA as stock
-  OpenWrt, Wi-Fi off, dropbear :22 with password logins, no preinit SSH, rc.local
+  OpenWrt, WiFi on (WPA2, the label's serial as password), dropbear :22 with password logins, no preinit SSH, rc.local
   does not restart one, dead-man 15 min (dev: 10). A password-enabled preinit
   dropbear is never started: preinit sees only the ROM shadow (empty root password).
 - **Release overlay.** `ci/build.sh` copies `configs/files` without

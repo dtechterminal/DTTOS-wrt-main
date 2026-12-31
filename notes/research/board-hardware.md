@@ -224,6 +224,10 @@ LINK, AUTH, INTERNET, VOIP and TEL1 are driven by the g2425g-leds service.
 | WLAN on/off | 30 | KEY_RFKILL | [V] table |
 | LED on/off | 32 | KEY_LIGHTS_TOGGLE | [V] table |
 
+All four are polled (patch 0087). What a press does: `rc.button/reset` (under 5 s restart, 5 s or more
+factory reset), `rc.wps/40-wps_ap`, `rc.button/rfkill`, `rc.button/lights_toggle`. No press has been
+checked on a router yet.
+
 ### Other GPIOs
 | GPIO | Use | Status |
 |---|---|---|
