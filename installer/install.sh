@@ -48,10 +48,9 @@
 # layout whose boot flags use the 0x01000000 encoding needs --allow-67 too.
 #
 # G-2425G-A units with 41.5 MiB firmware slots and no image_oflt (issue #72,
-# hardware 3TN00562DBAA) are recognised but not supported yet either: the
-# installer downloads only slotcompose and bootflag, prints /proc/mtd,
-# "bootflag show", the slot A check and the dry run of the flag change it
-# would make, and stops. Nothing is written.
+# hardware 3TN00562DBAA) get an OpenWrt image of their own (FACTORY_415M),
+# picked by the flash layout. The tools take that image only on that layout,
+# and no other image there. The steps are the same.
 #
 # Slot A (stock), the bootloader and the calibration partitions (ri, bosa,
 # romfile) are never written. Until you choose "Keep OpenWrt" in the web UI,
@@ -74,6 +73,10 @@ PIN_slotcompose='@SHA256_slotcompose@'
 PIN_slotwrite='@SHA256_slotwrite@'
 PIN_bootflag='@SHA256_bootflag@'
 PIN_factory='@SHA256_factory@'
+# the image for 41.5 MiB slots (issue #72)
+FACTORY_415M='@FACTORY_415M@'
+SIZE_factory_415m='@SIZE_factory_415m@'
+PIN_factory_415m='@SHA256_factory_415m@'
 # ------------------------------------------------------------------------
 
 UBI_AT=0x700000	# fallback; the release's slotcompose --print-layout wins
@@ -136,7 +139,7 @@ else
 	MEMINFO=/proc/meminfo CURL=curl FREE_KB='' TFLAGS='' BFLAGS=''
 fi
 
-case "$RELEASE$FACTORY$SIZE_factory$PIN_slotcompose$PIN_slotwrite$PIN_bootflag$PIN_factory" in
+case "$RELEASE$FACTORY$SIZE_factory$PIN_slotcompose$PIN_slotwrite$PIN_bootflag$PIN_factory$FACTORY_415M$SIZE_factory_415m$PIN_factory_415m" in
 *@*) die "this is the unreleased template of install.sh. Download install.sh from a release (see README)." ;;
 esac
 
@@ -272,7 +275,11 @@ if [ "$rootfs_dec" -le 0 ] || [ "$rootfs_dec" -ge $((SLOT)) ]; then
 	die "unexpected stock rootfs size 0x$rootfs."
 fi
 READONLY=0
-[ "$VARIANT" = 72 ] && READONLY=1
+if [ "$VARIANT" = 72 ]; then
+	FACTORY=$FACTORY_415M SIZE_factory=$SIZE_factory_415m PIN_factory=$PIN_factory_415m
+	# lets the tools write on that layout, with that image only
+	TFLAGS="$TFLAGS --415m" BFLAGS="$BFLAGS --415m"
+fi
 [ "$VARIANT" = 67 ] && [ "$ALLOW67" != 1 ] && READONLY=1
 if [ "$VARIANT" = 67 ]; then
 	say "flash layout: G-2425G-A with 14 partitions (no mtd14 \"data\"), running from slot $RUNNING"
@@ -283,6 +290,10 @@ if [ "$VARIANT" = 67 ]; then
 	fi
 elif [ "$VARIANT" = 72 ]; then
 	say "flash layout: G-2425G-A with 41.5 MiB slots and no image_oflt (14 partitions), running from slot $RUNNING"
+	say "NOTE: OpenWrt has run on one router with this layout (issue #72), and it"
+	say "had NO FIBRE INTERNET there: its optics chip is not supported yet. The stock"
+	say "firmware in slot A is not touched. To stay with it, do not click Keep"
+	say "OpenWrt: the box goes back by itself."
 elif [ "$RUNNING" = A ]; then
 	say "flash layout: stock G-2425G-A (15 partitions, slot A = mtd2 \"linux\", slot B = mtd4 \"image1\")"
 else
@@ -390,7 +401,7 @@ for f in $files; do
 	fetch "$f"
 done
 
-# ---- issues #67 and #72: recognised layouts, read-only diagnostics, stop ---
+# ---- issue #67: a recognised layout, read-only diagnostics, stop ---
 if [ "$READONLY" = 1 ]; then
 	chmod 755 "$WORK/bootflag" "$WORK/slotcompose"
 	BF=$WORK/bootflag
@@ -418,8 +429,6 @@ if [ "$READONLY" = 1 ]; then
 	say "--- bootflag $dry (dry run)"
 	"$BF" $dry $BFLAGS 2>&1
 	say "(exit code $?)"
-	[ "$VARIANT" = 72 ] &&
-		die "this G-2425G-A has 41.5 MiB firmware slots and no image_oflt partition and is not supported yet (issue #72 on the project's GitHub page). Please post the diagnostics above in that issue."
 	say ""
 	say "With --allow-67 the installer would run the normal install, which is"
 	say "untested on this G-2425G-A:"
@@ -512,7 +521,7 @@ mark_a_valid() {
 flag_fail() {
 	printf '\nERROR: writing the boot flags failed (see above).\n' >&2
 	printf 'The original flag blocks are in %s. Restore them with:\n' "$1" >&2
-	printf '  %s restore %s/flag.blk0.bin --write\n' "$BF" "$1" >&2
+	printf '  %s restore %s/flag.blk0.bin --write%s\n' "$BF" "$1" "$([ "$VARIANT" = 72 ] && echo ' --415m')" >&2
 	exit 1
 }
 say "flag record: commit=$w0 next_active=$w1 image0_is_valid=$w2 active=$w5"

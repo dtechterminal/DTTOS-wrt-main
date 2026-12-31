@@ -105,7 +105,7 @@ def factory(out, a):
                  "--no-ubi": (False, None), "--total": (None, num),
                  "--rootfs-len": (0, num), "--trailer-len": (0, num),
                  "--load-addr": (LOAD, num), "--bad-crc": (False, None),
-                 "--bad-magic": (False, None), "--seed": (1, num)})
+                 "--version": ("OPENWRT-FIXTURE", str), "--bad-magic": (False, None), "--seed": (1, num)})
     r = random.Random(o["--seed"])
     if o["--random-kernel"]:
         kern = bytes([0x6d]) + struct.pack("<IQ", 1 << 20, 3 * o["--random-kernel"]) + \
@@ -121,7 +121,7 @@ def factory(out, a):
         kern = bytes(kern)
     payload = kern
     h = hdr2(payload, len(kern), o["--rootfs-len"], o["--trailer-len"],
-             "OPENWRT-FIXTURE", o["--load-addr"], o["--total"])
+             o["--version"], o["--load-addr"], o["--total"])
     if o["--bad-crc"]:
         h[0x0C] ^= 1
     if o["--bad-magic"]:
@@ -139,9 +139,11 @@ def stock_image(a):
                  "--corrupt-trailer": (False, None), "--truncate-trailer": (0, num),
                  "--bad-crc": (False, None), "--load-addr": (LOAD, num),
                  "--exact": (False, None), "--seed": (7, num),
-                 "--slot-size": (SLOT, num)})
+                 "--slot-size": (SLOT, num), "--slot-b": (0, num)})
     r = random.Random(o["--seed"])
     boot = text_like(r, o["--bootram-size"])
+    if o["--slot-b"]:           # the bootram's "lui a0, slot B >> 16"
+        boot = struct.pack("<I", 0x3c040000 | o["--slot-b"] >> 16) + boot[4:]
     trl = bytearray(lzma_alone(boot, 3, 0, 2, 1 << 16))   # props 0x5d like stock
     assert trl[0] == 0x5d
     if o["--trailer-byte"] is not None:
@@ -199,12 +201,13 @@ def ri_block():
 def devset_415m(d, o):
     """Issue #72. Only the partitions the tools open get a file: both
     slots, the nested rootfs, flag, flagback, ri and riback."""
-    slot_b, _ = stock_image(["--seed", "11", "--slot-size", str(SLOT_415M)])
+    own = ["--slot-size", str(SLOT_415M), "--slot-b", o["--slot-b"]]
+    slot_b, _ = stock_image(["--seed", "11"] + own)
     if o["--stock"]:
         s = open(o["--stock"], "rb").read()
         s += b"\xff" * (SLOT_415M - len(s))
     else:
-        s, _ = stock_image(["--slot-size", str(SLOT_415M)])
+        s, _ = stock_image(own)
     run_b = o["--running"] == "B"
     klen = struct.unpack_from("<I", slot_b if run_b else s, 0x50)[0]
     rsize = SLOT_415M - (HL + klen)
@@ -238,7 +241,7 @@ def devset_415m(d, o):
 
 def devset(d, a):
     o = opts(a, {"--stock": (None, str), "--layout": (None, str),
-                 "--running": ("A", str)})
+                 "--running": ("A", str), "--slot-b": ("0x2a00000", str)})
     os.makedirs(d, exist_ok=True)
     if o["--layout"] == "415m":
         return devset_415m(d, o)

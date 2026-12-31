@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """Pin a release into the installer templates.
 
-usage: stamp.py DIST RELEASE BASE_URL FACTORY_NAME TOOL...
+usage: stamp.py DIST RELEASE BASE_URL FACTORY_NAME FACTORY_415M_NAME TOOL...
 
 DIST holds the release files: the static tools TOOL... (ci/build.sh TOOLS:
-slotcompose slotwrite bootflag) and the factory image FACTORY_NAME. Writes,
-in this order:
+slotcompose slotwrite bootflag) and the factory images: FACTORY_NAME, and
+FACTORY_415M_NAME for the G-2425G-A with 41.5 MiB slots. Writes, in this
+order:
 
   DIST/install.sh          installer/install.sh with RELEASE, BASE_URL, the
-                           factory name and size, and the SHA-256 of every
+                           factory names and sizes, and the SHA-256 of every
                            file it downloads
   DIST/install-from-pc.sh  installer/install-from-pc.sh with the same pins
                            plus the SHA-256 of the stamped install.sh
@@ -43,8 +44,8 @@ def stamp(src, dst, values):
     os.chmod(dst, 0o755)
 
 
-def main(dist, release, base_url, factory, *tools):
-    files = [*tools, factory]
+def main(dist, release, base_url, factory, factory_415m, *tools):
+    files = [*tools, factory, factory_415m]
     for f in files:
         if not os.path.isfile(os.path.join(dist, f)):
             sys.exit(f"stamp: {dist}/{f} missing")
@@ -54,6 +55,9 @@ def main(dist, release, base_url, factory, *tools):
         "FACTORY": factory,
         "SIZE_factory": str(os.path.getsize(os.path.join(dist, factory))),
         "SHA256_factory": sha(os.path.join(dist, factory)),
+        "FACTORY_415M": factory_415m,
+        "SIZE_factory_415m": str(os.path.getsize(os.path.join(dist, factory_415m))),
+        "SHA256_factory_415m": sha(os.path.join(dist, factory_415m)),
     }
     for t in tools:
         v[f"SHA256_{t}"] = sha(os.path.join(dist, t))
@@ -68,6 +72,6 @@ def main(dist, release, base_url, factory, *tools):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) < 6:
+    if len(sys.argv) < 7:
         sys.exit(__doc__)
     main(*sys.argv[1:])

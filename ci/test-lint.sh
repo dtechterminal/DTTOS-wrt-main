@@ -46,6 +46,7 @@ fresh() {
 export const BOARD = 'nokia,g-2425g';
 export const ASSET = 'openwrt-econet-en7528-nokia_g-2425g-squashfs-sysupgrade.bin';
 export const SUMS = 'SHA256SUMS';
+export function asset(b, t) { }
 export function parse_version(v) {
 	const m = match(v ?? '', /^v([0-9]{1,9}(\.[0-9]{1,9}){0,5})$/);
 }
@@ -357,6 +358,16 @@ if command -v mksquashfs >/dev/null && command -v unsquashfs >/dev/null; then
 	PFX=openwrt-econet-en7528-$DEV-squashfs
 	# the key exchange names the image's dropbear must have: build.sh SSH_KEX
 	KEX=$(for k in $SSH_KEX; do echo "${k%%:*}"; done)
+	# the sysupgrade images of both flash layouts, from one root filesystem
+	pack_sup() {
+		local d
+		for d in $DEV $DEV-415m; do
+			mkdir -p "$tmp/sup/sysupgrade-$d"
+			cp "$tmp/rootfs" "$tmp/sup/sysupgrade-$d/root"
+			tar -C "$tmp/sup" -cf "$ow/bin/targets/econet/en7528/openwrt-econet-en7528-$d-squashfs-sysupgrade.bin" "sysupgrade-$d"
+			rm -rf -- "$tmp/sup"
+		done
+	}
 	# fixture FLAVOUR KEY(0/1) KERNEL_LEN UBI(0/1) [KEX name left out of dropbear]
 	# [FEEDS: the apk feed list's feed names, default OpenWrt ones; #name:
 	# commented out; "none": no list] [TLS: openssl (default), mbedtls
@@ -373,10 +384,10 @@ if command -v mksquashfs >/dev/null && command -v unsquashfs >/dev/null; then
 		ln -s "$(command -v unsquashfs)" "$ow/staging_dir/host/bin/unsquashfs4"
 		printf 'bootflag fixture\n' >"$tmp/t/tools/flash/build/mipsel/bootflag"
 		mkdir -p "$r/etc/dropbear" "$r/etc/uci-defaults" "$r/lib/preinit" "$r/lib/g2425g" "$r/sbin" \
-			"$r/usr/sbin" "$r/usr/share/rpcd/ucode" "$r/usr/share/rpcd/acl.d"
+			"$r/usr/sbin" "$r/usr/share/rpcd/ucode" "$r/usr/share/rpcd/acl.d" "$r/usr/libexec/g2425g-voice"
 		for f in etc/uci-defaults/99-g2425g-slotb-test etc/uci-defaults/93-g2425g-apk-feeds lib/preinit/15_early_ssh sbin/g2425g-deadman \
 			usr/share/rpcd/ucode/g2425g-slot.uc usr/share/rpcd/acl.d/g2425g-slot.json \
-			lib/preinit/82_g2425g_wifi_cal lib/g2425g/wifi-cal.sh usr/sbin/ubiattach usr/sbin/ubidetach sbin/mtd; do
+			lib/preinit/82_g2425g_wifi_cal lib/g2425g/wifi-cal.sh usr/libexec/g2425g-voice/run usr/sbin/ubiattach usr/sbin/ubidetach sbin/mtd; do
 			echo x >"$r/$f"
 		done
 		cp "$tmp/t/tools/flash/build/mipsel/bootflag" "$r/usr/sbin/g2425g-bootflag"
@@ -413,26 +424,28 @@ if command -v mksquashfs >/dev/null && command -v unsquashfs >/dev/null; then
 			} >"$r/etc/apk/repositories.d/distfeeds.list"
 		fi
 		mksquashfs "$r" "$tmp/rootfs" -noappend -all-root -quiet >/dev/null
-		mkdir -p "$tmp/sup/sysupgrade-$DEV"
-		cp "$tmp/rootfs" "$tmp/sup/sysupgrade-$DEV/root"
-		tar -C "$tmp/sup" -cf "$bin/$PFX-sysupgrade.bin" "sysupgrade-$DEV"
-		rm -rf -- "$tmp/sup"
-		python3 -I - "$bin/$PFX-factory.bin" "$kl" "$ubi" <<'PYEOF'
+	pack_sup
+		# fwtool names the board an image is for
+		printf '%s\n' '#!/bin/sh' 'case "$*" in *-415m-*) b=nokia,g-2425g-415m ;; *) b=nokia,g-2425g ;; esac' \
+			'echo "{ \"supported_devices\":[\"$b\"] }"' >"$ow/staging_dir/host/bin/fwtool"
+		chmod 755 "$ow/staging_dir/host/bin/fwtool"
+		python3 -I - "$bin/$PFX-factory.bin" "$kl" "$ubi" "$bin/openwrt-econet-en7528-$DEV-415m-squashfs-factory.bin" <<'PYEOF'
 import struct, sys
-p, kl, ubi = sys.argv[1], int(sys.argv[2], 0), sys.argv[3] == "1"
+p, kl, ubi, p415 = sys.argv[1], int(sys.argv[2], 0), sys.argv[3] == "1", sys.argv[4]
 b = bytearray(0x700000 + 4096)
 b[0:4] = b"HDR2"
 b[0x50:0x54] = struct.pack("<I", kl)
 if ubi:
     b[0x700000:0x700004] = b"UBI#"
 open(p, "wb").write(b)
+b[16:28] = b"OpenWrt-415M"
+open(p415, "wb").write(b)
 PYEOF
 	}
 	# the fixture's root file system again, after a change to it
 	repack() {
 		mksquashfs "$tmp/root" "$tmp/rootfs" -noappend -all-root -quiet >/dev/null
-		mkdir -p "$tmp/sup/sysupgrade-$DEV"; cp "$tmp/rootfs" "$tmp/sup/sysupgrade-$DEV/root"
-		tar -C "$tmp/sup" -cf "$ow/bin/targets/econet/en7528/$PFX-sysupgrade.bin" "sysupgrade-$DEV"; rm -rf -- "$tmp/sup"
+	pack_sup
 	}
 	check() { run env RELEASE=test FLAVOUR="$1" OPENWRT_DIR="$ow" "$tmp/t/ci/build.sh" check; }
 	check_pass() { if check "$1"; then ok "$2"; else bad "$2"; fi; }
@@ -442,6 +455,13 @@ PYEOF
 		else bad "$2 (wrong error)"; fi
 	}
 	fixture release 0 0x400000 1; check_pass release "check: release image without a key"
+	fixture release 0 0x400000 1; rm "$ow"/bin/targets/econet/en7528/*-415m-*factory.bin; check_fail release "check: no image for 41.5 MiB slots" 'images of nokia_g-2425g-415m missing'
+	fixture release 0 0x400000 1; cp "$ow/bin/targets/econet/en7528/$PFX-factory.bin" "$ow/bin/targets/econet/en7528/openwrt-econet-en7528-$DEV-415m-squashfs-factory.bin"
+	check_fail release "check: the other layout's image under the 41.5 MiB name" 'version does not start with OpenWrt-415M'
+	fixture release 0 0x400000 1; cp "$ow/bin/targets/econet/en7528/openwrt-econet-en7528-$DEV-415m-squashfs-factory.bin" "$ow/bin/targets/econet/en7528/$PFX-factory.bin"
+	check_fail release "check: the 41.5 MiB image under the normal name" 'is marked OpenWrt-415M'
+	fixture release 0 0x400000 1; rm "$tmp/root/usr/libexec/g2425g-voice/run"; repack
+	check_fail release "check: image without the phone service" 'image is missing /usr/libexec/g2425g-voice/run'
 	fixture release 1 0x400000 1; check_fail release "check: release image with a key" 'release image contains etc/dropbear/authorized_keys'
 	fixture dev 0 0x400000 1; check_fail dev "check: dev image without a key" 'dev image has no etc/dropbear/authorized_keys'
 	fixture dev 1 0x400000 1; check_pass dev "check: dev image with a key"
@@ -453,13 +473,11 @@ PYEOF
 	fixture release 0 0x400000 1 "" none; check_fail release "check: image without an apk feed list" 'has no /etc/apk/repositories.d/distfeeds.list'
 	fixture release 0 0x400000 1; rm -f "$tmp/root/etc/uci-defaults/93-g2425g-apk-feeds"
 	mksquashfs "$tmp/root" "$tmp/rootfs" -noappend -all-root -quiet >/dev/null
-	mkdir -p "$tmp/sup/sysupgrade-$DEV"; cp "$tmp/rootfs" "$tmp/sup/sysupgrade-$DEV/root"
-	tar -C "$tmp/sup" -cf "$ow/bin/targets/econet/en7528/$PFX-sysupgrade.bin" "sysupgrade-$DEV"; rm -rf -- "$tmp/sup"
+	pack_sup
 	check_fail release "check: image without the target-feed script" 'image is missing /etc/uci-defaults/93-g2425g-apk-feeds'
 	fixture release 0 0x400000 1; rm -f "$tmp/root/lib/preinit/82_g2425g_wifi_cal"
 	mksquashfs "$tmp/root" "$tmp/rootfs" -noappend -all-root -quiet >/dev/null
-	mkdir -p "$tmp/sup/sysupgrade-$DEV"; cp "$tmp/rootfs" "$tmp/sup/sysupgrade-$DEV/root"
-	tar -C "$tmp/sup" -cf "$ow/bin/targets/econet/en7528/$PFX-sysupgrade.bin" "sysupgrade-$DEV"; rm -rf -- "$tmp/sup"
+	pack_sup
 	check_fail release "check: image without the WiFi EEPROM hook" 'image is missing /lib/preinit/82_g2425g_wifi_cal'
 	# the image must not tell who built it, and where
 	fixture release 0 0x400000 1; echo 'o:/home/someone/fw/packages/g2425g-voice' >>"$tmp/root/lib/apk/db/installed"; repack

@@ -9,7 +9,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=g2425g-voice
 PKG_VERSION:=1.0
-PKG_RELEASE:=40
+PKG_RELEASE:=41
 PKG_LICENSE:=GPL-2.0-only
 PKG_MAINTAINER:=Ankur Pandey <ankurpandeyvns@gmail.com>
 
@@ -24,7 +24,9 @@ define Package/g2425g-voice
   SUBMENU:=Voice over IP
   TITLE:=G-2425G phone service (FXS line, SIP accounts, Asterisk config)
   DEPENDS:=+ucode +ucode-mod-fs +ucode-mod-uci +ucode-mod-ubus +rpcd-mod-ucode +jsonfilter \
-	+TARGET_econet_en7528_DEVICE_nokia_g-2425g:g2425g-fxs +TARGET_econet_en7528_DEVICE_nokia_g-2425g:g2425g-dxs-extract +curl +ca-bundle
+	+TARGET_econet_en7528_DEVICE_nokia_g-2425g:g2425g-fxs +TARGET_econet_en7528_DEVICE_nokia_g-2425g:g2425g-dxs-extract \
+	+TARGET_DEVICE_econet_en7528_DEVICE_nokia_g-2425g:g2425g-fxs +TARGET_DEVICE_econet_en7528_DEVICE_nokia_g-2425g:g2425g-dxs-extract \
+	+curl +ca-bundle
   PKGARCH:=all
 endef
 
@@ -62,7 +64,8 @@ define Package/g2425g-voice/install
 	$(INSTALL_DATA) ./files/voice.uc $(1)/usr/share/ucode/g2425g/voice.uc
 	$(INSTALL_DATA) ./files/voice-paths.sh $(1)/usr/share/g2425g-voice/paths.sh
 	$(INSTALL_BIN) ./files/voice-generate.uc $(1)/usr/libexec/g2425g-voice/generate
-ifeq ($(CONFIG_TARGET_econet_en7528_DEVICE_nokia_g-2425g),y)
+# TARGET_DEVICE_...: its name when a build makes more than one image (ci/build.sh)
+ifneq ($(CONFIG_TARGET_econet_en7528_DEVICE_nokia_g-2425g)$(CONFIG_TARGET_DEVICE_econet_en7528_DEVICE_nokia_g-2425g),)
 	# without a phone port this file is left out: the web UI shows its phone
 	# pages where it is
 	$(INSTALL_BIN) ./files/g2425g-voice.run $(1)/usr/libexec/g2425g-voice/run

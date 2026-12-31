@@ -31,6 +31,7 @@ function Install-G2425GFromPC {
 	$RELEASE = '@RELEASE@'
 	$BASE_URL = '@BASE_URL@'
 	$FACTORY = '@FACTORY@'
+	$FACTORY_415M = '@FACTORY_415M@'
 	$Pins = [ordered]@{
 		'install.sh'  = '@SHA256_install@'
 		'slotcompose' = '@SHA256_slotcompose@'
@@ -38,6 +39,8 @@ function Install-G2425GFromPC {
 		'bootflag'    = '@SHA256_bootflag@'
 	}
 	$Pins[$FACTORY] = '@SHA256_factory@'
+	# for 41.5 MiB slots: install.sh on the box picks the one for its flash layout
+	$Pins[$FACTORY_415M] = '@SHA256_factory_415m@'
 	# ------------------------------------------------------------------------
 
 	$Box = $null				# the stock box: found below
@@ -48,7 +51,7 @@ function Install-G2425GFromPC {
 	function Fail($msg) { Write-Host ''; Write-Host "ERROR: $msg" -ForegroundColor Red; throw 'g2425g-stop' }
 	function Step($text) { Write-Host ''; Write-Host $text -ForegroundColor Green }
 
-	if (($RELEASE + $FACTORY + ($Pins.Values -join '')) -match '@') {
+	if (($RELEASE + $FACTORY + $FACTORY_415M + ($Pins.Values -join '')) -match '@') {
 		Write-Host 'ERROR: this is the unreleased template. Use install-from-pc.ps1 from a release (see README).' -ForegroundColor Red
 		return
 	}

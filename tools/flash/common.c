@@ -124,6 +124,33 @@ int procmtd_layout_415m(const struct procmtd *pm)
 	return 0;
 }
 
+int procmtd_openwrt_415m(const struct procmtd *pm)
+{
+	const struct procmtd_ent *a = procmtd_by_name(pm, "linux", NULL);
+	const struct procmtd_ent *b = procmtd_by_name(pm, "image1", NULL);
+	const struct procmtd_ent *u = procmtd_by_name(pm, "ubi", NULL);
+	int n = 0;
+
+	procmtd_by_name(pm, "image_oflt", &n);
+	return a && b && u && n == 0 && a->size == SLOT_SIZE_415M &&
+	       b->size == SLOT_SIZE_415M && u->size == SLOT_SIZE_415M - UBI_OFF;
+}
+
+int mark_check(const uint8_t *version, int is_415m)
+{
+	int has = !memcmp(version, MARK_415M, strlen(MARK_415M));
+
+	if (has == !!is_415m)
+		return 0;
+	fprintf(stderr, has ?
+		"refuse: this image is for the G-2425G-A with 41.5 MiB slots "
+		"(issue #72), and this flash has 34 MiB slots\n" :
+		"refuse: this image is for 34 MiB slots; on this G-2425G-A with "
+		"41.5 MiB slots (issue #72) it would overwrite the stock "
+		"firmware\n");
+	return -1;
+}
+
 int mtd_index_from_path(const char *path)
 {
 	const char *b = strrchr(path, '/');
