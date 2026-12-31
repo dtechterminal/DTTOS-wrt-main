@@ -1,0 +1,74 @@
+From 3bfce64c08018582932309ffb7e6fb6168742392 Mon Sep 17 00:00:00 2001
+From: Ankur Pandey <ankurpandeyvns@gmail.com>
+Date: Thu, 31 Dec 2026 10:51:58 +0530
+Subject: [PATCH 83/83] rpcd: tell when a session ends
+
+Whoever keeps something open for a session, such as an event stream of the
+web server, does not hear of a sign-out, and the stream goes on. The object
+session now notifies "destroy" to its subscribers, without the session id,
+which is as good as a password.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ package/system/rpcd/Makefile                  |  2 +-
+ ...120-session-tell-when-a-session-ends.patch | 35 +++++++++++++++++++
+ 2 files changed, 36 insertions(+), 1 deletion(-)
+ create mode 100644 package/system/rpcd/patches/120-session-tell-when-a-session-ends.patch
+
+diff --git a/package/system/rpcd/Makefile b/package/system/rpcd/Makefile
+index 03df492..f245198 100644
+--- a/package/system/rpcd/Makefile
++++ b/package/system/rpcd/Makefile
+@@ -8,7 +8,7 @@
+ include $(TOPDIR)/rules.mk
+ 
+ PKG_NAME:=rpcd
+-PKG_RELEASE:=3
++PKG_RELEASE:=4
+ 
+ PKG_SOURCE_PROTO:=git
+ PKG_SOURCE_URL=$(PROJECT_GIT)/project/rpcd.git
+diff --git a/package/system/rpcd/patches/120-session-tell-when-a-session-ends.patch b/package/system/rpcd/patches/120-session-tell-when-a-session-ends.patch
+new file mode 100644
+index 0000000..98ceb0a
+--- /dev/null
++++ b/package/system/rpcd/patches/120-session-tell-when-a-session-ends.patch
+@@ -0,0 +1,35 @@
++--- a/session.c
+++++ b/session.c
++@@ -36,6 +36,8 @@
++ 
++ static struct avl_tree sessions;
++ static struct blob_buf buf;
+++static struct ubus_context *session_ctx;
+++static struct ubus_object *session_obj;
++ 
++ static LIST_HEAD(create_callbacks);
++ static LIST_HEAD(destroy_callbacks);
++@@ -293,6 +295,13 @@
++ 	list_for_each_entry(cb, &destroy_callbacks, list)
++ 		cb->cb(ses, cb->priv);
++ 
+++	/* Signed out or expired: whoever keeps something open for a session looks
+++	 * again. Never which one: the id is as good as a password. */
+++	if (session_obj && session_obj->has_subscribers) {
+++		blob_buf_init(&buf, 0);
+++		ubus_notify(session_ctx, session_obj, "destroy", buf.head, -1);
+++	}
+++
++ 	uloop_timeout_cancel(&ses->t);
++ 
++ 	avl_for_each_element_safe(&ses->acls, acl_scope, avl, nacl_scope) {
++@@ -1410,6 +1419,9 @@
++ 		avl_insert(&sessions, &ses->avl);
++ 	}
++ 
+++	session_ctx = ctx;
+++	session_obj = &obj;
+++
++ 	return ubus_add_object(ctx, &obj);
++ }
++ 
+-- 
+2.56.1
+
