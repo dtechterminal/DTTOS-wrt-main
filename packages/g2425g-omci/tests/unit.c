@@ -1029,6 +1029,95 @@ static void test_veip_service(struct omci_ctx *ctx)
 	free(json);
 }
 
+/* one ANI bridge port on BRIDGE: mapper ID -> GEM GEM, its VLAN filter lists VID
+ * with forward operation OP */
+static void ani_port(struct omci_ctx *ctx, uint8_t bridge, uint8_t id, uint16_t gem, uint16_t vid, uint8_t op)
+{
+	uint8_t c[32];
+
+	req(ctx, MT_CREATE, true, 268, id, (uint8_t[]){ gem >> 8, gem & 0xff, 0x80, 0x01, 3, 0x80, 0x01 }, 7);
+	req(ctx, MT_CREATE, true, 266, id, (uint8_t[]){ 0, id, 5, 0, id, 0, 0, 0, 1 }, 9);
+	memset(c, 0xff, 18);
+	req(ctx, MT_CREATE, true, 130, id, c, 18);
+	memset(c, 0, sizeof(c));
+	c[0] = 0x7f; c[1] = 0x80;
+	for (int i = 0; i < 8; i++)
+		put16(c + 2 + 2 * i, id);
+	req(ctx, MT_SET, true, 130, id, c, 18);
+	req(ctx, MT_CREATE, true, 47, id, (uint8_t[]){ 0, bridge, id, 3, 0, id, 0, 0, 0, 1 }, 10);
+	memset(c, 0, sizeof(c));
+	put16(c, vid);
+	c[24] = op;
+	c[25] = 1;
+	req(ctx, MT_CREATE, true, 84, id, c, 26);
+}
+
+static char *dp_text(struct omci_ctx *ctx)
+{
+	char *json = NULL;
+	size_t len = 0;
+	struct dp *dp = dp_build(ctx);
+	FILE *m = open_memstream(&json, &len);
+
+	dp_json(dp, m);
+	fclose(m);
+	dp_free(dp);
+	return json;
+}
+
+/*
+ * g2425g-openwrt#191 (Airtel): VLAN 100 has a rule on the UNI, the voice VLAN
+ * 660 only a GEM port with a VLAN filter. Numbers as in the report.
+ */
+static void test_ani_only_vlan(struct omci_ctx *ctx)
+{
+	static const char v660[] = "{\"router_vid\":660,\"double_tagged\":false,\"action\":\"transparent\",\"network_vid\":660,"
+		"\"pcp\":\"copy\",\"gem_by_pcp\":[3983,3983,3983,3983,3983,3983,3983,3983]}";
+	uint8_t rule[16];
+	char *json;
+
+	for (int k = 0; k < 6; k++) {
+		/* 0: as reported, 1: voice port on a bridge of its own, 2: another
+		 * forward operation, 3: a rule drops 660, 4: a rule translates to
+		 * 660, 5: the default rule passes tagged frames */
+		setup(ctx, 1);
+		ctx->cfg.wan2_vlan = 4052;
+		req(ctx, MT_SET, true, 262, 0x8001, (uint8_t[]){ 0x80, 0, 0x02, 0x06 }, 4);
+		req(ctx, MT_CREATE, true, 45, 1, (uint8_t[]){ 0, 0, 0, 0x80, 0, 0x14, 0, 2, 0, 0x0f }, 10);
+		req(ctx, MT_CREATE, true, 45, 2, (uint8_t[]){ 0, 0, 0, 0x80, 0, 0x14, 0, 2, 0, 0x0f }, 10);
+		req(ctx, MT_CREATE, true, 47, 0x0101, (uint8_t[]){ 0, 1, 1, 1, 1, 1, 0, 0, 0, 1 }, 10);
+		req(ctx, MT_CREATE, true, 171, 0x0101, (uint8_t[]){ 2, 1, 1 }, 3);
+		default_drops(ctx, 0x0101);
+		/* the voice port first: the order must not matter */
+		ani_port(ctx, k == 1 ? 2 : 1, 3, 3983, 660, k == 2 ? 0x05 : 0x10);
+		ani_port(ctx, 1, 2, 3984, 100, 0x10);
+		if (k == 4)
+			ev_rule(rule, 15, 0, 8, 100, 1, 15, 0, 8, 660, 2);
+		else
+			ev_rule(rule, 15, 0, 8, 100, 1, 15, 0, 8, 100, 2);
+		set_rule_on(ctx, 0x0101, rule);
+		if (k == 3) {
+			ev_rule(rule, 15, 0, 8, 660, 3, 15, 0, 15, 0, 0);
+			set_rule_on(ctx, 0x0101, rule);
+		}
+		if (k == 5) {
+			ev_rule(rule, 15, 4096, 14, 4096, 0, 15, 0, 15, 0, 0);
+			set_rule_on(ctx, 0x0101, rule);
+		}
+		json = dp_text(ctx);
+		OK((strstr(json, v660) != NULL) == (k < 2), "#191: VLAN 660 %s (case %d)", k < 2 ? "goes out on its own GEM port" : "is left as the OLT's rules have it", k);
+		OK(strstr(json, "{\"name\":\"internet\",\"vid\":100,\"device\":\"pon0.100\"") != NULL, "#191: the Internet stays on VLAN 100 (case %d)", k);
+		if (k < 2)
+			OK(strstr(json, "{\"router_vid\":100,\"double_tagged\":false,\"action\":\"translate\",\"network_vid\":100,"
+				"\"pcp\":\"copy\",\"gem_by_pcp\":[3984,3984,3984,3984,3984,3984,3984,3984]}") != NULL &&
+			   strstr(json, "\"router_vid\":\"any\",\"double_tagged\":false,\"action\":\"drop\"") != NULL,
+			   "#191: VLAN 100 and the default drop are as before (case %d)", k);
+		OK(strstr(json, "\"vid\":4052,\"device\":\"pon0.4052\",\"proto\":\"dhcp\",\"service\":\"VOIP\",\"omci\":false") != NULL || k == 5,
+		   "#191: no other VLAN is let through (case %d)", k);
+		free(json);
+	}
+}
+
 /* system() is wrapped; the identity test needs a real mkdir -p */
 int __real_system(const char *c);
 int __real_system_helper(const char *c)
@@ -1183,6 +1272,7 @@ int main(int argc, char **argv)
 	test_alarms(&ctx);
 	test_provisioning(&ctx, tmp);
 	test_veip_service(&ctx);
+	test_ani_only_vlan(&ctx);
 	omci_free(&ctx);
 	test_rh821gwv_mib();
 	test_identity(&ctx, tmp);

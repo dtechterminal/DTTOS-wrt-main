@@ -338,6 +338,48 @@ static int filter_vid(struct omci_ctx *ctx, const struct dp *dp)
 	return vid >= 0 && vid_passes(dp, (uint16_t)vid) ? vid : -1;
 }
 
+/*
+ * VLANs the OLT names only on the ANI side. The Extended VLAN rules are the
+ * UNI's: what a device on the LAN port may send. A service that starts in the
+ * ONU itself (the phone, on its own VLAN) needs no rule there; the OLT only
+ * lists its VLAN in the VLAN filter of a GEM port's bridge port. The router
+ * sends that service through pon0 as well, so without this the UNI's default
+ * drop rule took every frame of it (g2425g-openwrt#191: Airtel, voice on VLAN
+ * 660 with a GEM port of its own).
+ *
+ * Only VIDs nothing else decides about: not one a rule names, not one a rule
+ * translates to (the reverse direction would then find two), and none at all
+ * when the default rule passes tagged frames. Only forward operation 0x10,
+ * the one seen on real lines: tagged frames pass when their VID is listed.
+ */
+static void add_ani_vlans(struct omci_ctx *ctx, struct dp *dp)
+{
+	for (struct me *m = ctx->head; m; m = m->next) {
+		if (m->cls != 47 || (me_uint(m, 2) != 3 && me_uint(m, 2) != 5))
+			continue;
+		struct me *f = me_find(ctx, 84, m->id);
+
+		if (!f || me_uint(f, 1) != 0x10)
+			continue;
+		unsigned n = (unsigned)me_uint(f, 2);
+
+		for (unsigned i = 0; i < n && i < 12; i++) {
+			uint16_t vid = be16(me_attr(f, 0) + 2 * i) & 0x0fff, g[8];
+			bool taken = vid < 1 || vid > 4094 || vlan_for(dp, vid) || vid_passes(dp, vid), any = false;
+
+			for (unsigned k = 0; k < dp->nvl; k++)
+				taken |= dp->vl[k].action != G2425G_VLAN_DROP && dp->vl[k].net_vid == vid;
+			if (taken)
+				continue;
+			gem_by_pcp(ctx, (uint16_t)me_uint(m, 0), 0, vid, g);
+			for (int k = 0; k < 8; k++)
+				any |= g[k] != 0;
+			if (any)
+				add_vlan(dp, vid, vid, G2425G_VLAN_TRANSPARENT, G2425G_PCP_COPY, 0, 0, g);
+		}
+	}
+}
+
 static void build_mcast(struct omci_ctx *ctx, struct dp *dp, struct me *bp)
 {
 	for (struct me *m = ctx->head; m; m = m->next) {
@@ -486,6 +528,9 @@ struct dp *dp_build(struct omci_ctx *ctx)
 		/* a hint for the setup page only: the WAN stays as the owner set it */
 		dp->inet_filter = filter_vid(ctx, dp);
 	}
+	/* after the Internet VLAN is known: these never decide which one it is */
+	if (bp)
+		add_ani_vlans(ctx, dp);
 	dp->wan2_vid = ctx->cfg.wan2_vlan;
 	dp->wan2_omci = dp->wan2_vid > 0 && vid_passes(dp, (uint16_t)dp->wan2_vid);
 	/* downstream multicast: the multicast operations profile's downstream
