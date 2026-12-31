@@ -1,0 +1,246 @@
+#!/bin/sh
+# G-2425G: keep the system log on the flash, in the stock firmware's 12 MB
+# "log" partition, so that it outlives a restart and a power cut.
+#
+# The partition holds stock's UBI volume "logs" (UBIFS). It is used as it is
+# and never formatted here: stock mounts it again after a way back. On the
+# volume:
+#   openwrt/               ours: messages (now), messages.<n>.gz (older ones),
+#                          crash-*.gz and console-*.gz (from pstore)
+#   configs_key_data_bak/  stock's own backup of its config partition, with
+#                          this unit's WiFi and laser calibration. Stock
+#                          restores from it. Never touched.
+#   everything else        stock's logs: deleted before the first write, and
+#                          again if stock ran in between
+#
+# Nothing here runs before the boot is marked healthy, or given up: a build
+# that falls back to stock leaves stock's logs alone, and logd keeps the
+# messages in memory until then.
+#
+# logread -f writes to the file without a sync per line (logread -F syncs
+# each one, which wears the flash), so a power cut loses about the last 30 s.
+# The kernel's last words before a crash come from pstore instead.
+#
+#   run            the service (/etc/init.d/g2425g-logs)
+#   list           kind, name, bytes, time (seconds) of every file, by TABs
+#   show <name>    one of them as text
+#   read <days>    the messages of the last days as text, the newest 8 MB
+#   before         the last 300 lines before the router last started
+#
+# system.@system[0].keep_logs='0' turns it off. /etc/g2425g-logs-clear asks for
+# our own files to be deleted too: 97-g2425g-logs, after a factory reset.
+
+MNT=${LOGS_MNT:-/var/log/saved}
+PROC_MTD=${LOGS_PROC_MTD:-/proc/mtd}
+SYS=${LOGS_SYS:-/sys/class}
+PSTORE=${LOGS_PSTORE:-/sys/fs/pstore}
+TMP=${LOGS_TMP:-/tmp}
+CLEAR=${LOGS_CLEAR:-/etc/g2425g-logs-clear}
+PART=log
+VOL=logs
+STOCK_BACKUP=configs_key_data_bak
+DIR=$MNT/openwrt
+CUR=$DIR/messages
+FILE_MAX=${LOGS_FILE_MAX:-1048576}	# start a new file
+KEEP_MAX=${LOGS_KEEP_MAX:-3145728}	# all messages.<n>.gz together
+CRASH_KEEP=16
+CONSOLE_KEEP=8
+READ_FILES=7				# 8 files of FILE_MAX: 8 MB
+STARTED='g2425g-logs: the router started'
+
+say() { logger -t g2425g-logs "$*"; }
+
+ubi_of() {
+	local d
+
+	for d in "$SYS"/ubi/ubi*; do
+		[ "$(cat "$d/mtd_num" 2>/dev/null)" = "$1" ] && { echo "${d##*/}"; return 0; }
+	done
+	return 1
+}
+
+# the UBI device with the volume "logs" on the log partition
+find_dev() {
+	local mtd dev v
+
+	mtd=$(sed -n "s/^mtd\([0-9]*\): .* \"$PART\"\$/\1/p" "$PROC_MTD" | head -n 1)
+	[ -n "$mtd" ] || { say "no $PART partition, the log stays in memory"; return 1; }
+	# MTD_WRITEABLE
+	[ $(($(cat "$SYS/mtd/mtd$mtd/flags" 2>/dev/null || echo 0) & 0x400)) -ne 0 ] ||
+		{ say "the $PART partition is read-only, the log stays in memory"; return 1; }
+	dev=$(ubi_of "$mtd") || {
+		ubiattach -m "$mtd" >/dev/null 2>&1
+		dev=$(ubi_of "$mtd") || { say "the $PART partition can't be attached, the log stays in memory"; return 1; }
+	}
+	for v in "$SYS"/ubi/"${dev}"_*; do
+		[ "$(cat "$v/name" 2>/dev/null)" = "$VOL" ] && { echo "$dev"; return 0; }
+	done
+	# blank flash only: with any other volume there, it isn't ours to change
+	[ "$(cat "$SYS/ubi/$dev/volumes_count" 2>/dev/null)" = 0 ] &&
+		ubimkvol "/dev/$dev" -N "$VOL" -m >/dev/null 2>&1 && { echo "$dev"; return 0; }
+	say "no volume $VOL on the $PART partition, the log stays in memory"
+	return 1
+}
+
+mounted() { grep -q " $MNT ubifs rw" "${LOGS_MOUNTS:-/proc/mounts}"; }
+
+open_store() {
+	local dev f n=0
+
+	mounted || {
+		dev=$(find_dev) || return 1
+		mkdir -p "$MNT"
+		mount -t ubifs -o noatime "$dev:$VOL" "$MNT" && mounted ||
+			{ say "the volume $VOL can't be mounted, the log stays in memory"; return 1; }
+	}
+	for f in "$MNT"/* "$MNT"/.[!.]*; do
+		[ -e "$f" ] || [ -L "$f" ] || continue
+		case "${f##*/}" in
+			openwrt|"$STOCK_BACKUP") ;;
+			*) rm -rf "$f" && n=$((n + 1)) ;;
+		esac
+	done
+	[ "$n" = 0 ] || say "deleted the stock firmware's logs ($n files and folders)"
+	if [ -e "$CLEAR" ]; then
+		rm -rf "$DIR"
+		sync
+		rm -f "$CLEAR"
+	fi
+	mkdir -p "$DIR" && chmod 700 "$DIR" && touch "$CUR"
+}
+
+# keep_newest <n> <files, newest first>
+keep_newest() {
+	local n=$1 f
+
+	shift
+	for f; do
+		[ "$n" -gt 0 ] && n=$((n - 1)) || rm -f "$f"
+	done
+}
+
+# The records stay in pstore (81_g2425g_ppe_latch reads them) and come back
+# after every warm restart, so a checksum in the name tells known ones.
+save_pstore() {
+	local f sum kind old
+
+	for f in "$PSTORE"/dmesg-ramoops-* "$PSTORE"/console-ramoops-*; do
+		[ -s "$f" ] || continue
+		case "${f##*/}" in dmesg*) kind=crash ;; *) kind=console ;; esac
+		sum=$(md5sum < "$f" | cut -c1-8)
+		for old in "$DIR/$kind"-*-"$sum.gz"; do [ -e "$old" ] && continue 2; done
+		old=$DIR/$kind-$(date -r "$f" +%Y%m%d-%H%M%S)-$sum.gz
+		gzip -c < "$f" > "$DIR/.new" && touch -r "$f" "$DIR/.new" && mv "$DIR/.new" "$old"
+	done
+	# by the time in the name; ours have no blanks in them
+	keep_newest $CRASH_KEEP $(ls -r "$DIR"/crash-*.gz 2>/dev/null)
+	keep_newest $CONSOLE_KEEP $(ls -r "$DIR"/console-*.gz 2>/dev/null)
+}
+
+turn_over() {
+	local n last sum=0 f
+
+	n=$(wc -c < "$CUR") && [ "$n" -gt "$FILE_MAX" ] || return 0
+	last=$(ls -r "$DIR"/messages.*.gz 2>/dev/null | head -n 1)
+	last=${last##*/messages.}; last=${last%.gz}
+	last=$(printf %s "$last" | sed 's/^0*//')
+	head -c "$n" "$CUR" | gzip -c > "$DIR/.new" &&
+		mv "$DIR/.new" "$DIR/messages.$(printf %06d $((${last:-0} + 1))).gz" || { rm -f "$DIR/.new"; : > "$CUR"; return 0; }
+	# logread appends, so it goes on in the emptied file; what it wrote meanwhile stays
+	tail -c +$((n + 1)) "$CUR" > "$TMP/g2425g-logs.rest"
+	: > "$CUR"
+	cat "$TMP/g2425g-logs.rest" >> "$CUR"
+	rm -f "$TMP/g2425g-logs.rest"
+	# the newest always stays
+	for f in $(ls -r "$DIR"/messages.*.gz); do
+		[ "$sum" = 0 ] || [ $((sum + $(wc -c < "$f"))) -le "$KEEP_MAX" ] || { rm -f "$f"; continue; }
+		sum=$((sum + $(wc -c < "$f")))
+	done
+}
+
+run() {
+	local reader= pause= boot=$TMP/g2425g-logs-boot
+
+	[ "$(uci -q get system.@system[0].keep_logs)" = 0 ] && { say "off (system.@system[0].keep_logs)"; return 0; }
+	# written by /etc/init.d/g2425g-bootcount
+	until [ -e "$TMP/g2425g-boot-healthy" ] || [ -e "$TMP/g2425g-bootcount-gave-up" ]; do sleep 5; done
+	open_store || return 0
+
+	trap 'kill $reader $pause 2>/dev/null; wait $reader; sync; umount "$MNT" 2>/dev/null; exit 0' TERM INT
+	rm -f "$DIR/.new"
+	if [ -e "$boot" ]; then
+		logread -f >> "$CUR" &
+		reader=$!
+	else
+		save_pstore
+		turn_over
+		# all that logd kept since the start comes first
+		echo "$(date '+%a %b %e %H:%M:%S %Y') user.notice $STARTED $(cut -d. -f1 /proc/uptime) s ago" >> "$CUR"
+		logread -l 100000 -f >> "$CUR" &
+		reader=$!
+		: > "$boot"
+		say "keeping the log on the $PART partition"
+	fi
+	while kill -0 $reader 2>/dev/null; do
+		sleep "${LOGS_EVERY:-300}" &
+		pause=$!
+		wait $pause
+		turn_over
+	done
+	return 1
+}
+
+list() {
+	local f kind
+
+	for f in "$CUR" "$DIR"/messages.*.gz "$DIR"/crash-*.gz "$DIR"/console-*.gz; do
+		[ -e "$f" ] || continue
+		kind=${f##*/}
+		printf '%s\t%s\t%s\t%s\n' "${kind%%[-.]*}" "${f##*/}" "$(wc -c < "$f")" "$(date -r "$f" +%s)"
+	done
+}
+
+show() {
+	case "$1" in
+		messages) cat "$CUR" ;;
+		*/*) return 1 ;;
+		messages.*.gz|crash-*.gz|console-*.gz) gzip -dc "$DIR/$1" ;;
+		*) return 1 ;;
+	esac
+}
+
+read_days() {
+	local since f files= n=0
+
+	case "$1" in ''|*[!0-9]*) return 1 ;; esac
+	[ -e "$CUR" ] || return 1
+	since=$(($(date +%s) - $1 * 86400))
+	for f in $(ls -r "$DIR"/messages.*.gz 2>/dev/null); do
+		[ $n -lt $READ_FILES ] && [ "$(date -r "$f" +%s)" -ge $since ] || break
+		files="$f $files"
+		n=$((n + 1))
+	done
+	for f in $files; do gzip -dc "$f"; done
+	cat "$CUR"
+}
+
+before() {
+	local last
+
+	[ -e "$CUR" ] || return 1
+	last=$(ls -r "$DIR"/messages.*.gz 2>/dev/null | head -n 1)
+	{ [ -z "$last" ] || gzip -dc "$last"; cat "$CUR"; } |
+		awk -v mark="$STARTED" -v max=300 '
+			index($0, mark) { n = i; for (k in r) out[k] = r[k]; seen = 1 }
+			{ r[i++ % max] = $0 }
+			END { if (seen) for (k = (n > max ? n - max : 0); k < n; k++) print out[k % max] }'
+}
+
+case "$1" in
+	run) run ;;
+	list) list ;;
+	show) show "$2" ;;
+	read) read_days "$2" ;;
+	before) before ;;
+	*) echo "usage: g2425g-logs run|list|show <name>|read <days>|before" >&2; exit 1 ;;
+esac
