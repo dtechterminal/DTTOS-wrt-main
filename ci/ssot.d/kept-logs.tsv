@@ -1,0 +1,5 @@
+# topic kept-logs: the system log on the flash. /usr/sbin/g2425g-logs is the home
+# of its folder, file names, limits and of what it leaves alone on the volume;
+# the web UI and the issue report ask it (list, show, read, before).
+/var/log/saved	folder of the kept logs: g2425g-logs MNT (ask g2425g-logs list|show|read)	configs/files/usr/sbin/g2425g-logs	-	cat /var/log/saved/openwrt/messages
+configs_key_data_bak	stock's config backup on the log volume, never touched: g2425g-logs STOCK_BACKUP	configs/files/usr/sbin/g2425g-logs|tools/test/kept-logs/test.sh	-	rm -rf /logs/configs_key_data_bak

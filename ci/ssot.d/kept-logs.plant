@@ -1,0 +1,2 @@
+tail /var/log/saved/openwrt/messages
+cp -a $MNT/configs_key_data_bak /tmp

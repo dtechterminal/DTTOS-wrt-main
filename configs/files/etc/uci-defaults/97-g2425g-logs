@@ -1,0 +1,9 @@
+#!/bin/sh
+# G-2425G: the logs that /usr/sbin/g2425g-logs keeps on the flash don't survive
+# a factory reset. The marker is kept over sysupgrades with the settings, so
+# without it the settings are new: ask for the older logs to be deleted.
+[ "$(uci -q get system.@system[0].g2425g_logs)" = 1 ] && exit 0
+: > /etc/g2425g-logs-clear
+uci set system.@system[0].g2425g_logs='1'
+uci commit system
+exit 0
