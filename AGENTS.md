@@ -53,6 +53,7 @@ there. Do not type it out a second time.
 | System log on the flash: the folder, file names and limits on stock's `log` partition, and what is left alone there (stock's config backup) | `configs/files/usr/sbin/g2425g-logs` | `g2425g-logs list`, `show`, `read`, `before` (the web UI's Logs page and the issue report). Guard: `ci/ssot.d/kept-logs.tsv` |
 | Room for apps on the flash: stock's `data` partition, the folders that go there, the list of apps to put back | `configs/files/usr/sbin/g2425g-apps` | `g2425g-apps status`, `list`; sysupgrade's hook `lib/upgrade/g2425g-apps.sh`. Guard: `ci/ssot.d/apps-storage.tsv` |
 | Attaching stock's own UBI volumes (`log`, `data`) without formatting them | `configs/files/lib/g2425g/stock-volume.sh` | `g2425g-logs` and `g2425g-apps` source it |
+| WiFi default network (name, password from the label's serial) and what the WLAN and WPS buttons do | `configs/files/lib/g2425g/wifi.sh` | uci-defaults 99, hotplug `20-g2425g-wifi`, `rc.button/rfkill` and `rc.wps/40-wps_ap` source it. Test: `tools/test/wifi-buttons` |
 | Release: repo slug, tag format, asset names, notes heading, tools list | `ci/build.sh` and `voice-addon.sh` (on the router: `cortex-update.settings.repo`) | checked by `ci/ssot.d/release.*` and `ci/build.sh lint` |
 | SSH key exchange the image's dropbear must offer (post-quantum ML-KEM768 and sntrup761 hybrids, Curve25519 and DH group14 fallbacks) | `ci/build.sh` `SSH_KEX` | `configs/g2425g-test.diffconfig` selects each `CONFIG_DROPBEAR_*` symbol. `ci/build.sh` checks it in lint (diffconfig), prepare (`.config` after defconfig) and the image check (strings of the built `/usr/sbin/dropbear`). Guard: `ci/ssot.d/ssh.tsv` |
 | Release signature: format v1 header, size limit, algorithms (Ed25519 + ML-DSA-65), owner key directory, the luci-cortex keys path, the OpenSSL 3.5 container | `tools/release/lib.sh` (asset name `SIG_ASSET` in `ci/build.sh`) | `tools/release/*.sh` source it; `ci/build.sh lint` checks it against luci-cortex `update.uc` and `cortex-sigverify.c`; guarded by `ci/ssot.d/release.*` |
@@ -111,7 +112,7 @@ change to one copy must be made to every copy, and tested on a router**:
   `tools/flash/mkfixture.py` (`ci/ssot.d/release.sh` checks the copies).
 - The `ri` factory record and its readers, and the `/proc/mtd` helper:
   `gpon-onu`, `omci` `identity.c`, `ims-identity.uc`, `cwmp-dm.uc`, and
-  luci-cortex `cortex-hw.uc`.
+  luci-cortex `cortex-hw.uc`, and `configs/files/lib/g2425g/wifi.sh`.
 - ONU serial, PLOAM, LOID, hardware version and TR-069 OUI formats, and the identity
   checksum: `onu-identity.c`, omci `identity.c`, `g2425g-fibre.*`,
   `g2425g-gpon-onu.sh`, cwmp.uc `onu_override()`, and luci-cortex

@@ -1,0 +1,11 @@
+#!/bin/sh
+# A radio that shows up after the first-boot settings ran gets its default
+# network from 10-wifi-detect, switched off. On a router that started with
+# WiFi on by default, name it and switch it on too.
+[ "$ACTION" = add ] || exit 0
+. /lib/g2425g/wifi.sh
+[ "$(uci -q get "$WIFI_NEW")" = 1 ] || exit 0
+wifi_apply_defaults || exit 0
+uci commit wireless
+ubus -t 5 call network reload >/dev/null 2>&1
+exit 0

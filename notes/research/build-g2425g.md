@@ -35,7 +35,7 @@ Outside the OpenWrt tree (test settings, not in the branch):
     - LAN static 192.168.1.254/24 with no gateway, DNS or ip6assign.
     - `dhcp.lan.ignore=1`, with dhcpv6/ra/ndp disabled. odhcpd is disabled.
     - Dropbear `RootLogin=on`, `PasswordAuth=off`, `RootPasswordAuth=off`. Only key login works; the root password is empty, so the UART console is the fallback.
-    - It runs `wifi config`, then sets `disabled=1` on every wifi-device and wifi-iface. No SSID is broadcast. Any radio added later by hotplug gets the stock default iface `disabled=1`.
+    - dev images: it runs `wifi config`, then sets `disabled=1` on every wifi-device and wifi-iface; no SSID is broadcast. Release images: the default network is on, `DTTOS-<last 4 of the LAN MAC>`, WPA2, password = the serial number on the label (`lib/g2425g/wifi.sh`).
     - It appends "G-2425G slot-B test boot — reboot returns to stock" to /etc/banner and copies it to /etc/motd.
   - `etc/dropbear/authorized_keys` is a copy of `~/.ssh/id_ed25519.pub` (public key only, mode 0600, dir 0700). It is byte-identical in the built rootfs **[V]**.
 - In failsafe mode OpenWrt still uses 192.168.1.1, which is the UDM's address. Don't trigger failsafe while the box is on the home LAN.

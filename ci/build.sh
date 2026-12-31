@@ -516,7 +516,7 @@ check_rootfs() {
 	tmp=$(mktemp -d)
 	tar -xOf "$sup" "sysupgrade-$profile/root" > "$tmp/root"
 	"$OPENWRT_DIR/staging_dir/host/bin/unsquashfs4" -no-progress -d "$tmp/r" "$tmp/root" \
-		etc/dropbear etc/uci-defaults etc/g2425g-release lib/preinit lib/g2425g/wifi-cal.sh usr/share/rpcd usr/libexec/g2425g-voice sbin/g2425g-deadman sbin/mtd usr/sbin \
+		etc/dropbear etc/uci-defaults etc/g2425g-release lib/preinit lib/g2425g etc/rc.button etc/rc.wps usr/share/rpcd usr/libexec/g2425g-voice sbin/g2425g-deadman sbin/mtd usr/sbin \
 		etc/apk/repositories.d lib/libustream-ssl.so usr/lib/libssl.so.3 usr/lib/libcrypto.so.3 'usr/lib/libcurl.so*' \
 		lib/apk/db/installed >/dev/null
 	if [ "$FLAVOUR" = release ]; then
@@ -532,7 +532,9 @@ check_rootfs() {
 	if [ -z "$DEVICE_DIR" ]; then
 		want="$want etc/uci-defaults/99-g2425g-slotb-test lib/preinit/15_early_ssh sbin/g2425g-deadman
 			usr/sbin/g2425g-bootflag usr/share/rpcd/ucode/g2425g-slot.uc usr/share/rpcd/acl.d/g2425g-slot.json
-			lib/preinit/82_g2425g_wifi_cal lib/g2425g/wifi-cal.sh usr/libexec/g2425g-voice/run"
+			lib/preinit/82_g2425g_wifi_cal lib/g2425g/wifi-cal.sh usr/libexec/g2425g-voice/run
+			lib/g2425g/wifi.sh etc/rc.button/rfkill etc/rc.button/reset etc/rc.button/lights_toggle
+			etc/rc.button/wps etc/rc.wps/40-wps_ap"
 	else
 		check_device_rootfs "$tmp/root"
 	fi
@@ -1243,6 +1245,11 @@ line to paste into the stock shell (it can also run it over SSH for you).
 
 After the reboot open https://192.168.1.254/, set a password, and click
 **Keep OpenWrt**.
+
+WiFi is on after a new install or a factory reset. The name starts with \`DTTOS-\`
+and the password is the serial number on the router's label (like
+\`ALCL0123ABCD\`, in capitals, no spaces). Change both in the setup. If the
+serial can't be read, WiFi stays off. An update never changes your WiFi settings.
 
 ## Manual install
 

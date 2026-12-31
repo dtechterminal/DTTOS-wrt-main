@@ -1,0 +1,29 @@
+#!/bin/sh
+# The RESET button: under 5 seconds restarts the router, 5 seconds or more
+# erases all settings. The power LED blinks from 5 seconds on. OpenWrt's own
+# script does nothing between 1 and 5 seconds.
+. /lib/functions.sh
+
+OVERLAY="$(grep ' /overlay ' /proc/mounts)"
+
+case "$ACTION" in
+pressed)
+	[ -z "$OVERLAY" ] && exit 0
+	exit 5
+	;;
+timeout)
+	. /etc/diag.sh
+	set_state failsafe
+	;;
+released)
+	if [ "${SEEN:-0}" -lt 5 ]; then
+		echo "REBOOT" > /dev/console
+		sync
+		reboot
+	elif [ -n "$OVERLAY" ]; then
+		echo "FACTORY RESET" > /dev/console
+		factoryreset -y && reboot &
+	fi
+	;;
+esac
+exit 0

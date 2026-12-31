@@ -1,0 +1,44 @@
+From e55859f86a5cce50239f4365fb70b6a63174b356 Mon Sep 17 00:00:00 2001
+From: Ankur Pandey <ankurpandeyvns@gmail.com>
+Date: Thu, 31 Dec 2026 23:32:13 +0530
+Subject: [PATCH] econet: nokia g-2425g: poll the reset button
+
+The reset button was the only one on an interrupt. No press of it was ever
+seen on a router. The other three buttons are polled every 100 ms already,
+so let the same driver read this one too.
+---
+ target/linux/econet/dts/en7528_nokia_g-2425g.dts | 15 +++++++--------
+ 1 file changed, 7 insertions(+), 8 deletions(-)
+
+diff --git a/target/linux/econet/dts/en7528_nokia_g-2425g.dts b/target/linux/econet/dts/en7528_nokia_g-2425g.dts
+index dba6fa5a..f251b8f3 100644
+--- a/target/linux/econet/dts/en7528_nokia_g-2425g.dts
++++ b/target/linux/econet/dts/en7528_nokia_g-2425g.dts
+@@ -188,20 +188,19 @@
+ 		enable-active-high;
+ 	};
+ 
+-	keys {
+-		compatible = "gpio-keys";
++	/*
++	 * Only GPIO0-GPIO15 can raise an interrupt. Reset is GPIO0, but its
++	 * interrupt was never seen to fire, so poll it with the others.
++	 */
++	keys-polled {
++		compatible = "gpio-keys-polled";
++		poll-interval = <100>;
+ 
+ 		key-reset {
+ 			label = "reset";
+ 			gpios = <&pinctrl 0 GPIO_ACTIVE_LOW>;
+ 			linux,code = <KEY_RESTART>;
+ 		};
+-	};
+-
+-	/* only GPIO0-GPIO15 can raise an interrupt, poll the rest */
+-	keys-polled {
+-		compatible = "gpio-keys-polled";
+-		poll-interval = <100>;
+ 
+ 		key-wps {
+ 			label = "wps";
