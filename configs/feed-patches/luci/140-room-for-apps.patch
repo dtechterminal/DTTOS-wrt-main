@@ -1,0 +1,20 @@
+Subject: luci-app-package-manager: the free space of the place packages go to
+
+The bar on the Software page showed the overlay. Where the flash has room for
+apps of its own (/usr/sbin/g2425g-apps), packages go there.
+
+diff --git a/applications/luci-app-package-manager/htdocs/luci-static/resources/view/package-manager.js b/applications/luci-app-package-manager/htdocs/luci-static/resources/view/package-manager.js
+index 9077b5c..927d200 100644
+--- a/applications/luci-app-package-manager/htdocs/luci-static/resources/view/package-manager.js
++++ b/applications/luci-app-package-manager/htdocs/luci-static/resources/view/package-manager.js
+@@ -1198,7 +1198,9 @@ function updateLists(data)
+ 
+ 	return (data ? Promise.resolve(data) : downloadLists()).then(function(data) {
+ 		const pg = document.querySelector('.cbi-progressbar');
+-		const mount = L.toArray(data[0].filter(function(m) { return m.mount === '/' || m.mount === '/overlay' }))
++		/* packages go to /usr: a file system of its own where the flash has room for apps (g2425g-apps) */
++		const mount = data[0].filter(function(m) { return m.device === 'g2425g-apps' && m.mount === '/usr' })[0] ||
++			L.toArray(data[0].filter(function(m) { return m.mount === '/' || m.mount === '/overlay' }))
+ 				.sort(function(a, b) { return a.mount > b.mount })[0] || { size: 0, free: 0 };
+ 
+ 		pg.firstElementChild.style.width = Math.floor(mount.size ? (100 / mount.size) * (mount.size - mount.free) : 100) + '%';

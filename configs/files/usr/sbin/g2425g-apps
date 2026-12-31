@@ -1,0 +1,198 @@
+#!/bin/sh
+# G-2425G: room for apps (apk) on the stock firmware's 110 MB "data"
+# partition; the writable part of OpenWrt's own is about 8 MB.
+#
+# The partition holds stock's UBI volume "datas" (UBIFS), used as it is, in the
+# folder openwrt/. Early in the boot it goes over /usr, /www and /opt, where
+# packages put nearly all of their files. Everything else stays where it was:
+# the settings and init scripts (/etc), apk's database and kernel modules
+# (/lib), the fibre identity, the PPE and boot-slot records. So without the
+# partition the router starts as before, only the apps are missing.
+#
+#   mount    /etc/init.d/g2425g-apps, before all other services
+#   settle   the same, as a service: once the boot is healthy, puts back apps
+#            that a firmware update or a lost partition took away, then ends
+#   list     the apps added to the firmware, one per line
+#   status   "<state>\t<free KB>\t<total KB>\t<waiting to be put back>"
+#
+# One id is on both sides: $ID_ROOT on the root's volume (outside of the
+# overlay, so a sysupgrade or a factory reset always takes it away) and
+# openwrt/id. When they differ, the files here belong to another system: an
+# older firmware's would hide the new one's. They are deleted.
+#
+# $LIST holds the apps to put back. sysupgrade writes it into the backup of the
+# settings (/lib/upgrade/g2425g-apps.sh), so apps come back exactly when the
+# settings do. The voice add-on isn't in it: it is part of a release and comes
+# back by itself (/usr/libexec/g2425g-voice/addon auto).
+#
+# $TRIES counts the starts with the apps that never got healthy. After
+# TRIES_MAX the router starts without them, and they are put back afresh.
+#
+# system.@system[0].apps_on_data='0' turns it off from the next start.
+
+R=${APPS_ROOT:-}
+MNT=$R/tmp/g2425g-apps
+STORE=$MNT/openwrt
+OVL=$R/overlay
+ROM=$R/rom
+ID_ROOT=$OVL/.g2425g-apps-id
+TRIES=$OVL/.g2425g-apps-tries
+LIST=$R/etc/g2425g-apps.list
+STATE=$R/tmp/g2425g-apps.state
+VOICE_LIST=$R/lib/g2425g/voice-addon-packages	# written by voice-addon.sh
+PART=data
+VOL=datas
+DIRS="usr www opt"
+TRIES_MAX=4
+WAIT=${APPS_WAIT:-60}
+WAIT_MAX=3600
+
+# shellcheck source=/dev/null
+. "$R/lib/g2425g/stock-volume.sh"
+
+say() { logger -t g2425g-apps "$*"; }
+num() { local n; n=$(cat "$1" 2>/dev/null); case "$n" in ''|*[!0-9]*) echo 0 ;; *) echo "$n" ;; esac; }
+off() { echo "$1" > "$STATE"; say "$2"; }
+
+give_up() {
+	local d
+
+	for d in $1; do umount "$R/$d" 2>/dev/null; done
+	umount "$MNT" 2>/dev/null
+}
+
+mount_store() {
+	local n dev id old d low done=
+
+	grep -q "^g2425g-apps " "${APPS_MOUNTS:-/proc/mounts}" && return 0
+	# only on a system that runs from the flash
+	[ -d "$OVL/upper" ] || { off none 'no writable root, no room for apps'; return 0; }
+	[ "$(uci -q get system.@system[0].apps_on_data)" = 0 ] && { off off 'off (system.@system[0].apps_on_data)'; return 0; }
+	n=$(num "$TRIES")
+	[ "$n" -lt $TRIES_MAX ] || { off skipped "the router did not get healthy $n times with the apps, it starts without them"; return 0; }
+	# before anything that could hang
+	echo $((n + 1)) > "$TRIES"; sync
+	dev=$(stock_volume $PART $VOL) || { off none "$dev, apps go to the small storage"; return 0; }
+	mkdir -p "$MNT"
+	mount -t ubifs -o noatime "$dev:$VOL" "$MNT" || { off none "the volume $VOL can't be mounted, apps go to the small storage"; return 0; }
+
+	id=$(cat "$ID_ROOT" 2>/dev/null)
+	if [ -z "$id" ] || [ "$id" != "$(cat "$STORE/id" 2>/dev/null)" ]; then
+		# apk's database still names them, but their files are gone
+		[ -z "$id" ] || : > "$OVL/.g2425g-apps-lost"
+		if [ -e "$STORE" ]; then
+			old=$MNT/.old-$(date +%s)
+			mv "$STORE" "$old" || { give_up; off none 'the older apps could not be removed'; return 0; }
+		fi
+		id=$(cat /proc/sys/kernel/random/uuid)
+		mkdir -p "$STORE" && echo "$id" > "$STORE/id" && sync && echo "$id" > "$ID_ROOT" ||
+			{ rm -f "$ID_ROOT"; give_up; off none "the volume $VOL can't be written"; return 0; }
+	fi
+	sync
+
+	for d in $DIRS; do
+		low=
+		[ -d "$OVL/upper/$d" ] && low=$OVL/upper/$d
+		[ -d "$ROM/$d" ] && low=$low${low:+:}$ROM/$d
+		[ -n "$low" ] || { mkdir -p "$R/$d"; low=$OVL/upper/$d; }
+		mkdir -p "$STORE/$d/upper" "$STORE/$d/work"
+		mount -t overlay -o "noatime,lowerdir=$low,upperdir=$STORE/$d/upper,workdir=$STORE/$d/work" g2425g-apps "$R/$d" ||
+			{ give_up "$done"; off none "/$d can't be mounted, apps go to the small storage"; return 0; }
+		done="$d $done"
+	done
+	echo on > "$STATE"
+	say "apps are on the $PART partition"
+}
+
+# names and versions of an apk database, "name=version" by line
+packages() { awk '/^P:/ { p = substr($0, 3) } /^V:/ { print p "=" substr($0, 3) }' "$1" 2>/dev/null | sort; }
+
+# added to the firmware by hand; without the voice add-on's with "apps"
+added() {
+	{
+		sed 's/^/- /' "$ROM/etc/apk/world"
+		[ "$1" = apps ] && sed 's/^/- /' "$VOICE_LIST"
+		sed 's/^/+ /' "$R/etc/apk/world"
+	} 2>/dev/null | awk '$1 == "-" { no[$2] = 1; next } { sub(/[=<>~@].*/, "", $2) } !no[$2]++ { print $2 }'
+}
+
+valid() { grep -E '^[a-z0-9][A-Za-z0-9._+-]*$' "$1" 2>/dev/null; }
+
+# the partition was emptied under a running system: take what is gone out of
+# apk's database, and put it back like after an update. The voice add-on's own
+# next try (its "auto") finds its packages gone then, and installs them.
+forget_lost() {
+	local gone fw
+
+	added apps > "$LIST.new"
+	{ [ -s "$LIST" ] && cat "$LIST"; cat "$LIST.new"; } | sort -u > "$LIST.all"
+	mv "$LIST.all" "$LIST"; rm -f "$LIST.new"
+	gone=$(added)
+	# shellcheck disable=SC2086
+	[ -z "$gone" ] || apk del --no-network $gone >/dev/null 2>&1 || say 'some lost apps are still listed as installed'
+	# the firmware's own packages that were updated by hand: their files are the image's again
+	packages "$ROM/lib/apk/db/installed" > "$R/tmp/g2425g-apps.rom"
+	fw=$(packages "$R/lib/apk/db/installed" | grep -vxFf "$R/tmp/g2425g-apps.rom" | sed 's/=.*//')
+	rm -f "$R/tmp/g2425g-apps.rom"
+	printf '%s\n' $fw > "$OVL/.g2425g-apps-fix"
+	rm -f "$OVL/.g2425g-apps-lost"
+	sync
+}
+
+put_back() {
+	local wait=$WAIT names fix p left lists
+
+	while :; do
+		names=$(valid "$LIST" | tr '\n' ' '); fix=$(valid "$OVL/.g2425g-apps-fix" | tr '\n' ' ')
+		[ -n "$names$fix" ] || break
+		apk update >/dev/null 2>&1; lists=$?
+		left=
+		# shellcheck disable=SC2086
+		[ -z "$fix" ] || apk fix --reinstall $fix >/dev/null 2>&1 || left=fix
+		[ -n "$left" ] || rm -f "$OVL/.g2425g-apps-fix"
+		# one that no longer exists must not keep the others away
+		# shellcheck disable=SC2086
+		[ -z "$names" ] || apk add $names >/dev/null 2>&1 || for p in $names; do
+			apk add "$p" >/dev/null 2>&1 || left="$left $p"
+		done
+		[ -n "$left" ] || { say "put back: $names$fix"; break; }
+		# with all lists at hand, what still fails is not there any more
+		[ $lists -ne 0 ] || { say "could not be put back:$left"; break; }
+		printf '%s\n' ${left#fix} > "$LIST"
+		sleep "$wait"
+		wait=$((wait * 2)); [ $wait -le $WAIT_MAX ] || wait=$WAIT_MAX
+	done
+	rm -f "$LIST" "$OVL/.g2425g-apps-fix"
+}
+
+settle() {
+	# written by /etc/init.d/g2425g-bootcount
+	until [ -e "$R/tmp/g2425g-boot-healthy" ]; do
+		[ -e "$R/tmp/g2425g-bootcount-gave-up" ] && return 0
+		sleep 5
+	done
+	# started without the apps: the next start begins with an empty store
+	[ "$(cat "$STATE" 2>/dev/null)" = skipped ] && { : > "$OVL/.g2425g-apps-lost"; echo none > "$ID_ROOT"; }
+	rm -f "$TRIES"
+	[ "$(cat "$STATE" 2>/dev/null)" = on ] || return 0
+	rm -rf "$MNT"/.old-*
+	[ -e "$OVL/.g2425g-apps-lost" ] && forget_lost
+	put_back
+}
+
+status() {
+	local s kb
+
+	s=$(cat "$STATE" 2>/dev/null)
+	kb=$(df -k "$MNT" 2>/dev/null | awk 'END { print $4 "\t" $2 }')
+	[ "$s" = on ] || kb="0	0"
+	printf '%s\t%s\t%s\n' "${s:-none}" "$kb" "$(valid "$LIST" | grep -c .)"
+}
+
+case "$1" in
+	mount) mount_store ;;
+	settle) settle ;;
+	list) added apps ;;
+	status) status ;;
+	*) echo "usage: g2425g-apps mount|settle|list|status" >&2; exit 1 ;;
+esac

@@ -26,7 +26,7 @@
 #                             g2425g-voice waits while it exists; sysupgrade's
 #                             image check (0007) words its refusal by it
 #   /tmp/g2425g-boot-healthy  written by g2425g-bootcount; read by g2425g-voice
-#                             and g2425g-logs
+#                             g2425g-logs and g2425g-apps
 #   /tmp/g2425g-bootcount-gave-up  written by g2425g-bootcount when the boot
 #                             never got healthy in its window; read by
 #                             g2425g-voice (status text, slower polling) and

@@ -1,0 +1,34 @@
+From 604a8b110e34b01ed30d9587a91f7b501af9f241 Mon Sep 17 00:00:00 2001
+From: Ankur Pandey <ankurpandeyvns@gmail.com>
+Date: Thu, 31 Dec 2026 11:19:16 +0530
+Subject: [PATCH] econet: nokia g-2425g: make the data partition writable
+
+The stock firmware has a 110 MiB UBI partition for add-on apps, nearly
+always empty. /usr/sbin/g2425g-apps keeps the apps there. The volume stays
+as stock made it.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ target/linux/econet/dts/en7528_nokia_g-2425g.dts | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/target/linux/econet/dts/en7528_nokia_g-2425g.dts b/target/linux/econet/dts/en7528_nokia_g-2425g.dts
+index d436d96..dba6fa5 100644
+--- a/target/linux/econet/dts/en7528_nokia_g-2425g.dts
++++ b/target/linux/econet/dts/en7528_nokia_g-2425g.dts
+@@ -514,10 +514,11 @@
+ 			read-only;
+ 		};
+ 
++		/* stock's UBI volume "datas"; /usr/sbin/g2425g-apps keeps the
++		 * apps there and leaves the volume usable for stock */
+ 		partition@6ec0000 {
+ 			label = "data";
+ 			reg = <0x6ec0000 0x6e00000>;
+-			read-only;
+ 		};
+ 
+ 		/*
+-- 
+2.56.1
+

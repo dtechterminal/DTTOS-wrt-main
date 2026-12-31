@@ -32,7 +32,7 @@ fi
 stub() { printf '#!/bin/sh\n%s\n' "$2" > "$T/bin/$1"; chmod 755 "$T/bin/$1"; }
 stub logger 'shift 2; echo "$*" >> "$R/logger"'
 stub uci '[ -e "$R/uci-off" ] && echo 0; exit 0'
-stub mount '[ -e "$R/nomount" ] && exit 1; echo "$5 $6 ubifs rw,noatime 0 0" >> "$R/mounts"; echo "$5" > "$R/mounted"'
+stub mount '[ -e "$R/nomount" ] && exit 1; echo "$5 $(readlink -f "$6") ubifs rw,noatime 0 0" >> "$R/mounts"; echo "$5" > "$R/mounted"'
 stub umount ': > "$R/mounts"; echo 1 >> "$R/umounts"'
 stub ubiattach '[ -e "$R/noattach" ] && exit 1; echo 1 >> "$R/attaches"; mkdir -p "$R/sys/ubi/ubi1"; echo "$2" > "$R/sys/ubi/ubi1/mtd_num"
 if [ -e "$R/vol" ]; then echo 1 > "$R/sys/ubi/ubi1/volumes_count"; mkdir -p "$R/sys/ubi/ubi1_0"; cat "$R/vol" > "$R/sys/ubi/ubi1_0/name"; else echo 0 > "$R/sys/ubi/ubi1/volumes_count"; fi'
@@ -48,7 +48,7 @@ fresh() {
 	echo logs > "$R/vol"; : > "$R/mounts"; : > "$R/logger"
 	: > "$R/tmp/g2425g-boot-healthy"
 	echo 'Thu Dec 31 10:00:00 2026 daemon.info x: one' > "$R/log"
-	export LOGS_MNT=$R/m LOGS_PROC_MTD=$R/mtd LOGS_SYS=$R/sys LOGS_PSTORE=$R/pstore LOGS_TMP=$R/tmp LOGS_CLEAR=$R/clear LOGS_MOUNTS=$R/mounts LOGS_EVERY=0.2 LOGS_FILE_MAX=2000 LOGS_KEEP_MAX=600
+	export LOGS_MNT=$R/m STOCK_PROC_MTD=$R/mtd LOGS_LIB=$TOP/configs/files/lib/g2425g STOCK_SYS=$R/sys LOGS_PSTORE=$R/pstore LOGS_TMP=$R/tmp LOGS_CLEAR=$R/clear LOGS_MOUNTS=$R/mounts LOGS_EVERY=0.2 LOGS_FILE_MAX=2000 LOGS_KEEP_MAX=600
 }
 stock() { # stock's files on the volume
 	mkdir -p "$R/m/configs_key_data_bak/bosa" "$R/m/kmsg"
@@ -137,6 +137,9 @@ fresh mnt; stock; : > "$R/nomount"; none "can't be mounted"; yes "can't be mount
 # a blank partition gets stock's volume
 fresh blank; rm "$R/vol"; start; until_ has ': one' "$R/m/openwrt/messages"; stop
 eq "blank: stock's volume is made" "$(cat "$R/mkvol")" '/dev/ubi1 -N logs -m'
+
+# the default folder is a real path: /proc/mounts never names one through /var, a link
+no "the folder isn't under a link" grep -q '^MNT=.*:-/var/' "$SCRIPT"
 
 # ---- not before the boot is healthy, or given up
 fresh wait; stock; rm "$R/tmp/g2425g-boot-healthy"; start; sleep 0.5

@@ -1,0 +1,2 @@
+rm /overlay/.g2425g-apps-id
+echo nano > /etc/g2425g-apps.list
