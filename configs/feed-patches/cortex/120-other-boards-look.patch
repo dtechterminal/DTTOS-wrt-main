@@ -1,24 +1,8 @@
-diff --git a/.github/workflows/test.yml b/.github/workflows/test.yml
-index 3812ee6..bd458fe 100644
---- a/.github/workflows/test.yml
-+++ b/.github/workflows/test.yml
-@@ -84,9 +84,9 @@ jobs:
-             echo "::group::$t"; sh "$t"; echo "::endgroup::"
-           done
- 
--      - name: luci-app-cortex (brand, vlan, wan, ssot, data, net, voice, vpn, health, hw)
-+      - name: luci-app-cortex (brand, slot, vlan, wan, ssot, data, net, voice, vpn, health, hw)
-         run: |
--          for t in block brand vlan wan ssot data net voice vpn health hw relay live; do
-+          for t in block brand slot vlan wan ssot data net voice vpn health hw relay live; do
-             echo "::group::$t"; sh "packages/luci-app-cortex/tests/$t/run.sh"; echo "::endgroup::"
-           done
- 
 diff --git a/packages/cortex-report/files/cortex-report.uc b/packages/cortex-report/files/cortex-report.uc
-index 9ab36ac..5907188 100644
+index b0a6f2a..d3fd063 100644
 --- a/packages/cortex-report/files/cortex-report.uc
 +++ b/packages/cortex-report/files/cortex-report.uc
-@@ -327,7 +327,7 @@ echo "dropbear log (newest 60 lines):"; logread -e dropbear 2>/dev/null | tail -
+@@ -346,7 +346,7 @@ echo "dropbear log (newest 60 lines):"; logread -e dropbear 2>/dev/null | tail -
  		text = substr(text, 0, MAX - 200 * 1024) + '\n\n[... cut: the report was too long ...]\n\n' + substr(text, -(200 * 1024 - 100));
  	}
  
@@ -62,12 +46,12 @@ index 520f2ed..e3b789f 100644
  			   is shown as max / 1024 ("64 KB", the router's MAX), so a file at the
  			   limit reads 64.0 KB, not 65.5 KB */
 diff --git a/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/slot.js b/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/slot.js
-index a8a175c..e16fa89 100644
+index e7c397e..07ab4dd 100644
 --- a/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/slot.js
 +++ b/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/slot.js
-@@ -23,6 +23,17 @@ const callKeepalive = rpc.declare({ object: 'g2425g.slot', method: 'keepalive' }
-    a firmware that does not send it yet */
- const BOOT_FAIL_FALLBACK = 9;
+@@ -32,6 +32,17 @@ const BOOT_FAIL_FALLBACK = 9;
+    seconds, and how many answers in a row may be missing before the page says so */
+ const ASK_CHECKING = 3, ASK_TRIAL = 60, MISSED = 3;
  
 +/* what the router calls its two places for firmware (g2425g.slot status:
 +   slot_names { A, B }), for a board with other words than these */
@@ -83,7 +67,7 @@ index a8a175c..e16fa89 100644
  function minutes(sec) {
  	if (sec == null) return null;
  	if (sec < 60) return _('less than a minute');
-@@ -77,6 +88,8 @@ return baseclass.extend({
+@@ -86,6 +97,8 @@ return baseclass.extend({
  			if (!s?.available) return null;
  
  			s._at = Date.now();
@@ -92,18 +76,18 @@ index a8a175c..e16fa89 100644
  			return s;
  		});
  	},
-@@ -85,8 +98,8 @@ return baseclass.extend({
- 
- 	keep(onchange) {
- 		return guarded(callKeep, _('Keep OpenWrt?'), [
+@@ -146,8 +159,8 @@ return baseclass.extend({
+ 	keep(onchange, anyway) {
+ 		return guarded(callKeep, anyway ? _('Use this firmware anyway?') : _('Keep OpenWrt?'), [
+ 			anyway ? E('p', {}, [ _('The router could not confirm that this firmware works. First see for yourself that your network, WiFi and Internet do.') ]) : '',
 -			E('p', {}, [ _('OpenWrt (slot B) becomes the firmware this router starts by default, and the automatic return to the stock firmware is switched off.') ]),
 -			E('p', {}, [ _('The stock firmware stays untouched in slot A. You can return to it from Settings › System › Firmware at any time.') ])
 +			E('p', {}, [ _('OpenWrt (%s) becomes the firmware this router starts by default, and the automatic return to the stock firmware is switched off.').format(places.B) ]),
 +			E('p', {}, [ _('The stock firmware stays untouched in %s. You can return to it from Settings › System › Firmware at any time.').format(places.A) ])
- 		], _('Keep OpenWrt'), 'cbi-button-positive important', (res) => {
+ 		], anyway ? _('Use it anyway') : _('Keep OpenWrt'), 'cbi-button-positive important', (res) => {
  			ui.hideModal();
  			ui.addNotification(null, E('p', {}, [ _('OpenWrt is now the default firmware. The previous boot flags were saved in %s.').format(res.save_dir) ]), 'info');
-@@ -97,8 +110,9 @@ return baseclass.extend({
+@@ -158,8 +171,9 @@ return baseclass.extend({
  
  	revert() {
  		return guarded(callRevert, _('Return to the stock firmware?'), [
@@ -115,7 +99,7 @@ index a8a175c..e16fa89 100644
  		], _('Return to stock'), 'cbi-button-negative important', () => {
  			ui.showModal(_('Restarting into the stock firmware…'), [
  				E('p', {}, [ _('This page will not come back: after the restart the stock web interface answers at this address instead.') ])
-@@ -161,7 +175,7 @@ return baseclass.extend({
+@@ -240,7 +254,7 @@ return baseclass.extend({
  			return E('p', { 'class': 'u-muted' }, [ _('This router has no second firmware slot to manage.') ]);
  
  		const w = s.record || {};
@@ -124,9 +108,9 @@ index a8a175c..e16fa89 100644
  		const maxFail = +s.max_fail > 0 ? +s.max_fail : BOOT_FAIL_FALLBACK;
  		const next = SLOT[s.next_slot] || (w.next_active == 1 && w.commit == 1 ? SLOT.B : w.next_active == 0 ? SLOT.A : _('Slot %d').format(w.next_active));
  		const dflt = SLOT[s.default_slot] || (w.commit == 1 ? SLOT.B : SLOT.A);
-@@ -171,16 +185,18 @@ return baseclass.extend({
- 		const head = trial ?
- 			E('div', { 'class': 'u-sinfo warn' }, [ data.icon('triangle-alert'), E('span', {}, [ _('This is a trial boot.') + ' ' + this.countdown(s) ]) ]) :
+@@ -252,16 +266,18 @@ return baseclass.extend({
+ 			trial ?
+ 			E('div', { 'class': 'u-sinfo warn' }, [ data.icon('triangle-alert'), E('span', {}, [ (failed ? _('This firmware did not pass its check.') : _('This is a trial boot.')) + ' ' + this.countdown(s) ]) ]) :
  			s.state == 'committed' ?
 -				E('div', { 'class': 'u-sinfo' }, [ data.icon('circle-check'), E('span', {}, [ _('OpenWrt is the default firmware. The stock firmware stays in slot A as the fallback: after %d failed starts in a row the router switches back to it by itself.').format(maxFail) ]) ]) :
 +				E('div', { 'class': 'u-sinfo' }, [ data.icon('circle-check'), E('span', {}, [ maxFail == 1 ?
@@ -139,26 +123,13 @@ index a8a175c..e16fa89 100644
  			E('div', { 'class': 'u-slot-kv' }, [
 -				kv(_('Running'), w.active == 1 ? _('OpenWrt, slot B') : _('Slot %d').format(w.active)),
 +				kv(_('Running'), w.active == 1 ? _('OpenWrt, %s').format(places.B) : _('Slot %d').format(w.active)),
- 				kv(_('Next start'), next),
- 				kv(_('Default firmware'), dflt),
+ 				kv(_('Next start'), checking ? _('%s, until the check is over').format(next) : next),
+ 				checking ? '' : kv(_('Default firmware'), dflt),
 -				kv(_('Stock firmware'), w.image0_is_valid == 1 ? _('Slot A, kept as the fallback') : _('Not marked valid')),
 +				kv(_('Stock firmware'), w.image0_is_valid == 1 ? _('%s, kept as the fallback').format(upper(places.A)) : _('Not marked valid')),
  				kv(_('Failed starts'), _('%d of %d').format(w.boot_fail_num ?? 0, maxFail)),
- 				kv(_('Automatic return to stock'), left != null ? minutes(left) : _('Off')),
+ 				kv(_('Automatic return to stock'), checking ? _('If the check fails') : left != null ? minutes(left) : _('Off')),
  				w.records_match ? '' : kv(_('Flag copies'), _('flag and flagback differ'))
-diff --git a/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/update.js b/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/update.js
-index 41c09de..7a2175e 100644
---- a/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/update.js
-+++ b/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/update.js
-@@ -262,7 +262,7 @@ function progressModal(st) {
- function rebooting(st) {
- 	ui.showModal(_('Installing %s').format(st.latest.tag), [
- 		E('p', { 'class': 'spinning' }, [ _('Writing the new firmware, then restarting. This takes a few minutes; do not power off the router.') ]),
--		E('p', {}, [ _('The new firmware starts as a trial boot. Once it is up and reachable it makes itself the default again by itself. If it does not come up healthy, the router falls back on its own to the stock firmware kept in slot A, from where OpenWrt can be installed again.') ]),
-+		E('p', {}, [ _('The new firmware starts as a trial boot. Once it is up and reachable it makes itself the default again by itself. If it does not come up healthy, the router falls back on its own to the stock firmware, from where OpenWrt can be installed again.') ]),
- 		E('p', { 'class': 'u-muted' }, [ _('This page reloads when the router answers again.') ])
- 	]);
- }
 diff --git a/packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-brand.uc b/packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-brand.uc
 index 4940635..dd216c4 100644
 --- a/packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-brand.uc
@@ -296,7 +267,7 @@ index 0000000..4a91c9d
 +<use href="#mark"/>
 +</svg>
 diff --git a/packages/luci-theme-cortex/htdocs/luci-static/resources/menu-cortex.js b/packages/luci-theme-cortex/htdocs/luci-static/resources/menu-cortex.js
-index 7c7f29d..12189f0 100644
+index bd1049c..f57e6c3 100644
 --- a/packages/luci-theme-cortex/htdocs/luci-static/resources/menu-cortex.js
 +++ b/packages/luci-theme-cortex/htdocs/luci-static/resources/menu-cortex.js
 @@ -122,9 +122,8 @@ function store(k, v) {
