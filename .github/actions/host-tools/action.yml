@@ -1,0 +1,93 @@
+# The router's host tools, for the tests of this repository and luci-cortex
+# (which calls it at @main): ucode at the revision the OpenWrt base pins, with
+# the module set of OpenWrt's host ucode; the tests stub uci and ubus. On
+# request also fwtool, and the OpenSSL the firmware ships: ubuntu-24.04 has
+# 3.0, without ML-DSA.
+# Sets UCODE, UCODE_HOST, LD_LIBRARY_PATH; FWTOOL; OPENSSL_PREFIX; and
+# DTTOS_MAIN, the top of this repository, for ci/ssot.sh.
+name: host-tools
+description: ucode (and fwtool, OpenSSL) as the firmware's OpenWrt base pins them
+
+inputs:
+  fwtool:
+    description: 'true: build fwtool too'
+    default: 'false'
+  openssl:
+    description: 'true: build OpenSSL too'
+    default: 'false'
+
+runs:
+  using: composite
+  steps:
+    - id: pins
+      shell: bash
+      run: |
+        sh "$GITHUB_ACTION_PATH/pins.sh" > "$RUNNER_TEMP/pins"
+        tee -a "$GITHUB_OUTPUT" < "$RUNNER_TEMP/pins"
+        echo "DTTOS_MAIN=$(cd "$GITHUB_ACTION_PATH/../../.." && pwd)" >> "$GITHUB_ENV"
+
+    - name: ucode
+      shell: bash
+      env:
+        UCODE_REV: ${{ steps.pins.outputs.UCODE_REV }}
+      run: |
+        sudo apt-get update -qq
+        sudo apt-get install -y -qq cmake libjson-c-dev zlib1g-dev
+        H=$RUNNER_TEMP/host
+        git clone -q https://github.com/ucode-lang/ucode.git "$H/ucode"
+        git -C "$H/ucode" checkout -q "$UCODE_REV"
+        cmake -S "$H/ucode" -B "$H/ucode/build" -DCMAKE_INSTALL_PREFIX="$H/hostpkg" \
+          -DCMAKE_INSTALL_RPATH="$H/hostpkg/lib" \
+          -DFS_SUPPORT=ON -DMATH_SUPPORT=ON -DSOCKET_SUPPORT=ON -DSTRUCT_SUPPORT=ON \
+          -DDEBUG_SUPPORT=ON -DZLIB_SUPPORT=ON \
+          -DRESOLV_SUPPORT=OFF -DRTNL_SUPPORT=OFF -DNL80211_SUPPORT=OFF -DUBUS_SUPPORT=OFF \
+          -DUCI_SUPPORT=OFF -DULOOP_SUPPORT=OFF -DLOG_SUPPORT=OFF -DDIGEST_SUPPORT=OFF \
+          -DFFI_SUPPORT=OFF -DNETADDR_SUPPORT=OFF -DSERIAL_SUPPORT=OFF
+        make -s -C "$H/ucode/build" -j"$(nproc)" install
+        {
+          echo "UCODE=$H/hostpkg/bin/ucode"
+          echo "UCODE_HOST=$H/hostpkg"
+          echo "LD_LIBRARY_PATH=$H/hostpkg/lib"
+        } >> "$GITHUB_ENV"
+
+    - name: fwtool
+      if: inputs.fwtool == 'true'
+      shell: bash
+      env:
+        FWTOOL_REV: ${{ steps.pins.outputs.FWTOOL_REV }}
+      run: |
+        H=$RUNNER_TEMP/host
+        git clone -q https://github.com/openwrt/fwtool.git "$H/fwtool"
+        git -C "$H/fwtool" checkout -q "$FWTOOL_REV"
+        git clone -q --depth 1 https://github.com/openwrt/libubox.git "$H/libubox"
+        gcc -O2 -I "$H/libubox" -o "$H/hostpkg/bin/fwtool" "$H/fwtool/fwtool.c"
+        echo "FWTOOL=$H/hostpkg/bin/fwtool" >> "$GITHUB_ENV"
+
+    - name: OpenSSL cache
+      if: inputs.openssl == 'true'
+      uses: actions/cache@v4
+      with:
+        path: ${{ runner.temp }}/openssl
+        key: openssl-${{ steps.pins.outputs.OPENSSL_VER }}-${{ steps.pins.outputs.OPENSSL_SHA256 }}-ubuntu-24.04
+
+    - name: OpenSSL with ML-DSA
+      if: inputs.openssl == 'true'
+      shell: bash
+      env:
+        OPENSSL_VER: ${{ steps.pins.outputs.OPENSSL_VER }}
+        OPENSSL_SHA256: ${{ steps.pins.outputs.OPENSSL_SHA256 }}
+      run: |
+        O=$RUNNER_TEMP/openssl
+        if [ ! -x "$O/bin/openssl" ]; then
+          t=$RUNNER_TEMP/openssl-$OPENSSL_VER.tar.gz
+          curl -fsSL -o "$t" "https://github.com/openssl/openssl/releases/download/openssl-$OPENSSL_VER/openssl-$OPENSSL_VER.tar.gz"
+          echo "$OPENSSL_SHA256  $t" | sha256sum -c -
+          tar -xzf "$t" -C "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP/openssl-$OPENSSL_VER"
+          ./Configure --prefix="$O" --libdir=lib no-docs no-tests "-Wl,-rpath,$O/lib" >/dev/null
+          make -s -j"$(nproc)" build_sw >/dev/null
+          make -s install_sw >/dev/null
+        fi
+        "$O/bin/openssl" version
+        "$O/bin/openssl" list -signature-algorithms | grep -q ML-DSA-65
+        echo "OPENSSL_PREFIX=$O" >> "$GITHUB_ENV"
