@@ -199,8 +199,7 @@ ucode notes:
   `feat/<topic>`. Open one pull request per coherent topic. Never push to
   `main`. Merge with rebase (the history is linear).
 - Commit messages have a short plain-English subject. The body says what
-  moved where and why. AI agents end the message with a `Co-Authored-By:`
-  trailer naming the model.
+  moved where and why.
 - Any change to a package's shipped files bumps that package's
   `PKG_RELEASE`, so routers that install packages one at a time see the
   update.
