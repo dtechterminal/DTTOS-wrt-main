@@ -1156,6 +1156,35 @@ static void t_standby(void)
 	setup_standby = 0;
 }
 
+/* log lines wait while the OLT is timing us, and always come out afterwards */
+static void t_log_hold(void)
+{
+	setup_standby = 7000;
+	setup_standby_early = 3000;
+	setup("log hold: O3 to early O5 and standby", true);
+	CHECK(!onu_ctl_log_hold(&C) && !onu_ctl_hurry(&C));
+	to_o5();
+	CHECK(onu_ctl_log_hold(&C) && !onu_ctl_hurry(&C));
+	run(800, true, 1);
+	CHECK(onu_ctl_log_hold(&C));
+	F.tx_power_uw = 1;
+	rx(ONU_ID, PLOAMD_DEACTIVATE_ONU_ID, NULL);
+	CHECK(C.standby && onu_ctl_log_hold(&C) && onu_ctl_hurry(&C));
+	run(2000, true, 0);
+	rx_uo();
+	CHECK(C.pp.state == ONU_O3 && onu_ctl_log_hold(&C));
+	rx_assign(ONU_ID, SN);
+	CHECK(C.pp.state == ONU_O4 && onu_ctl_log_hold(&C) && onu_ctl_hurry(&C));
+	rx_ranging(ONU_ID, 12345);
+	CHECK(C.pp.state == ONU_O5 && onu_ctl_log_hold(&C));
+	run(3100, true, 1);
+	CHECK(C.pp.state == ONU_O5 && !onu_ctl_log_hold(&C));
+	onu_ctl_halt(&C, "test");
+	CHECK(!onu_ctl_log_hold(&C) && !onu_ctl_hurry(&C));
+	setup_standby_early = 0;
+	setup_standby = 0;
+}
+
 /* messages that waited during the dark check were sent to an ONU in O2 */
 static void t_stale_messages(void)
 {
@@ -1584,6 +1613,7 @@ int main(int argc, char **argv)
 	t_password();
 	t_rogue();
 	t_standby();
+	t_log_hold();
 	t_stale_messages();
 	t_gates();
 	t_dark_test();

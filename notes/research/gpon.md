@@ -1287,3 +1287,23 @@ debug-only. No register value changed.
 
 Not proven to be the cause: Tata's OLT accepts the same delay, and it isn't known when this OLT
 sends its first O5 grant. Untested on a router.
+
+### 13.9 The quick return is late when the log is printed on the way (2027-01-01, issue #129)
+
+On an affected line the return from standby was deactivated again in O4, 40-75 ms after the ONU-ID, in
+3 of 3 tries of one log, and worked in others with the same driver. Every log line between the
+Upstream_Overhead and the Ranging_Time holds up `onu_poll()`, which reads the PLOAM messages, for
+5-10 ms (13.8).
+
+gpon-onu r27 prints nothing on that path. Lines go into a queue with their own time, and `onu_poll()`
+prints one per poll when `onu_ctl_log_hold()` allows it: not in O3, O4 or standby, and not in the first
+3 s of O5. A line printed late ends in `[at <dmesg time>]`, the time it was written. No register value,
+state or laser check changed. A crash loses the lines still in the queue.
+
+The poll itself also came only every 10-20 ms (HZ is 100). In standby, O3 and O4 it now reads the
+PLOAM FIFO about every 1 ms (`onu_drain_fast()`); the checks still run once per poll.
+
+One affected unit's log (7 of 7 quick returns failed, `test-fibre-1`): O4 was logged 12 ms after the
+standby line, and the Deactivate 46-66 ms after that. The slow path took 84-104 ms from O4 to O5 there.
+
+Suspected, not proven to be the cause. Untested on a router.
