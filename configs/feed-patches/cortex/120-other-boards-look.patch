@@ -46,10 +46,10 @@ index e909348..ed56d1b 100644
  			   is shown as max / 1024 ("64 KB", the router's MAX), so a file at the
  			   limit reads 64.0 KB, not 65.5 KB */
 diff --git a/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/slot.js b/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/slot.js
-index aad4270..a519ccd 100644
+index dd54a5c..1042ff5 100644
 --- a/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/slot.js
 +++ b/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/slot.js
-@@ -33,6 +33,17 @@ const BOOT_FAIL_FALLBACK = 9;
+@@ -40,6 +40,17 @@ const BOOT_FAIL_FALLBACK = 9;
     seconds, and how many answers in a row may be missing before the page says so */
  const ASK_CHECKING = 3, ASK_TRIAL = 60, MISSED = 3;
  
@@ -67,7 +67,7 @@ index aad4270..a519ccd 100644
  function minutes(sec) {
  	if (sec == null) return null;
  	if (sec < 60) return _('less than a minute');
-@@ -87,6 +98,8 @@ return baseclass.extend({
+@@ -140,6 +151,8 @@ return baseclass.extend({
  			if (!s?.available) return null;
  
  			s._at = Date.now();
@@ -76,22 +76,22 @@ index aad4270..a519ccd 100644
  			return s;
  		});
  	},
-@@ -152,8 +165,8 @@ return baseclass.extend({
- 	keep(onchange, anyway) {
- 		return guarded(callKeep, anyway ? _('Use this firmware anyway?') : _('Keep OpenWrt?'), [
- 			anyway ? E('p', {}, [ _('The router could not confirm that this firmware works. First see for yourself that your network, WiFi and Internet do.') ]) : '',
--			E('p', {}, [ _('OpenWrt (slot B) becomes the firmware this router starts by default, and the automatic return to the stock firmware is switched off.') ]),
--			E('p', {}, [ _('The stock firmware stays untouched in slot A. You can return to it from Settings › System › Firmware at any time.') ])
-+			E('p', {}, [ _('OpenWrt (%s) becomes the firmware this router starts by default, and the automatic return to the stock firmware is switched off.').format(places.B) ]),
-+			E('p', {}, [ _('The stock firmware stays untouched in %s. You can return to it from Settings › System › Firmware at any time.').format(places.A) ])
+@@ -308,8 +321,8 @@ return baseclass.extend({
+ 				E('p', {}, [ _('This version (slot %s) becomes the firmware this router starts by default, and the automatic return to %s is switched off.').format(o.running, version(o)) ]),
+ 				E('p', {}, [ _('%s stays in slot %s until the next update. You can start it again from Settings › Management › Backup and Restart.').format(version(o), o.other) ])
+ 			] : [
+-				E('p', {}, [ _('OpenWrt (slot B) becomes the firmware this router starts by default, and the automatic return to the stock firmware is switched off.') ]),
+-				E('p', {}, [ _('The stock firmware stays untouched in slot A. You can return to it from Settings › System › Firmware at any time.') ])
++				E('p', {}, [ _('OpenWrt (%s) becomes the firmware this router starts by default, and the automatic return to the stock firmware is switched off.').format(places.B) ]),
++				E('p', {}, [ _('The stock firmware stays untouched in %s. You can return to it from Settings › System › Firmware at any time.').format(places.A) ])
+ 			])
  		], anyway ? _('Use it anyway') : _('Keep OpenWrt'), 'cbi-button-positive important', (res) => {
  			ui.hideModal();
- 			ui.addNotification(null, E('p', {}, [ _('OpenWrt is now the default firmware. The previous boot flags were saved in %s.').format(res.save_dir) ]), 'info');
-@@ -164,8 +177,9 @@ return baseclass.extend({
+@@ -329,8 +342,9 @@ return baseclass.extend({
+ 			], _('Go back'), 'cbi-button-negative important', () => restarting(version(o)));
  
- 	revert() {
  		return guarded(callRevert, _('Return to the stock firmware?'), [
--			E('p', {}, [ _('The router restarts into the Nokia firmware in slot A. Every device loses its connection while it restarts.') ]),
+-			E('p', {}, [ _('The router restarts into the stock firmware in slot A. Every device loses its connection while it restarts.') ]),
 -			E('p', {}, [ _('OpenWrt stays in slot B. To come back to it later, run the installer again from the stock firmware.') ])
 +			E('p', {}, [ _('The router restarts into the stock firmware in %s. Every device loses its connection while it restarts.').format(places.A) ]),
 +			E('p', {}, [ (installer ? _('OpenWrt stays in %s. To come back to it later, run the installer again from the stock firmware.') :
@@ -99,18 +99,18 @@ index aad4270..a519ccd 100644
  		], _('Return to stock'), 'cbi-button-negative important', () => {
  			ui.showModal(_('Restarting into the stock firmware…'), [
  				E('p', {}, [ _('This page will not come back: after the restart the stock web interface answers at this address instead.') ])
-@@ -246,7 +260,7 @@ return baseclass.extend({
- 			return E('p', { 'class': 'u-muted' }, [ _('This router has no second firmware slot to manage.') ]);
+@@ -453,7 +467,7 @@ return baseclass.extend({
  
  		const w = s.record || {};
+ 		const o = other(s), note = this.note(s);
 -		const SLOT = { A: _('Stock firmware (slot A)'), B: _('OpenWrt (slot B)') };
 +		const SLOT = { A: _('Stock firmware (%s)').format(places.A), B: _('OpenWrt (%s)').format(places.B) };
- 		const maxFail = +s.max_fail > 0 ? +s.max_fail : BOOT_FAIL_FALLBACK;
- 		const next = SLOT[s.next_slot] || (w.next_active == 1 && w.commit == 1 ? SLOT.B : w.next_active == 0 ? SLOT.A : _('Slot %d').format(w.next_active));
- 		const dflt = SLOT[s.default_slot] || (w.commit == 1 ? SLOT.B : SLOT.A);
-@@ -258,16 +272,18 @@ return baseclass.extend({
- 			trial ?
- 			E('div', { 'class': 'u-sinfo warn' }, [ data.icon('triangle-alert'), E('span', {}, [ (failed ? _('This firmware did not pass its check.') : _('This is a trial boot.')) + ' ' + this.countdown(s) ]) ]) :
+ 
+ 		if (o) {
+ 			SLOT[o.running] = _('This version (slot %s)').format(o.running);
+@@ -475,7 +489,9 @@ return baseclass.extend({
+ 						_('%s stays in slot A as the fallback: after %d failed starts in a row the router switches back to it by itself.').format(version(o), maxFail) :
+ 						_('%s stays in slot B: you can start it again here.').format(version(o))) ]) ])) :
  			s.state == 'committed' ?
 -				E('div', { 'class': 'u-sinfo' }, [ data.icon('circle-check'), E('span', {}, [ _('OpenWrt is the default firmware. The stock firmware stays in slot A as the fallback: after %d failed starts in a row the router switches back to it by itself.').format(maxFail) ]) ]) :
 +				E('div', { 'class': 'u-sinfo' }, [ data.icon('circle-check'), E('span', {}, [ maxFail == 1 ?
@@ -119,16 +119,19 @@ index aad4270..a519ccd 100644
  				E('div', { 'class': 'u-sinfo warn' }, [ data.icon('info'), E('span', {}, [ _('The boot flags are in a state this page does not manage.') ]) ]);
  
  		return E('div', { 'class': 'u-slot' }, [
- 			head,
+@@ -483,11 +499,11 @@ return baseclass.extend({
+ 			note ? E('div', { 'class': `u-sinfo${note.backup ? '' : ' warn'}` }, [ data.icon(note.backup ? 'info' : 'triangle-alert'), E('span', {}, [
+ 				E('strong', {}, [ note.title + '.' ]), ' ', ...note.body, ' ', note.backup ? guideLink(guide) : '' ]) ]) : '',
  			E('div', { 'class': 'u-slot-kv' }, [
--				kv(_('Running'), w.active == 1 ? _('OpenWrt, slot B') : _('Slot %d').format(w.active)),
-+				kv(_('Running'), w.active == 1 ? _('OpenWrt, %s').format(places.B) : _('Slot %d').format(w.active)),
+-				kv(_('Running'), o ? SLOT[o.running] : w.active == 1 ? _('OpenWrt, slot B') : _('Slot %d').format(w.active)),
++				kv(_('Running'), o ? SLOT[o.running] : w.active == 1 ? _('OpenWrt, %s').format(places.B) : _('Slot %d').format(w.active)),
  				kv(_('Next start'), checking ? _('%s, until the check is over').format(next) : next),
  				checking ? '' : kv(_('Default firmware'), dflt),
+ 				o ? kv(_('Way back'), o.kind == 'openwrt' ? SLOT[o.other] : _('None until the next update')) :
 -				kv(_('Stock firmware'), w.image0_is_valid == 1 ? _('Slot A, kept as the fallback') : _('Not marked valid')),
 +				kv(_('Stock firmware'), w.image0_is_valid == 1 ? _('%s, kept as the fallback').format(upper(places.A)) : _('Not marked valid')),
  				kv(_('Failed starts'), _('%d of %d').format(w.boot_fail_num ?? 0, maxFail)),
- 				kv(_('Automatic return to stock'), checking ? _('If the check fails') : left != null ? minutes(left) : _('Off')),
+ 				kv(o ? _('Automatic return') : _('Automatic return to stock'), checking ? _('If the check fails') : left != null ? minutes(left) : _('Off')),
  				w.records_match ? '' : kv(_('Flag copies'), _('flag and flagback differ'))
 diff --git a/packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-brand.uc b/packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-brand.uc
 index 4940635..dd216c4 100644
