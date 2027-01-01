@@ -23,7 +23,8 @@
 #   /tmp/deadman.state        written here; read by g2425g-slot.uc (countdown)
 #   /etc/g2425g-commit-pending  created by sysupgrade (openwrt-patches/0007);
 #                             removed by g2425g-bootcount or g2425g-slot.uc keep;
-#                             g2425g-voice waits while it exists; sysupgrade's
+#                             read there as well ("checking"); g2425g-voice waits
+#                             while it exists; sysupgrade's
 #                             image check (0007) words its refusal by it
 #   /tmp/g2425g-boot-healthy  written by g2425g-bootcount; read by g2425g-voice
 #                             g2425g-logs and g2425g-apps
@@ -31,6 +32,8 @@
 #                             never got healthy in its window; read by
 #                             g2425g-voice (status text, slower polling) and
 #                             by sysupgrade's image check (0007)
+#   /tmp/g2425g-bootcount.pid  written by g2425g-bootcount; read by
+#                             g2425g-slot.uc ("checking" while it runs)
 
 # LIMIT is the only setting of the window. Text that repeats the release
 # value (900 s = "15 minutes") and must follow a change: installer/install.sh

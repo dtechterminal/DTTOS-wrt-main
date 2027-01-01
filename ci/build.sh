@@ -1097,6 +1097,7 @@ lint_contract() {
 /etc/g2425g-commit-pending configs/files/etc/init.d/g2425g-bootcount configs/files/usr/share/rpcd/ucode/g2425g-slot.uc packages/g2425g-voice/files/g2425g-voice.run openwrt-patches/*.patch
 /tmp/g2425g-boot-healthy configs/files/etc/init.d/g2425g-bootcount packages/g2425g-voice/files/g2425g-voice.run
 /tmp/g2425g-bootcount-gave-up configs/files/etc/init.d/g2425g-bootcount packages/g2425g-voice/files/g2425g-voice.run openwrt-patches/*.patch
+/tmp/g2425g-bootcount.pid configs/files/etc/init.d/g2425g-bootcount configs/files/usr/share/rpcd/ucode/g2425g-slot.uc
 EOF
 }
 
