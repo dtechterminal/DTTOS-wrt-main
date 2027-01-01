@@ -126,23 +126,23 @@ index 1648974..9a44e7c 100644
  eq(up.parse_sums(`${uc(H)} *${up.ASSET}\n`, up.ASSET), H, 'sums binary mode, upper case');
  eq(up.parse_sums(`${H}  other.bin\n`, up.ASSET), null, 'sums missing');
 diff --git a/packages/luci-app-cortex/Makefile b/packages/luci-app-cortex/Makefile
-index 3bf0e26..da791b0 100644
+index 99b09a8..1298a09 100644
 --- a/packages/luci-app-cortex/Makefile
 +++ b/packages/luci-app-cortex/Makefile
 @@ -9,7 +9,7 @@ include $(TOPDIR)/rules.mk
  PKG_NAME:=luci-app-cortex
  LUCI_NAME:=luci-app-cortex
  PKG_VERSION:=1.0.0
--PKG_RELEASE:=46
-+PKG_RELEASE:=50
+-PKG_RELEASE:=47
++PKG_RELEASE:=51
  
  LUCI_TITLE:=Cortex network views
  LUCI_DESCRIPTION:=Dashboard, devices, client list with actions, ports, \
 diff --git a/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/set/internet.js b/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/set/internet.js
-index b16d075..c15ce57 100644
+index 48c6862..5546bec 100644
 --- a/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/set/internet.js
 +++ b/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/set/internet.js
-@@ -642,7 +642,9 @@ return view.extend({
+@@ -674,7 +674,9 @@ return view.extend({
  				E('span', {}, [ up ? _('A fibre (PON) driver is loaded. Fibre WAN is experimental: it is tested on one provider.')
  					: _('This firmware has no fibre driver installed. Connect the router to the Internet through a modem or ONT on an Ethernet port (Connections tab), or through the LAN gateway.') ])
  			]),
