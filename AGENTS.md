@@ -58,7 +58,9 @@ there. Do not type it out a second time.
 | WiFi factory EEPROMs: the `wifi-cal` block (offset, layout, cells) and where the EEPROMs come from (extfs, stock config UBI) | `configs/files/lib/g2425g/wifi-cal.sh` | `/lib/preinit/82_g2425g_wifi_cal` sources it. The device tree (patch 0052) and the flash tools are checked by `ci/ssot.d/hw-wifi.sh` |
 | System log on the flash: the folder, file names and limits on stock's `log` partition, and what is left alone there (stock's config backup) | `configs/files/usr/sbin/g2425g-logs` | `g2425g-logs list`, `show`, `read`, `before` (the web UI's Logs page and the issue report). Guard: `ci/ssot.d/kept-logs.tsv` |
 | Room for apps on the flash: stock's `data` partition, the folders that go there, the list of apps to put back | `configs/files/usr/sbin/g2425g-apps` | `g2425g-apps status`, `list`; sysupgrade's hook `lib/upgrade/g2425g-apps.sh`. Guard: `ci/ssot.d/apps-storage.tsv` |
-| Attaching stock's own UBI volumes (`log`, `data`) without formatting them | `configs/files/lib/g2425g/stock-volume.sh` | `g2425g-logs` and `g2425g-apps` source it |
+| Attaching stock's own UBI volumes (`log`, `data`) without formatting them | `configs/files/lib/g2425g/stock-volume.sh` | `g2425g-logs`, `g2425g-apps` and `g2425g-slots` source it |
+| Updates into the slot that does not run: what each slot holds, the count of updates and its minimum, the person's yes, the kept copy of the phone port's two files (all on stock's `log` partition, folder `g2425g`) | `configs/files/usr/sbin/g2425g-slots` | `g2425g-slots status`; `g2425g.slot` status (`slots`); sysupgrade's `platform.sh` (patch 0090) calls `check`, `begin`, `write`. cortex-update writes its `ORDER` file. What a person chose beforehand (uci `keep_stock`) is `g2425g-slot.uc`'s. Guard: `ci/ssot.d/slots.tsv`. Test: `tools/test/other-slot` |
+| The mark of an image that runs from both slots (`MARK_AB`) | `tools/flash/common.h` | shell: `g2425g_both_slots` in `lib/g2425g/bootflag.sh`. `ci/ssot.d/release.sh` checks the copies in patch 0090 (image, kernel) |
 | WiFi default network (name, password from the label's serial) and what the WLAN and WPS buttons do | `configs/files/lib/g2425g/wifi.sh` | uci-defaults 99, hotplug `20-g2425g-wifi`, `rc.button/rfkill` and `rc.wps/40-wps_ap` source it. Test: `tools/test/wifi-buttons` |
 | Factory reset: what is erased, when it must wait, the address, DHCP and WiFi afterwards, and the check at the next start | `configs/files/usr/sbin/g2425g-reset` (the address itself: `CONFIG_TARGET_PREINIT_IP`) | `rc.button/reset`, `/sbin/firstboot` (LuCI's page, TR-069) and ubus `g2425g.reset` run it. The web UI asks `g2425g.reset status`. Test: `tools/test/factory-reset`. Guard: `ci/ssot.d/factory-reset.tsv` |
 | Release: repo slug, tag format, asset names, notes heading, tools list | `ci/build.sh` and `voice-addon.sh` (on the router: `cortex-update.settings.repo`) | checked by `ci/ssot.d/release.*` and `ci/build.sh lint` |
@@ -117,11 +119,14 @@ change to one copy must be made to every copy, and tested on a router**:
 - Boot-flag words and the `show` parser: `configs/files/lib/g2425g/bootflag.sh`,
   `configs/files/usr/share/rpcd/ucode/g2425g-slot.uc`, `installer/install.sh`,
   `packages/g2425g-voice/files/g2425g-voice.run`, `tools/flash/bootflag.c`.
+- Which slot runs: the kernel's partition parser (patch 0090, kernel patch 905) from the
+  boot record, and `g2425g_running` in `bootflag.sh` from where `ubi` lies.
 - The boot-healthy test: `g2425g-bootcount`, `g2425g-slot.uc`,
   `g2425g-fxs.init`, `g2425g-voice.run`, `ci/build.sh`.
-- Flash slot names (`linux` = A, `image1` = B) and the UBI offset:
-  `tools/flash/common.h`, `kernelwrite.c`, `installer/install.sh`,
-  `ci/build.sh`, patches 0002 and 0005. The 41.5 MiB slot size of the
+- Flash slot names (`linux` = A, `image1` = B, `ubi-other` = the UBI of the slot
+  that does not run) and the UBI offset:
+  `tools/flash/common.h`, `kernelwrite.c`, `installer/install.sh`, `g2425g-slots`,
+  `ci/build.sh`, patches 0002, 0005 and 0090. The 41.5 MiB slot size of the
   issue #72 layout (`SLOT_SIZE_415M`, read-only support): `common.h`,
   `common.c` (`procmtd_layout_415m`), `installer/install.sh`,
   `tools/flash/mkfixture.py` (`ci/ssot.d/release.sh` checks the copies).
@@ -146,6 +151,13 @@ The SIP account limit is one value: `voice.MAX_ACCOUNT_SECTIONS` (8, twice
 
 - Test images go into **slot B only, with a one-shot boot**. Slot A keeps
   the working firmware. Never change the boot flags or slot A by hand.
+- Slot A is written by one program only, `g2425g-slots` with `g2425g-kernelwrite`,
+  and over the Nokia firmware only when the setting "Stock firmware" says "use its
+  place" and a person started that one update (owner's decision, 2027-01-02). The bootloader reads slot A's first page at every start:
+  while it is missing, a power cut leaves a router that only a serial cable can
+  start. So that block comes last, and nothing else may write there. The router
+  tests for it are in `notes/slot-updates-router-test.md`; until they have passed,
+  no release with it is promoted.
 - Every firmware must keep key-only SSH from preinit (port 22 on the LAN
   address).
 - Never reload the PPE (hardware NAT) at runtime. It has wedged the router.

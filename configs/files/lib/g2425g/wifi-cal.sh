@@ -9,8 +9,8 @@
 #   2. else the stock config UBI's file of the same data, attached and mounted
 #      read-only (size and chip ID checked). Some stock builds (Airtel) leave
 #      extfs empty; without an EEPROM the 5 GHz radio sends at 3 dBm.
-# extfs and config are only read. "wifi-cal" is the last erase block of slot
-# B's kernel region: a sysupgrade erases it (g2425g-kernelwrite rewrites the
+# extfs and config are only read. "wifi-cal" is the last erase block of the
+# running slot's kernel region (openwrt-patches/0090 puts it there): a sysupgrade erases it (g2425g-kernelwrite rewrites the
 # whole region and refuses a kernel that reaches it) and the next boot writes
 # it again. The block is written only when its content would change.
 #
@@ -27,7 +27,7 @@
 # must agree with them: ci/ssot.d/hw-wifi.sh compares.
 WIFICAL_PART=wifi-cal
 WIFICAL_SIZE=0x20000        # the partition: one erase block
-WIFICAL_SLOT_OFF=0x6e0000   # its offset in image1: UBI_OFF - ERASE_BLK
+WIFICAL_SLOT_OFF=0x6e0000   # its offset in the slot: UBI_OFF - ERASE_BLK
 WIFICAL_DATA=0x1000         # the header ends, the EEPROM cells begin
 WIFICAL_MAGIC='G2425G-WIFICAL 1'
 # band, nvmem cell offset and size, extfs item header, file in the config
@@ -202,24 +202,31 @@ wifical_current_ok() {
 	! head -c $((WIFICAL_DATA)) "$cur" | tr -d '\377' | grep -q ' none$'
 }
 
-# image1 still holds a kernel that ends before wifi-cal, and wifi-cal is where
+# the slot (A: "linux", B: "image1") that wifi-cal lies in
+wifical_slot() {
+	local p n part sys=${WIFICAL_SYS:-/sys/class/mtd}
+	part=$(cat "$sys/mtd$1/offset" 2>/dev/null) || return 1
+	for p in image1 linux; do
+		n=$(wifical_mtd $p) || return 1
+		[ $((part - $(cat "$sys/mtd$n/offset" 2>/dev/null || echo 0))) = $((WIFICAL_SLOT_OFF)) ] &&
+			{ echo "$n"; return 0; }
+	done
+	wifical_log "partition $WIFICAL_PART is not at a slot + $WIFICAL_SLOT_OFF"
+	return 1
+}
+
+# the slot still holds a kernel that ends before wifi-cal, and wifi-cal is where
 # and what this file expects
 wifical_layout_ok() {
-	local img=$1 part=$2 h total sys=${WIFICAL_SYS:-/sys/class/mtd} o1 o2
+	local img=$1 part=$2 h total
 	[ "$(wifical_mtd_col "$part" 2)" = $((WIFICAL_SIZE)) ] &&
 		[ "$(wifical_mtd_col "$part" 3)" = $((WIFICAL_SIZE)) ] || {
 		wifical_log "partition $WIFICAL_PART is not one erase block"
 		return 1
 	}
-	o1=$(cat "$sys/mtd$img/offset" 2>/dev/null)
-	o2=$(cat "$sys/mtd$part/offset" 2>/dev/null)
-	[ -n "$o1" ] && [ -n "$o2" ] && [ $((o2 - o1)) = $((WIFICAL_SLOT_OFF)) ] || {
-		wifical_log "partition $WIFICAL_PART is not at image1 + $WIFICAL_SLOT_OFF"
-		return 1
-	}
 	h=$(wifical_hex "$(wifical_dev "$img")" 0 12)
 	[ "${h%????????????????}" = 48445232 ] || {
-		wifical_log "image1 holds no HDR2 kernel"
+		wifical_log "the slot holds no HDR2 kernel"
 		return 1
 	}
 	total=$(wifical_le32 "${h#????????????????}") &&
@@ -243,11 +250,11 @@ wifical_write() {
 # fill wifi-cal if needed. 0: it holds what it should (or nothing to do)
 wifical_apply() {
 	local img part ext rc=0
-	img=$(wifical_mtd image1) && part=$(wifical_mtd "$WIFICAL_PART") &&
-		ext=$(wifical_mtd extfs) || {
-		wifical_log "no image1, $WIFICAL_PART or extfs partition"
+	part=$(wifical_mtd "$WIFICAL_PART") && ext=$(wifical_mtd extfs) || {
+		wifical_log "no $WIFICAL_PART or extfs partition"
 		return 1
 	}
+	img=$(wifical_slot "$part") || return 1
 	wifical_layout_ok "$img" "$part" || return 1
 	W=$(mktemp -d "${TMPDIR:-/tmp}/wifi-cal.XXXXXX") || return 1
 	EXTFS=$(wifical_dev "$ext") CFG= UBINUM=

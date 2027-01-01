@@ -71,8 +71,28 @@ else
 	has "$p86" "^\+  HDR2_VERSION := $(sed -n 's/^#define MARK_415M *"\(.*\)"$/\1/p' "$h")-" "MARK_415M"
 fi
 
+# ---- one image for both slots -----------------------------------------------
+# common.h MARK_AB marks an image whose kernel finds its own slot; the kernel
+# (patch 0090), the image recipe there and the shell say it again. "ubi-other"
+# is the UBI of the slot that does not run: in the device tree slot A's
+p90=$(ls openwrt-patches/0090-*.patch)
+AB=$(sed -n 's/^#define MARK_AB *"\(.*\)"$/\1/p' "$h") M415=$(sed -n 's/^#define MARK_415M *"\(.*\)"$/\1/p' "$h")
+[ -n "$AB" ] && [ -n "$M415" ] || no "$h: no value for MARK_AB or MARK_415M"
+for v in "OpenWrt-$AB" "$M415-$AB"; do
+	has "$p90" "^\+  HDR2_VERSION := $v" "MARK_AB in the image recipe"
+	has "$p90" "strncmp\(version, \"$v\", ${#v}\)" "MARK_AB in the kernel"
+	grep -q "[|[:blank:]]$v\*[|)]" configs/files/lib/g2425g/bootflag.sh || no "bootflag.sh g2425g_both_slots does not know $v ($h)"
+done
+[ "$(grep -c 'label = "ubi-other";' "$p90")" = 1 ] || no "$p90: want one ubi-other partition"
+other=$(printf '0x%x' $((0x80000 + $(def UBI_OFF))))
+for v in SLOT_SIZE SLOT_SIZE_415M; do
+	has "$p90" "^\+[[:space:]]*reg = <$other $(printf '0x%x' $(($(def $v) - $(def UBI_OFF))))>;" "ubi-other for $v"
+done
+grep -qF -- "-eq \$(($(def UBI_OFF)))" configs/files/lib/g2425g/bootflag.sh || no "bootflag.sh g2425g_running does not have UBI_OFF ($h)"
+
 # ---- failed-start limit ---------------------------------------------------
 s=configs/files/usr/share/rpcd/ucode/g2425g-slot.uc
+grep -q "boot_fail_num)\" -lt $FAILMAX \]" configs/files/usr/sbin/g2425g-slots || no "g2425g-slots settled() does not stop at $FAILMAX failed starts ($h)"
 grep -qx "const BOOT_FAIL_MAX = $FAILMAX;" "$s" || no "$s BOOT_FAIL_MAX is not $FAILMAX ($h)"
 
 # ---- issue #67 validity encoding -------------------------------------------

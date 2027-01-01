@@ -151,6 +151,48 @@ int mark_check(const uint8_t *version, int is_415m)
 	return -1;
 }
 
+int mark_ab(const uint8_t *version)
+{
+	static const char own[] = "OpenWrt-", big[] = MARK_415M "-";
+	size_t n = !memcmp(version, big, sizeof(big) - 1) ? sizeof(big) - 1 :
+		   sizeof(own) - 1;
+
+	return !memcmp(version, own, sizeof(own) - 1) &&
+	       !memcmp(version + n, MARK_AB, sizeof(MARK_AB) - 1);
+}
+
+static int sys_offset(const struct procmtd *pm, const char *sys_mtd,
+		      const char *name, uint64_t *out)
+{
+	const struct procmtd_ent *e = procmtd_by_name(pm, name, NULL);
+	unsigned long long v;
+	char path[300];
+	FILE *f;
+	int ok;
+
+	if (!e)
+		return -1;
+	snprintf(path, sizeof(path), "%s/mtd%d/offset", sys_mtd, e->idx);
+	f = fopen(path, "r");
+	if (!f)
+		return -1;
+	ok = fscanf(f, "%llu", &v) == 1;
+	fclose(f);
+	*out = v;
+	return ok ? 0 : -1;
+}
+
+int running_slot(const struct procmtd *pm, const char *sys_mtd)
+{
+	uint64_t a, b, u;
+
+	if (sys_offset(pm, sys_mtd, "linux", &a) < 0 ||
+	    sys_offset(pm, sys_mtd, "image1", &b) < 0 ||
+	    sys_offset(pm, sys_mtd, "ubi", &u) < 0)
+		return -1;
+	return u == a + UBI_OFF ? 0 : u == b + UBI_OFF ? 1 : -1;
+}
+
 int mtd_index_from_path(const char *path)
 {
 	const char *b = strrchr(path, '/');
@@ -333,6 +375,22 @@ int part_is_bad(struct part *p, uint64_t off)
 	}
 }
 
+unsigned long part_cut, part_ops;
+
+/* 1: this is the last operation, and it gets only half done */
+static int cut_here(void)
+{
+	return ++part_ops * 2 - 1 == part_cut;
+}
+
+static void cut_after(struct part *p)
+{
+	if (part_cut && part_ops * 2 >= part_cut) {
+		fsync(p->fd);
+		_exit(EX_CUT);
+	}
+}
+
 int part_erase(struct part *p, uint64_t off)
 {
 	if (off % p->erasesize || off + p->erasesize > p->size) {
@@ -347,8 +405,9 @@ int part_erase(struct part *p, uint64_t off)
 		if (!ff)
 			return -1;
 		memset(ff, 0xff, p->erasesize);
-		r = write_full_fd(p->fd, off, ff, p->erasesize);
+		r = write_full_fd(p->fd, off, ff, p->erasesize / (1 + cut_here()));
 		free(ff);
+		cut_after(p);
 		if (r < 0 || fsync(p->fd) < 0) {
 			fprintf(stderr, "error: emulated erase %s @0x%llx: %s\n",
 				p->path, (unsigned long long)off, strerror(errno));
@@ -384,11 +443,14 @@ int part_write(struct part *p, uint64_t off, const uint8_t *buf, size_t len)
 	for (size_t i = 0; i < len; i += p->writesize) {
 		if (all_ff(buf + i, p->writesize))
 			continue;
-		if (write_full_fd(p->fd, off + i, buf + i, p->writesize) < 0) {
+		if (write_full_fd(p->fd, off + i, buf + i, p->writesize /
+				  (1 + (p->file_mode && cut_here()))) < 0) {
 			fprintf(stderr, "error: write %s @0x%llx: %s\n", p->path,
 				(unsigned long long)(off + i), strerror(errno));
 			return -1;
 		}
+		if (p->file_mode)
+			cut_after(p);
 	}
 	if (p->file_mode) {
 		if (p->inject_corrupt) {

@@ -1,0 +1,501 @@
+#!/bin/sh
+# G-2425G: updates that go into the firmware slot that does not run, so that the
+# version before stays whole as the way back.
+#
+# The flash has two slots: A, where the router is delivered with the Nokia
+# firmware, and B, where the installer puts OpenWrt. The first updates are
+# written over slot B, as ever. Once COUNT_MIN updates have been confirmed here,
+# the next one may go into slot A and replace the Nokia firmware, if a person
+# has agreed to exactly that (see $ORDER). From then on the two slots take
+# turns. Who never agrees keeps the Nokia firmware and the old way. The web UI
+# keeps the person's choice in uci (g2425g-slot.uc keep_stock). It takes both: the
+# choice "use its place" (0) and the $ORDER of an update that a person started, so
+# neither an automatic update nor an order alone ever erases it.
+#
+# Where things are kept:
+#   $STORE/updates  on the stock firmware's "log" partition, which both slots
+#                   share and no update or factory reset touches. Lines:
+#                     count=<n>   updates confirmed since the installation
+#                     last=<id>   the last one counted, so that it counts once
+#                     A=, B=      the release in the slot
+#                     trying=<slot> <release>  an update into that slot has
+#                                 begun and was never confirmed: what is in the
+#                                 slot is of no use, but for a Nokia firmware
+#                                 that it had not begun to erase
+#                   Missing or damaged means "not enough updates yet".
+#   $STORE/voice    the two small files of the phone port's chip. They come from
+#                   the Nokia firmware; once that is gone, a factory reset
+#                   would else end the phone port for good. Without a good
+#                   copy here slot A is never written.
+#   $CACHE          what the web UI shows, for g2425g-slot.uc: running= other=
+#                   kind= (of the other slot: stock, openwrt, or broken)
+#                   release= failed= count= ready= why=
+#   $ORDER          made by cortex-update for one update: release=<name>, and
+#                   replace_stock=<sha256 of the image> after the person's yes.
+#                   untested=yes, by hand only: see tested()
+#   $PLAN           the slot that "write" writes; made by "begin"
+#   the mark in /etc/g2425g-commit-pending of the new system: "count <id>", or
+#                   "previous" after "previous" here
+#
+#   check <image>   0: goes into the other slot, 10: in place as ever, 74: no,
+#                   and why. Writes nothing
+#   begin <image>   the same question before the upgrade; leaves $PLAN
+#   write <image>   in the upgrade's RAM disk. Nothing but the slot that does
+#                   not run is written, the boot record last
+#   started [mark]  from g2425g-bootcount, once the system is healthy
+#   status          prints $CACHE
+#   previous [--write]  start the other slot's version again
+#   voice-restore   the phone port's files from $STORE, after a factory reset
+
+R=${SLOTS_ROOT:-}
+TMP=$R/tmp
+CACHE=$TMP/g2425g-slots
+ORDER=$TMP/g2425g-update
+PLAN=$TMP/g2425g-other-slot
+PENDING=etc/g2425g-commit-pending
+GAVE_UP=$TMP/g2425g-bootcount-gave-up
+DEV=${SLOTS_DEV:-/dev}
+PART=log
+VOL=logs
+FOLDER=g2425g		# g2425g-logs leaves it alone (ci/ssot.d/slots.tsv)
+COUNT_MIN=2
+RETRY=${SLOTS_RETRY:-2}
+STORE=
+MINE=
+
+# shellcheck source=/dev/null
+. "$R/lib/g2425g/bootflag.sh"
+
+say() { echo "$*"; logger -t g2425g-slots "$*" 2>/dev/null; }
+
+other_of() { [ "$1" = A ] && echo B || echo A; }
+part_of() { [ "$1" = A ] && echo linux || echo image1; }
+
+mtd_of() { sed -n "s/^mtd\([0-9]*\): .* \"$1\"\$/\1/p" "${STOCK_PROC_MTD:-/proc/mtd}" | head -n 1; }
+
+release_here() { sed -n "s/^RELEASE=['\"]\{0,1\}\([A-Za-z0-9._+-]*\).*/\1/p" "$R/etc/g2425g-release" 2>/dev/null; }
+
+# ---- the store ---------------------------------------------------------------
+
+open_store() {
+	local dev m
+
+	[ -z "$STORE" ] || return 0
+	# shellcheck source=/dev/null
+	. "$R/lib/g2425g/stock-volume.sh" || return 1
+	dev=$(stock_volume $PART $VOL) || return 1
+	# g2425g-logs has it mounted most of the time
+	m=$(awk -v d="$dev:$VOL" '$1 == d && $3 == "ubifs" && $4 ~ /^rw/ { print $2; exit }' "${SLOTS_MOUNTS:-/proc/mounts}")
+	if [ -z "$m" ]; then
+		m=$TMP/g2425g-slots.mnt
+		mkdir -p "$m" && mount -t ubifs -o noatime "$dev:$VOL" "$m" || return 1
+		MINE=$m
+	fi
+	STORE=$m/$FOLDER
+	mkdir -p "$STORE" || { STORE=; return 1; }
+}
+
+close_store() {
+	[ -z "$MINE" ] || { sync; umount "$MINE"; }
+	MINE= STORE=
+}
+
+get() { sed -n "s/^$1=\([A-Za-z0-9 ._+-]*\)\$/\1/p" "$STORE/updates" 2>/dev/null | head -n 1; }
+
+count() { local n; n=$(get count); case "$n" in ''|*[!0-9]*|??????*) echo 0 ;; *) echo "$n" ;; esac; }
+
+# set_state <name> <value>...: all in one step, old or new after a power cut
+set_state() {
+	local f=$STORE/updates
+
+	cat "$f" > "$TMP/g2425g-slots.new" 2>/dev/null || : > "$TMP/g2425g-slots.new"
+	while [ $# -ge 2 ]; do
+		sed -i "/^$1=/d" "$TMP/g2425g-slots.new"
+		[ -z "$2" ] || echo "$1=$2" >> "$TMP/g2425g-slots.new"
+		shift 2
+	done
+	cmp -s "$TMP/g2425g-slots.new" "$f" && return 0
+	cat "$TMP/g2425g-slots.new" > "$f.new" && sync && mv "$f.new" "$f" && sync &&
+		cmp -s "$TMP/g2425g-slots.new" "$f"
+}
+
+# ---- what is where -------------------------------------------------------------
+
+# kind <slot>: what the slot that does not run holds
+kind() {
+	local n t k=openwrt
+
+	n=$(mtd_of "$(part_of "$1")")
+	[ "$1" = B ] || head -c 48 "$DEV/mtd$n" 2>/dev/null | g2425g_both_slots || k=stock
+	[ -z "$STORE" ] || t=$(get trying)
+	# an update that stopped before it erased anything left the Nokia firmware
+	# whole: it takes a new yes
+	[ "${t%% *}" != "$1" ] || { [ $k = stock ] && ! erased; } || k=broken
+	echo $k
+}
+
+# an update starts with the other slot's UBI: its first block is empty or has UBI's
+# mark then. What can't be read does not count, so that in doubt the Nokia firmware stays
+erased() {
+	case "$(head -c 4 "$DEV/mtd$(mtd_of ubi-other)" 2>/dev/null | hexdump -v -e '1/1 "%02x"')" in
+		55424923|ffffffff) return 0 ;;
+	esac
+	return 1
+}
+
+# Kinds of this router on which nobody has tried slot A yet: 41.5 MiB slots (issue
+# #72), and the other form of the boot record (issue #67, "format:" in the output).
+# They keep the Nokia firmware (notes/slot-updates-router-test.md)
+tested() {
+	grep -q '^mtd[0-9]*: 02200000 .* "linux"$' "${STOCK_PROC_MTD:-/proc/mtd}" &&
+		! "${G2425G_BF:-$R/usr/sbin/g2425g-bootflag}" show 2>/dev/null | grep -q '^format:'
+}
+
+voice_ok() { "$R/usr/sbin/g2425g-dxs-extract" -n -s "$STORE/voice" >/dev/null 2>&1; }
+
+save_voice() {
+	local FW_DIR=
+
+	voice_ok && return 0
+	mkdir -p "$STORE/voice" || return 1
+	[ ! -r "$R/usr/share/g2425g-fxs/fxs.env" ] || . "$R/usr/share/g2425g-fxs/fxs.env"
+	# the copy in use, else the Nokia firmware itself; both are checked
+	{ [ -n "$FW_DIR" ] && "$R/usr/sbin/g2425g-dxs-extract" -s "$R$FW_DIR" -o "$STORE/voice"; } >/dev/null 2>&1 ||
+		"$R/usr/sbin/g2425g-dxs-extract" -o "$STORE/voice" >/dev/null 2>&1
+	sync
+	voice_ok || { say "the phone port's files could not be kept: updates do not replace the Nokia firmware"; return 1; }
+	say "kept the phone port's files on the $PART partition"
+}
+
+cache() {
+	local run other k ready=0 why= t=
+
+	run=$(g2425g_running) other=$(other_of "$run") k=$(kind "$other")
+	if [ -z "$STORE" ]; then
+		why=store
+	elif [ "$k" != stock ]; then
+		ready=1
+	elif ! tested; then
+		why=untested
+	elif ! voice_ok; then
+		why=voice
+	elif ! "$R/usr/sbin/g2425g-kernelwrite" --can-write "$other" >/dev/null 2>&1; then
+		why=flash
+	else
+		ready=1
+	fi
+	[ -z "$STORE" ] || t=$(get trying)
+	{
+		echo "running=$run"
+		echo "other=$other"
+		echo "kind=$k"
+		echo "release=$([ "$k" != openwrt ] || [ -z "$STORE" ] || get "$other")"
+		echo "failed=$([ "$k" != broken ] || echo "${t#* }")"
+		echo "count=$([ -n "$STORE" ] && count || echo 0)"
+		echo "count_min=$COUNT_MIN"
+		echo "ready=$ready"
+		echo "why=$why"
+	} > "$CACHE.new" && mv "$CACHE.new" "$CACHE"
+}
+
+# The choice was about the firmware that is gone now. One that the person puts back
+# from a backup later is not erased without asking again
+forget_choice() {
+	uci -q get system.@system[0].keep_stock >/dev/null 2>&1 || return 0
+	uci -q delete system.@system[0].keep_stock && uci -q commit system
+}
+
+started() {
+	local run t id c
+
+	run=$(g2425g_running)
+	if open_store; then
+		g2425g_bf_load
+		t=$(get trying)
+		if ! g2425g_kept; then
+			# a first installation that waits for "Keep OpenWrt". After an
+			# update the mark is there, and bootcount has committed it
+			[ -n "$1" ] || [ -e "$R/$PENDING" ] || [ "$(kind "$(other_of "$run")")" != stock ] ||
+				set_state count 0 last '' trying '' A '' B "$(release_here)"
+		else
+			case "$1" in
+			"count "*)
+				id=${1#count }; c=$(count)
+				[ "$id" = "$(get last)" ] || set_state count $((c + 1)) last "$id" ;;
+			esac
+			[ "${t%% *}" != "$run" ] || set_state trying ''
+			set_state "$run" "$(release_here)"
+		fi
+		if [ "$(kind A)" != stock ]; then
+			forget_choice
+		elif [ "$run" != A ]; then
+			save_voice
+		fi
+	fi
+	cache
+	close_store
+}
+
+# ---- where does an update go? ----------------------------------------------------
+
+ordered() { sed -n "s/^$1=\([A-Za-z0-9._+-]*\)\$/\1/p" "$ORDER" 2>/dev/null | head -n 1; }
+
+kernel_of() {
+	local d
+
+	d=$(tar tf "$1" | grep -m 1 '^sysupgrade-.*/$') && tar xOf "$1" "${d%/}/$2"
+}
+
+# the boot record says what it has to for a write into the other slot
+settled() {
+	local i=1
+
+	[ "$1" = A ] && i=0
+	g2425g_bf_load && g2425g_kept && [ "$(g2425g_bf_get next_active)" = $i ] &&
+		[ "$(g2425g_bf_get records_match)" = 1 ] && [ "$(g2425g_bf_get boot_fail_num)" -lt 9 ] &&
+		[ "$(g2425g_bf_get image0_is_valid)$(g2425g_bf_get image1_is_valid)" = 11 ]
+}
+
+# cortex-update shows the last 300 characters of this: below 270 each
+refuse() {
+	echo "$1 Nothing was changed.${2:+ $2}"
+	return 74
+}
+
+why_not_settled() {
+	local i=1
+
+	[ "$1" = A ] && i=0
+	if [ "$(g2425g_bf_get active)" != $i ] || [ "$(g2425g_bf_get commit)" != $((1 - i)) ]; then
+		refuse "The boot flags do not allow an upgrade." "Ask for help before you restart the router, with the output of: g2425g-bootflag show"
+	elif [ -e "$GAVE_UP" ]; then
+		refuse "This version did not start properly (no SSH or no LAN address), and the next restart starts the version before." "Restart the router, then try again."
+	elif [ -e "$R/$PENDING" ]; then
+		refuse "This router is still testing its last upgrade." "Wait about two minutes and try again. If it still says this after 10 minutes, run: logread -e bootcount"
+	else
+		refuse "The next restart starts the version in the other slot." "Restart the router, then try again."
+	fi
+}
+
+# way <image>: the exit codes of "check"; OTHER is the slot for 0
+way() {
+	local run k ab=0 out rc=0 h=$TMP/g2425g-slots.kernel
+
+	run=$(g2425g_running) OTHER=$(other_of "$run")
+	open_store
+	k=$(kind "$OTHER")
+	kernel_of "$1" kernel > "$h" && g2425g_both_slots < "$h" && ab=1
+
+	if [ "$k" = stock ]; then
+		# every doubt: in place, as ever
+		if [ -n "$STORE" ] && [ "$(count)" -ge $COUNT_MIN ] && [ $ab = 1 ] && settled "$run" && voice_ok &&
+		   { tested || [ "$(ordered untested)" = yes ]; } &&
+		   [ "$(uci -q get system.@system[0].keep_stock)" = 0 ] &&
+		   [ -n "$(ordered replace_stock)" ] && [ "$(ordered replace_stock)" = "$(sha256sum < "$1" | cut -d ' ' -f 1)" ] &&
+		   "$R/usr/sbin/g2425g-kernelwrite" "$h" --slot "$OTHER" >/dev/null 2>&1; then
+			:
+		else
+			rc=10
+		fi
+	elif ! settled "$run"; then
+		why_not_settled "$run"
+		rc=74
+	elif [ "$OTHER" = A ] && [ $ab = 0 ]; then
+		# an older release: it only runs from slot B
+		if [ "$k" = openwrt ]; then
+			rc=10
+		else
+			refuse "This older version can only replace the one that runs, and there would be no way back: the last update was not finished." "Install a current version first."
+			rc=74
+		fi
+	elif ! out=$("$R/usr/sbin/g2425g-kernelwrite" "$h" --slot "$OTHER" 2>&1); then
+		if [ "$OTHER" = A ] && [ "$k" = openwrt ]; then
+			rc=10
+		else
+			refuse "The other firmware slot can't be written ($(echo "$out" | sed -n 's/^refuse: //p' | head -n 1 | head -c 120))."
+			rc=74
+		fi
+	fi
+	rm -f "$h"
+	return $rc
+}
+
+begin() {
+	local rc
+
+	rm -f "$PLAN"
+	way "$1"; rc=$?
+	if [ $rc = 0 ]; then
+		# what is in the slot is of no use from here on. Before the Nokia
+		# firmware goes, that has to be on the flash
+		if [ -n "$STORE" ] && set_state trying "$OTHER $(ordered release)" "$OTHER" ''; then
+			:
+		elif [ "$(kind "$OTHER")" = stock ]; then
+			rc=10
+		fi
+	fi
+	if [ $rc = 0 ]; then
+		clean_latch "$R/etc"
+		echo "$OTHER" > "$PLAN"
+	fi
+	close_store
+	[ $rc = 0 ] && say "the update goes into slot $OTHER"
+	return 0
+}
+
+# A version that is left on purpose did not hang: without this its next start
+# would take hardware NAT for the culprit (/lib/preinit/05_wait_lan)
+clean_latch() { rm -f "$1/econet-ppe.running" "$1/econet-ppe.cuts"; sync; }
+
+# ---- the upgrade itself, in the RAM disk --------------------------------------------
+
+sum() { sha256sum | cut -d ' ' -f 1; }
+
+fail() { say "$* The version that ran until now stays."; return 1; }
+
+# A factory reset and an update in place leave this volume alone
+keep_provisioning() {
+	local from to f=$TMP/g2425g-provisioning
+
+	from=$(nand_find_volume "$(nand_find_ubi ubi)" provisioning)
+	[ -n "$from" ] && cat "$DEV/$from" > "$f" && [ -n "$(tr -d '\000\377' < "$f" | head -c 1)" ] || return 0
+	to=$(nand_find_ubi $CI_UBIPART)
+	[ -n "$(nand_find_volume "$to" provisioning)" ] || ubimkvol "$DEV/$to" -N provisioning -s 131072
+	to=$(nand_find_volume "$to" provisioning)
+	[ -n "$to" ] && ubiupdatevol "$DEV/$to" "$f" || say "the provisioning data could not be copied; it is still in the other slot"
+}
+
+write() {
+	local img=$1 slot vol len cfg=$TMP/g2425g-cfg k=$TMP/g2425g-kernel.hdr2 save=$TMP/g2425g-flag-save
+	local tgz=$TMP/sysupgrade.tgz mnt=$TMP/g2425g-check n rc
+
+	slot=$(cat "$PLAN") || return 1
+	# shellcheck source=/dev/null
+	{
+		. "$R/lib/functions.sh"
+		. "$R/lib/functions/system.sh"
+		. "$R/lib/upgrade/common.sh"
+		. "$R/lib/upgrade/nand.sh"
+	}
+	# sourced again: nand.sh has a CI_UBIPART of its own
+	CI_KERNPART=none CI_UBIPART=ubi-other
+	CI_KERN_UBIPART= CI_ROOT_UBIPART= CI_DATA_UBIPART=
+
+	kernel_of "$img" kernel > "$k" && "$R/usr/sbin/g2425g-kernelwrite" "$k" --slot "$slot" ||
+		{ fail "Slot $slot can't be written."; return 1; }
+
+	rm -rf "$cfg"
+	mkdir -p "$cfg/etc"
+	[ ! -f "$tgz" ] || tar xzf "$tgz" -C "$cfg" || { fail "The settings can't be unpacked."; return 1; }
+	echo "count $(cat /proc/sys/kernel/random/uuid)" > "$cfg/$PENDING"
+	tar czf "$tgz" -C "$cfg" . || { fail "The settings can't be packed."; return 1; }
+	rm -rf "$cfg"
+
+	# 1. the root filesystem, OpenWrt's small "provisioning" volume if there
+	# is something in it, and the settings
+	n=$(find_mtd_index $CI_UBIPART)
+	[ -n "$n" ] && nand_detach_ubi $CI_UBIPART && ubiformat "$DEV/mtd$n" -y -q && nand_upgrade_tar "$img" ||
+		{ fail "The root filesystem can't be written."; return 1; }
+	vol=$(nand_find_volume "$(nand_find_ubi $CI_UBIPART)" rootfs)
+	len=$(kernel_of "$img" root | wc -c)
+	[ -n "$vol" ] && [ "$len" -gt 0 ] && [ "$(head -c "$len" "$DEV/$vol" | sum)" = "$(kernel_of "$img" root | sum)" ] ||
+		{ fail "The root filesystem does not read back."; return 1; }
+	keep_provisioning
+	n=$(sum < "$tgz")
+	nand_restore_config "$tgz" || { fail "The settings can't be written."; return 1; }
+	vol=$(nand_find_volume "$(nand_find_ubi $CI_UBIPART)" rootfs_data)
+	mkdir -p "$mnt" && mount -t ubifs -o ro "$DEV/$vol" "$mnt"
+	rc=$(sum < "$mnt/$BACKUP_FILE")
+	umount "$mnt"
+	[ "$rc" = "$n" ] || { fail "The settings do not read back."; return 1; }
+	nand_detach_ubi $CI_UBIPART || { fail "Slot $slot is in use."; return 1; }
+
+	# 2. the kernel, its first block last
+	while :; do
+		"$R/usr/sbin/g2425g-kernelwrite" "$k" --slot "$slot" --write
+		rc=$?
+		[ $rc = 4 ] || break
+		# nothing would start now: never leave here
+		say "DO NOT UNPLUG THE ROUTER. Trying the first block of slot $slot again."
+		sleep "$RETRY"
+	done
+	[ $rc = 0 ] || { fail "The kernel can't be written."; return 1; }
+
+	# 3. one start of the new version; the default stays
+	rm -rf "$save"
+	mkdir -p "$save/1" "$save/2"
+	"$R/usr/sbin/g2425g-bootflag" trial-other --write --save-dir "$save/1" ||
+		"$R/usr/sbin/g2425g-bootflag" trial-other --write --save-dir "$save/2" ||
+		{ fail "The boot record can't be written."; return 1; }
+	say "slot $slot is written and starts next"
+}
+
+# ---- back to the version before -------------------------------------------------------
+
+previous() {
+	local run other save=$TMP/g2425g-flag-save.$$ mnt=$TMP/g2425g-previous n dev v vol= rel rc=1
+
+	run=$(g2425g_running) other=$(other_of "$run")
+	open_store || { echo "refuse: the records of the updates can't be read"; return 1; }
+	if [ "$(kind "$other")" != openwrt ]; then
+		echo "refuse: the other slot holds no version that worked"
+		close_store
+		return 1
+	fi
+	if [ "$1" != --write ]; then
+		close_store
+		"$R/usr/sbin/g2425g-bootflag" trial-other
+		return
+	fi
+	"$R/usr/sbin/g2425g-bootflag" trial-other >/dev/null || { close_store; return 1; }
+
+	n=$(mtd_of ubi-other)
+	ubiattach -m "$n" >/dev/null 2>&1
+	dev=$(ubi_of "$n") && for v in "${STOCK_SYS:-/sys/class}"/ubi/"${dev}"_*; do
+		[ "$(cat "$v/name" 2>/dev/null)" = rootfs_data ] && vol=${v##*/}
+	done
+	# the mark makes that version check and keep itself, as after an update
+	mkdir -p "$mnt" "$save"
+	if [ -n "$vol" ] && mount -t ubifs -o noatime "$DEV/$vol" "$mnt"; then
+		if [ -d "$mnt/upper/etc" ]; then
+			clean_latch "$mnt/upper/etc"
+			echo previous > "$mnt/upper/$PENDING" && sync && rc=0
+		else
+			echo "refuse: the other slot has no settings"
+		fi
+		umount "$mnt" || rc=1
+	else
+		echo "refuse: the settings in the other slot can't be read"
+	fi
+	[ -z "$dev" ] || ubidetach -m "$n" >/dev/null 2>&1
+	if [ $rc = 0 ]; then
+		rel=$(get "$other")
+		set_state trying "$other $rel" && "$R/usr/sbin/g2425g-bootflag" trial-other --write --save-dir "$save"
+		rc=$?
+		[ $rc = 0 ] && clean_latch "$R/etc" || set_state trying ''
+	fi
+	close_store
+	return $rc
+}
+
+voice_restore() {
+	local rc
+
+	open_store || return 1
+	"$R/usr/sbin/g2425g-dxs-extract" -s "$STORE/voice"
+	rc=$?
+	close_store
+	return $rc
+}
+
+trap close_store EXIT
+case "$1" in
+	check) way "$2" ;;
+	begin) begin "$2" ;;
+	write) write "$2" ;;
+	started) started "$2" ;;
+	status) [ -e "$CACHE" ] || cache; cat "$CACHE" ;;
+	previous) previous "$2" ;;
+	voice-restore) voice_restore ;;
+	*) echo "usage: g2425g-slots check|begin|write <image>|started [mark]|status|previous [--write]|voice-restore" >&2; exit 2 ;;
+esac

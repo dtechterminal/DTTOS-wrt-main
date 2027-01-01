@@ -1,6 +1,6 @@
 {
 	"g2425g-slot": {
-		"description": "Nokia G-2425G boot slots: show the slot state, keep OpenWrt (commit slot B) or return to the stock firmware",
+		"description": "Nokia G-2425G boot slots: show the slot state, keep OpenWrt, return to the stock firmware or start the version before",
 		"read": {
 			"ubus": {
 				"g2425g.slot": [ "status" ]
@@ -8,7 +8,7 @@
 		},
 		"write": {
 			"ubus": {
-				"g2425g.slot": [ "keep", "revert", "keepalive" ]
+				"g2425g.slot": [ "keep", "revert", "previous", "keep_stock", "keepalive" ]
 			}
 		}
 	}

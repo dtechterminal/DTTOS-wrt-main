@@ -598,7 +598,8 @@ check_rootfs() {
 		etc/init.d/cortex-recover etc/rc.d/S11cortex-recover"
 	if [ -z "$DEVICE_DIR" ]; then
 		want="$want etc/uci-defaults/99-g2425g-slotb-test lib/preinit/15_early_ssh sbin/g2425g-deadman
-			usr/sbin/g2425g-bootflag usr/share/rpcd/ucode/g2425g-slot.uc usr/share/rpcd/acl.d/g2425g-slot.json
+			usr/sbin/g2425g-bootflag usr/sbin/g2425g-kernelwrite usr/sbin/g2425g-slots
+			usr/share/rpcd/ucode/g2425g-slot.uc usr/share/rpcd/acl.d/g2425g-slot.json
 			lib/preinit/82_g2425g_wifi_cal lib/g2425g/wifi-cal.sh usr/libexec/g2425g-voice/run
 			lib/g2425g/wifi.sh etc/rc.button/rfkill etc/rc.button/lights_toggle
 			etc/rc.button/wps etc/rc.wps/40-wps_ap"
@@ -625,6 +626,8 @@ check_rootfs() {
 	done
 	[ -n "$DEVICE_DIR" ] || cmp -s "$tmp/r/usr/sbin/g2425g-bootflag" "$TOP/tools/flash/build/mipsel/bootflag" ||
 		die "the image's g2425g-bootflag is not this build's bootflag"
+	[ -n "$DEVICE_DIR" ] || cmp -s "$tmp/r/usr/sbin/g2425g-kernelwrite" "$TOP/tools/flash/build/mipsel/kernelwrite" ||
+		die "the image's g2425g-kernelwrite is not this build's kernelwrite"
 	local k
 	[ -s "$tmp/r/usr/sbin/dropbear" ] || die "image is missing /usr/sbin/dropbear"
 	for k in $SSH_KEX; do
@@ -682,7 +685,7 @@ check_device_rootfs() {
 		! grep -qxF -- "$p" <<<"$list" || die "the image has /$p ($DEVICE files.drop)"
 	done <"$DEVICE_DIR/files.drop"
 	p=${DROP_FILES:-'/(gpon-onu|gpon-rxmon|ux3320[a-z-]*|en7571[a-z-]*|phy-airoha-xpon[a-z0-9-]*|optical[-_]frontend|i2c-en7528-sif|en75xx[a-z0-9_-]*|drv_tapi_dxs|slic-dxs[a-z0-9-]*)\.ko$|^usr/s?bin/(asterisk|omcid)$'}
-	! grep -E "^usr/sbin/g2425g-(bootflag|kernelwrite)$|$p" <<<"$list" ||
+	! grep -E "^usr/sbin/g2425g-(bootflag|kernelwrite|slots)$|$p" <<<"$list" ||
 		die "the image has a part that $DEVICE must not have (above)"
 	# base-files is not rebuilt for a new CONFIG_TARGET_PREINIT_IP alone
 	p=$(sed -n 's/^CONFIG_TARGET_PREINIT_IP=//p' "$DEVICE_DIR/diffconfig")
@@ -760,10 +763,13 @@ stage_bundle_device() {
 
 # check_image on the images the build stage left in bin/
 stage_check() {
-	local pre p mark v
+	local pre p mark ab v want
 	# the flash tools tell the two images apart by this mark
 	mark=$(sed -n 's/^#define MARK_415M *"\(.*\)"$/\1/p' "$TOP/tools/flash/common.h")
 	[ -n "$mark" ] || die "tools/flash/common.h: no MARK_415M"
+	# and an image that may go into slot A by this one
+	ab=$(sed -n 's/^#define MARK_AB *"\(.*\)"$/\1/p' "$TOP/tools/flash/common.h")
+	[ -n "$ab" ] || die "tools/flash/common.h: no MARK_AB"
 	for p in $PROFILES; do
 		pre=$OPENWRT_DIR/bin/targets/$TARGET/$IMG_BASE-$p-squashfs
 		[ -f "$pre-factory.bin" ] && [ -f "$pre-sysupgrade.bin" ] || die "images of $p missing in ${pre%/*} (build stage)"
@@ -771,9 +777,13 @@ stage_check() {
 		v=$(dd if="$pre-factory.bin" bs=1 skip=16 count=${#mark} 2>/dev/null)
 		if [ "$p" = "$NOKIA_415M" ]; then
 			[ "$v" = "$mark" ] || die "$p: the image's version does not start with $mark"
+			want=$mark-$ab
 		else
 			[ "$v" != "$mark" ] || die "$p: the image is marked $mark, for the other flash layout"
+			want=OpenWrt-$ab
 		fi
+		v=$(dd if="$pre-factory.bin" bs=1 skip=16 count=${#want} 2>/dev/null)
+		[ "$v" = "$want" ] || die "$p: the image's version does not start with $want (an image for both slots)"
 	done
 	check_openssl_pq
 }
@@ -1046,6 +1056,10 @@ check_updater_assets() {
 		die "update.uc ASSET '$asset' is not the sysupgrade image this build makes ($IMG_PREFIX-squashfs-sysupgrade.bin)"
 	grep -q '^export function asset(' "$u" || die "update.uc has no asset(): $NOKIA_415M would be offered the image for the other flash layout"
 	[ "$sums" = "$SUMS_ASSET" ] || die "update.uc SUMS '$sums' is not $SUMS_ASSET"
+	# the note for one update (a feed from before it has none)
+	sums=$(sed -n "s|^export const SLOT_ORDER = '/tmp/\([^']*\)';.*|\1|p" "$u")
+	[ -z "$sums" ] || grep -qxF "ORDER=\$TMP/$sums" "$TOP/configs/files/usr/sbin/g2425g-slots" ||
+		die "update.uc SLOT_ORDER /tmp/$sums is not the ORDER of g2425g-slots"
 	# SIG: a feed from before release signatures (the cortex pin up to
 	# 431b5fb) has none; then there is nothing to compare yet
 	sig=$(sed -n "s/^export const SIG = '\([^']*\)';.*/\1/p" "$u")
@@ -1165,6 +1179,8 @@ lint_contract() {
 /tmp/g2425g-boot-healthy configs/files/etc/init.d/g2425g-bootcount packages/g2425g-voice/files/g2425g-voice.run
 /tmp/g2425g-bootcount-gave-up configs/files/etc/init.d/g2425g-bootcount packages/g2425g-voice/files/g2425g-voice.run openwrt-patches/*.patch
 /tmp/g2425g-bootcount.pid configs/files/etc/init.d/g2425g-bootcount configs/files/usr/share/rpcd/ucode/g2425g-slot.uc
+/g2425g-slots configs/files/usr/sbin/g2425g-slots configs/files/usr/share/rpcd/ucode/g2425g-slot.uc
+/g2425g-other-slot configs/files/usr/sbin/g2425g-slots openwrt-patches/*.patch
 EOF
 }
 
@@ -1286,7 +1302,7 @@ write_notes() {
 ## About
 
 DTTOS for the Nokia G-2425G (EcoNet EN7528), based on OpenWrt, installed into
-the second firmware slot. The stock firmware in slot A is never touched, and the first
+the second firmware slot. Installing never touches the stock firmware in slot A, and the first
 boot is a one-shot trial: if you do not click **Keep OpenWrt** in the web UI
 within $mins minutes, or the box restarts, it goes back to stock by itself.
 
@@ -1353,6 +1369,12 @@ way back to stock: [README](https://github.com/$REPO#readme).
 Boxes running a release show this update in the web UI (Settings > System >
 Firmware, and a popup) and install it with one click. By hand: use
 \`$sup\` with sysupgrade (LuCI: System > Backup / Flash Firmware).
+
+An update can go into the firmware slot that is not running, so the version you
+have stays on the router as the way back. The first time, this erases the stock
+firmware. The router asks you before that, keeps no copy of it, and never does it
+for an update at night or by hand. Make your own backup first:
+[install guide](https://github.com/$REPO/blob/main/notes/install-guide.md#2-back-up-everything-first).
 
 ## G-2425G-A with 41.5 MiB firmware slots
 

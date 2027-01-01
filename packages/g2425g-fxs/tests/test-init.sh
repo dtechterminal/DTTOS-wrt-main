@@ -130,7 +130,7 @@ grep -qx 'result=passed' "$STATE_FILE" && grep -qx 'rom=HW 0x1' "$STATE_FILE" &&
 
 FWS= load_check "no blobs, identify" identify 0
 FWS= load_check "no blobs, firmware" firmware 1
-grep -q "needs $FW_DIR/DXS_FW.bin\. Copy" "$tmp/log" && [ ! -s "$tmp/mods" ] && ok || bad "firmware message: $(cat "$tmp/log")"
+grep -q "needs $FW_DIR/DXS_FW.bin\. Get it back" "$tmp/log" && [ ! -s "$tmp/mods" ] && ok || bad "firmware message: $(cat "$tmp/log")"
 FWS=DXS_FW.bin load_check "firmware only, start" start 0
 FWS=DXS_FW.bin load_check "firmware only, bbd" bbd 1
 grep -q "needs $FW_DIR/DXS_BBD_IBB12.bin (README" "$tmp/log" && ok || bad "BBD message: $(cat "$tmp/log")"

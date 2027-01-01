@@ -3,7 +3,8 @@
 # partition; the writable part of OpenWrt's own is about 8 MB.
 #
 # The partition holds stock's UBI volume "datas" (UBIFS), used as it is, in the
-# folder openwrt/. Early in the boot it goes over /usr, /www and /opt, where
+# folder openwrt/ for firmware slot B and openwrt-a/ for slot A, so that a way
+# back to the version in the other slot finds its apps. Early in the boot it goes over /usr, /www and /opt, where
 # packages put nearly all of their files. Everything else stays where it was:
 # the settings and init scripts (/etc), apk's database and kernel modules
 # (/lib), the fibre identity, the PPE and boot-slot records. So without the
@@ -38,7 +39,7 @@
 
 R=${APPS_ROOT:-}
 MNT=$R/tmp/g2425g-apps
-STORE=$MNT/openwrt
+STORE=$MNT/openwrt OTHER=$MNT/openwrt-a
 OVL=$R/overlay
 ROM=$R/rom
 ID_ROOT=$OVL/.g2425g-apps-id
@@ -62,6 +63,9 @@ LOCK="--wait 600"
 
 # shellcheck source=/dev/null
 . "$R/lib/g2425g/stock-volume.sh"
+# shellcheck source=/dev/null
+. "$R/lib/g2425g/bootflag.sh"
+[ "$(g2425g_running)" = B ] || { STORE=$MNT/openwrt-a; OTHER=$MNT/openwrt; }
 
 say() { logger -t g2425g-apps "$*"; }
 num() { local n; n=$(cat "$1" 2>/dev/null); case "$n" in ''|*[!0-9]*) echo 0 ;; *) echo "$n" ;; esac; }
@@ -180,6 +184,14 @@ forget_lost() {
 	sync
 }
 
+# the other slot's apps only stay while there is room: less than a quarter free
+make_room() {
+	[ -e "$OTHER" ] && df -k "$MNT" 2>/dev/null | awk 'END { exit !($2 > 0 && $4 * 4 < $2) }' || return 0
+	say "little room left: deleting the apps of the version in the other slot"
+	rm -rf "$OTHER"
+	sync
+}
+
 put_back() {
 	local wait=$WAIT round=0 names fix p left gone=
 
@@ -248,6 +260,7 @@ settle() {
 	rm -rf "$MNT"/.old-*
 	take_saved
 	[ -e "$OVL/.g2425g-apps-lost" ] && forget_lost
+	make_room
 	put_back
 }
 

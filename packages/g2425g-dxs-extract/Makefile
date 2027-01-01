@@ -2,8 +2,10 @@
 # g2425g-dxs-extract: copy the phone port's MaxLinear DXS firmware
 # (DXS_FW.bin, DXS_BBD_IBB12.bin) out of the router's own stock firmware.
 #
-# The blobs are never shipped or downloaded. Every G-2425G still has the
-# stock firmware in slot A (mtd "linux"); its root filesystem is squashfs
+# The blobs are never shipped or downloaded. A G-2425G has the stock firmware
+# in slot A (mtd "linux") until an update goes there with the owner's consent;
+# /usr/sbin/g2425g-slots keeps a copy of the two files before that (-s). The
+# stock firmware's root filesystem is squashfs
 # with the legacy LZMA compressor, which the OpenWrt kernel cannot mount.
 # g2425g-dxs-extract reads it in userspace from /dev/mtdNro (read-only),
 # decodes only the blocks of the two files and writes them to
@@ -19,7 +21,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=g2425g-dxs-extract
 PKG_VERSION:=1.0
-PKG_RELEASE:=2
+PKG_RELEASE:=3
 PKG_LICENSE:=GPL-2.0-only
 PKG_MAINTAINER:=Ankur Pandey <ankurpandeyvns@gmail.com>
 

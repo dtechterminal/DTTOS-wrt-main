@@ -419,6 +419,45 @@ run "bootflag under OpenWrt: back to stock" 0 $BFC commit-slot0 --write --save-d
 check "  slot A untouched by all of this" "[ \"\$(sha256sum < $C/d72a/mtd2)\" = \"$A2\" ]"
 rm -rf $C/d72a $C/d72b $C/d72x $C/d34 $C/save72* $C/mtd9.72 $C/blk72 $C/pm72x $C/k72.hdr2 $C/pmow $C/k415 $C/k34 $C/s415.bin $C/s34.bin $C/st34.bin $C/f415.bin $C/f34.bin
 
+echo "=== kernelwrite: real-time priority for the block the bootloader needs (rtshim.c: musl, and the kernel's answer)"
+R=$C/rt; mkdir -p $R/sys
+$FX devset $R/dev --stock $C/stock.bin
+# OpenWrt's names, running from slot A, a whole slot B to write over
+sed -e '/"rootfs"/d' -e 's/"image1"/"image1"\nmtd3: 01b00000 00020000 "ubi"/' $R/dev/proc_mtd > $R/proc_mtd
+mkdir $R/sys/mtd2 $R/sys/mtd3 $R/sys/mtd4
+echo $((0x80000)) > $R/sys/mtd2/offset; echo $((0x780000)) > $R/sys/mtd3/offset; echo $((0x2280000)) > $R/sys/mtd4/offset
+cp $C/slotb.bin $R/dev/mtd4; truncate -s $((0x2200000)) $R/dev/mtd4
+head -c $(( $(od -An -tu4 -j8 -N4 $C/f.bin) )) $C/f.bin > $R/k
+printf 'dev: size erasesize name\nmtd0: 00020000 00020000 "wifi-cal"\n' > $R/pmcal
+mkdir -p $R/cal; head -c 131072 /dev/urandom > $R/cal/mtd0; cp $R/cal/mtd0 $R/cal.orig
+rt() {	# rt [RT_REFUSE=1] PROGRAM ARGS... with an empty log
+	rm -f $R/log $R/kmsg
+	env ASAN_OPTIONS=detect_leaks=0:verify_asan_link_order=0 LD_PRELOAD=$HERE/build/host/rtshim.so RT_LOG=$R/log RT_KMSG=$R/kmsg "$@"
+}
+# the calls with the writes in between as "W0" (the first block) and "W" (another)
+calls() { sed -E -e 's/^write 0x(.{1,4}|1.{4})$/W0/; t' -e 's/^write .*/W/' $R/log | uniq | tr '\n' ' '; }
+WRITE="$KW $R/k --slot B --write --proc-mtd $R/proc_mtd --dev-dir $R/dev --sys-mtd $R/sys"
+run "--check-priority, granted" 0 rt $KW --check-priority
+check "  says so" "grep -qx 'real-time priority: granted (policy 1, priority 50), then policy 0 again' $OUT"
+check "  asks the kernel, not the C library, and gives it back" "[ \"\$(calls)\" = 'lock 3 set 0 1 50 set 0 0 0 ' ]"
+check "  nothing in the kernel log" "[ ! -e $R/kmsg ]"
+run "--check-priority, refused by the kernel" 1 rt RT_REFUSE=1 $KW --check-priority
+check "  says so, with the reason" "grep -q 'NOT granted (policy 0' $OUT && grep -qx 'kernelwrite: no real-time priority: Operation not permitted' $OUT"
+check "  and in the kernel log, which is there after the restart" "[ \"\$(cat $R/kmsg)\" = 'kernelwrite: no real-time priority: Operation not permitted' ]"
+run "--check-priority takes nothing else" 2 $KW --check-priority $R/k
+run "slot B is written" 0 rt $WRITE
+check "  priority from before the first block to after it, not for the others" "[ \"\$(calls)\" = 'W lock 3 set 0 1 50 W0 set 0 0 0 ' ]"
+check "  no complaint" "! grep -q 'priority' $OUT && grep -q '^slot B: first page missing for' $OUT"
+cp $R/dev/mtd4 $R/b
+run "slot B is written without the priority too" 0 rt RT_REFUSE=1 $WRITE
+check "  the same bytes" "cmp -s $R/b $R/dev/mtd4"
+check "  and says that it had none" "grep -qx 'kernelwrite: no real-time priority: Operation not permitted' $OUT"
+check "  a test leaves this machine's kernel log alone" "[ ! -e $R/kmsg ]"
+run "--time-erase" 0 rt $KW --time-erase --proc-mtd $R/pmcal --dev-dir $R/cal
+check "  measured with the priority, given back at the end" "[ \"\$(calls)\" = 'lock 3 set 0 1 50 W0 set 0 0 0 ' ]"
+check "  the block is as it was" "cmp -s $R/cal/mtd0 $R/cal.orig"
+rm -rf "$R"
+
 echo "=== slotcompose: real images (local only, never committed)"
 REALF=$TOP/openwrt/bin/targets/econet/en7528/openwrt-econet-en7528-nokia_g-2425g-squashfs-factory.bin
 REALS=${BK:-$TOP/backups/mtd-2026-12-01}/mtd2_linux.bin

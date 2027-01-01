@@ -10,6 +10,8 @@
 #   configs_key_data_bak/  stock's own backup of its config partition, with
 #                          this unit's WiFi and laser calibration. Stock
 #                          restores from it. Never touched.
+#   g2425g/                the records of /usr/sbin/g2425g-slots, which also
+#                          outlive a factory reset. Never touched.
 #   everything else        stock's logs: deleted before the first write, and
 #                          again if stock ran in between
 #
@@ -65,7 +67,7 @@ open_store() {
 	for f in "$MNT"/* "$MNT"/.[!.]*; do
 		[ -e "$f" ] || [ -L "$f" ] || continue
 		case "${f##*/}" in
-			openwrt|"$STOCK_BACKUP") ;;
+			openwrt|g2425g|"$STOCK_BACKUP") ;;
 			*) rm -rf "$f" && n=$((n + 1)) ;;
 		esac
 	done

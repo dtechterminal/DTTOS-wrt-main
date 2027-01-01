@@ -19,7 +19,7 @@ DEV=${FXS_DEVICE}0
 # the boot healthy counts as a failed boot (enough of them and the
 # bootloader falls back to stock). Load nothing until then:
 #  - /tmp/g2425g-boot-healthy (written by g2425g-bootcount), or the
-#    bootloader record says committed (w0 commit = 1) with boot_fail_num
+#    bootloader record says committed (w0 commit = this slot) with boot_fail_num
 #    cleared (w4 = 0; the bootloader adds 1 on every boot), and
 #  - no /etc/g2425g-commit-pending (trial boot after a sysupgrade).
 #  - Without bootcount/bootflag (other images): 5 minutes of uptime.
@@ -37,7 +37,8 @@ flag_committed_clean() {
 	if [ -r /lib/g2425g/bootflag.sh ]; then
 		. /lib/g2425g/bootflag.sh
 		g2425g_bf_load || return 1
-		[ "$(g2425g_bf_get commit)" = 1 ] && [ "$(g2425g_bf_get boot_fail_num)" = 0 ]
+		# g2425g_kept: since images for both slots
+		if command -v g2425g_kept >/dev/null; then g2425g_kept; else [ "$(g2425g_bf_get commit)" = 1 ]; fi && [ "$(g2425g_bf_get boot_fail_num)" = 0 ]
 		return
 	fi
 	rec="$(/usr/sbin/g2425g-bootflag show 2>/dev/null)" || return 1
@@ -81,7 +82,7 @@ if [ ! -c "$DEV" ] && ! boot_healthy; then
 		# images whose bootcount does not write that marker; 900 s is
 		# well past bootcount's window (S99 + SETTLE 60 + 300 s).
 		if [ -e /tmp/g2425g-bootcount-gave-up ]; then
-			set_state waiting-for-healthy-boot "bootcount gave up on this boot; keep/commit slot B or clear boot_fail_num, the FXS stack then loads"
+			set_state waiting-for-healthy-boot "bootcount gave up on this boot; keep this firmware or clear boot_fail_num, the FXS stack then loads"
 			sleep 60
 		elif [ "$(uptime_s)" -ge 900 ]; then
 			sleep 60
