@@ -282,6 +282,7 @@ prepare_feeds() {
 	if [ "$stale" = 1 ]; then
 		log "feeds: update (pinned)"
 		feed_patches undo
+		[ ! -d "$OPENWRT_DIR/feeds/packages/.git" ] || "$TOP/ci/sqlite.sh" undo "$OPENWRT_DIR/feeds/packages"
 		(cd "$OPENWRT_DIR" && ./scripts/feeds update -a)
 	else
 		log "feeds: already at the pinned revisions"
@@ -293,6 +294,7 @@ prepare_feeds() {
 	# at this level.
 	find "$OPENWRT_DIR/package" -mindepth 1 -maxdepth 1 -type l -delete
 	feed_patches apply
+	log "feeds: $("$TOP/ci/sqlite.sh" apply "$OPENWRT_DIR/feeds/packages")"
 	(cd "$OPENWRT_DIR" && ./scripts/feeds install -a >/dev/null)
 	# Asterisk core patches of our packages (the AMR-NB, EVS and AMR-WB
 	# formats; g2425g-voice: the SIP logger's response filter)
@@ -418,6 +420,10 @@ prepare_config() {
 			sed -i "/^# $o is not set\$/d" "$c"
 			grep "^$o=" "$dc" >> "$c"
 		done
+		# the ones switched off as well: some are on by default
+		for o in $(sed -n 's/^# \(CONFIG_[A-Z0-9_]*\) is not set$/\1/p' "$dc" | grep -v '^CONFIG_PACKAGE_'); do
+			grep -q "$o[= ]" "$c" || echo "# $o is not set" >> "$c"
+		done
 		owmake defconfig >/dev/null
 		for p in $v; do grep -qx "$p=m" "$c" || die "voice add-on: $p is not =m after defconfig"; done
 		y1=$(grep '^CONFIG_PACKAGE_.*=y$' "$c" | sort)
@@ -435,6 +441,10 @@ prepare_config() {
 	if grep -q '^CONFIG_PACKAGE_libopenssl=[ym]$' "$c"; then
 		grep -qx 'CONFIG_OPENSSL_WITH_DTLS=y' "$c" || die "libopenssl without DTLS: web phone calls would fail"
 	fi
+	# the parts of SQLite that are switched off stay off
+	for p in $(sed -n 's/^# \(CONFIG_SQLITE3_[A-Z0-9_]*\) is not set$/\1/p' "$dc"); do
+		! grep -qx "$p=y" "$c" || die "$p is on after defconfig"
+	done
 	# defconfig keeps libustream-mbedtls (a target default) unless told not to
 	check_tls_config "$c"
 	# defconfig drops a package it cannot find without a word: the web UI
@@ -645,8 +655,23 @@ check_rootfs() {
 		grep -qa 'libssl\.so\.3' "$tmp/r/$f" 2>/dev/null || die "the image's /$f is not built on OpenSSL (libssl.so.3)"
 	done
 	check_no_builder "$tmp/root" "$tmp/r/lib/apk/db/installed"
+	check_one_sqlite
 	echo "rootfs: authorized_keys $( [ -s "$tmp/r/etc/dropbear/authorized_keys" ] && echo present || echo absent), overlay files present, dropbear key exchange: $(for k in $SSH_KEX; do printf '%s ' "${k%%:*}"; done), TLS on OpenSSL ($TLS_PQ_GROUP)"
 	rm -rf "$tmp"
+}
+
+# check_one_sqlite: of everything that was built (the image, and packages for
+# later like the voice add-on) only libsqlite3 has SQLite inside. A copy of its
+# own in another program would stay old when ours is updated.
+check_one_sqlite() {
+	local d hits n=0
+	for d in "$OPENWRT_DIR"/staging_dir/target-*/root-*; do
+		[ -d "$d" ] || continue
+		n=1
+		hits=$("$TOP/ci/sqlite.sh" scan "$d" | sed "s|^$d||" | xargs)
+		[ -z "$hits" ] || die "an SQLite of their own in: $hits (ci/sqlite.sh)"
+	done
+	[ "$n" = 1 ] || die "no root with the built packages in the staging dir"
 }
 
 # check_no_builder SQUASHFS PACKAGE-DB: the image does not tell where it was

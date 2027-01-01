@@ -335,10 +335,16 @@ CONFIG_PKG_NO_MIPS16="asterisk ucode uhttpd rpcd ubus libubox json-c zlib libmd 
 # Per-package speed optimization results are in notes/research/perf-round3.md.
 CONFIG_PKG_O2="ucode uhttpd libubox opencore-amr zlib pjproject openssl uci"
 CONFIG_PREINITOPT=y
+# SQLite (its version: ci/sqlite.sh): without full-text search, R-trees and
+# sessions. Nobody here uses them, they are 130 KB of the packed image, and most
+# of SQLite's security fixes of 2026 were in them. Loading extensions stays in
+# the library (2 KB; Python's module needs the symbols) and is off in every
+# connection that does not ask for it.
 CONFIG_SQLITE3_COLUMN_METADATA=y
 CONFIG_SQLITE3_DYNAMIC_EXTENSIONS=y
-CONFIG_SQLITE3_FTS3=y
-CONFIG_SQLITE3_FTS4=y
-CONFIG_SQLITE3_FTS5=y
-CONFIG_SQLITE3_RTREE=y
+# CONFIG_SQLITE3_FTS3 is not set
+# CONFIG_SQLITE3_FTS4 is not set
+# CONFIG_SQLITE3_FTS5 is not set
+# CONFIG_SQLITE3_RTREE is not set
+# CONFIG_SQLITE3_SESSION is not set
 CONFIG_TARGET_PREINIT_IP="192.168.1.254"
