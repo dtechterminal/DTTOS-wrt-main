@@ -1444,18 +1444,13 @@ static void t_o3_preamble(void)
 	CHECK(F.o3_preamble_calls == 2 && !F.o3_preranged);
 	CHECK(C.o3_preamble_switches == 0);
 
-	/* issues #75/#77: SN responses, never an ONU-ID */
-	setup("O3 preamble auto: no ONU-ID after SN responses swaps to O3/O4", true);
+	/* issues #75/#77/#129: known by the delimiter, the O3/O4 length at once */
+	setup("O3 preamble auto: the ab5983 OLT gets O3/O4 first", true);
 	CHECK(arm() == 0);
 	rx(ONU_ID_BCAST, PLOAMD_UPSTREAM_OVERHEAD, uo_75);
 	rx(ONU_ID_BCAST, PLOAMD_EXT_BURST_LENGTH, ebl_75);
-	CHECK(C.pp.state == ONU_O3 && !F.o3_preranged);
+	CHECK(C.pp.state == ONU_O3 && F.o3_preranged && !C.o3_preamble_switches);
 	CHECK(F.t3[0] == 41 && F.t3[1] == 18);
-	F.int_status |= ONU_INT_SN_REQ_RECV | ONU_INT_SN_ONU_SEND_O3;
-	run(10000, true, 1);
-	CHECK(C.pp.state == ONU_O2 && C.o3_preamble_switches == 1 && C.o3_preranged);
-	rx(ONU_ID_BCAST, PLOAMD_UPSTREAM_OVERHEAD, uo_75);
-	CHECK(C.pp.state == ONU_O3 && F.o3_preranged && F.o3_preamble_calls == 2);
 	rx_assign(ONU_ID, SN);
 	CHECK(C.pp.state == ONU_O4);
 	F.int_status |= ONU_INT_RANGING_REQ_RECV | ONU_INT_SN_ONU_SEND_O4;
@@ -1466,7 +1461,21 @@ static void t_o3_preamble(void)
 	rx(ONU_ID, PLOAMD_DEACTIVATE_ONU_ID, NULL);
 	CHECK(arm() == 0);
 	rx(ONU_ID_BCAST, PLOAMD_UPSTREAM_OVERHEAD, uo_75);
-	CHECK(C.pp.state == ONU_O3 && F.o3_preranged && C.o3_preamble_switches == 1);
+	CHECK(C.pp.state == ONU_O3 && F.o3_preranged && !C.o3_preamble_switches);
+	/* no ONU-ID there either: the other one next, and the delimiter does not undo it */
+	F.int_status |= ONU_INT_SN_REQ_RECV | ONU_INT_SN_ONU_SEND_O3;
+	run(10000, true, 1);
+	CHECK(C.pp.state == ONU_O2 && C.o3_preamble_switches == 1 && !C.o3_preranged);
+	rx(ONU_ID_BCAST, PLOAMD_UPSTREAM_OVERHEAD, uo_75);
+	CHECK(C.pp.state == ONU_O3 && !F.o3_preranged);
+
+	setup("O3 preamble auto: no ONU-ID after SN responses swaps to O3/O4", true);
+	o3_no_onu_id(true);
+	CHECK(C.o3_preranged && C.o3_preamble_switches == 1);
+	rx_uo();
+	CHECK(C.pp.state == ONU_O3 && F.o3_preranged && F.o3_preamble_calls == 2);
+	rx_assign(ONU_ID, SN);
+	CHECK(C.pp.state == ONU_O4);
 
 	setup("O3 preamble auto: alternates while neither works, across arms", true);
 	o3_no_onu_id(true);
@@ -1498,7 +1507,7 @@ static void t_o3_preamble(void)
 	setup("O3 preamble fixed ranged (o3_phy_oper=3)", true);
 	o3_no_onu_id(true);
 	CHECK(!F.o3_preranged && !C.o3_preranged && C.o3_preamble_switches == 0);
-	rx_uo();
+	rx(ONU_ID_BCAST, PLOAMD_UPSTREAM_OVERHEAD, uo_75);
 	CHECK(!F.o3_preranged && F.o3_preamble_calls == 2);
 	setup_o3_preamble = ONU_O3_PRE_AUTO;
 }
