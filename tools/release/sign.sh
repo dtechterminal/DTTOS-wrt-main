@@ -6,7 +6,7 @@
 #
 # CI publishes a tag as a pre-release (build-child.yml). This downloads the
 # release's checksum file with gh (repository and asset names from
-# ci/build.sh facts), checks that it lists the sysupgrade image, signs its
+# ci/build.sh facts), checks that it lists every sysupgrade image, signs its
 # exact bytes with every key pair in KEY_DIR (lib.sh key_privs: at least
 # one per SIG_ALGS algorithm; during a key rotation old and new, one line
 # each; format v1, lib.sh), checks the result with verify.sh, uploads it
@@ -43,8 +43,9 @@ command -v gh >/dev/null 2>&1 || die "no gh (GitHub CLI) on PATH"
 
 facts=$(RELEASE=$tag bash "$TOP/ci/build.sh" facts) || die "ci/build.sh facts failed"
 fact() { printf '%s\n' "$facts" | sed -n "s/^$1=//p"; }
-repo=$(fact repo) sums=$(fact sums) sig=$(fact sig) sup=$(fact sysupgrade)
-[ -n "$repo" ] && [ -n "$sums" ] && [ -n "$sig" ] && [ -n "$sup" ] || die "ci/build.sh facts is incomplete"
+repo=$(fact repo) sums=$(fact sums) sig=$(fact sig)
+sups=$(fact sysupgrade)
+[ -n "$repo" ] && [ -n "$sums" ] && [ -n "$sig" ] && [ -n "$sups" ] || die "ci/build.sh facts is incomplete"
 
 w=$(mktemp -d "${TMPDIR:-/tmp}/g2425g-sign.XXXXXX")
 trap 'rm -rf -- "$w"' EXIT
@@ -83,7 +84,11 @@ f=$w/dl/$sums
 [ "$(wc -c <"$f")" -le "$DATA_MAX" ] || die "$sums of $tag is over $DATA_MAX bytes"
 bad=$(LC_ALL=C grep -Evnx '[0-9a-f]{64}  [A-Za-z0-9._+-]+' "$f" | head -n 3) || true
 [ -z "$bad" ] || die "$sums of $tag has lines that are not '<sha256>  <name>': $bad"
-cut -c67- "$f" | grep -qxF "$sup" || die "$sums of $tag does not list $sup"
+printf '%s\n' "$sups" >"$w/sups"
+while IFS= read -r s; do
+	[ -n "$s" ] || continue
+	cut -c67- "$f" | grep -qxF "$s" || die "$sums of $tag does not list $s"
+done <"$w/sups"
 
 {
 	echo "$SIG_HEADER"

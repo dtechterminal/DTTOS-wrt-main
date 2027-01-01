@@ -63,7 +63,7 @@ same "config #line / voice.uc DEFAULT_LINE" "$(conf_val line)" "$(uc_str "$V" DE
 
 same "Makefile G2425G_REPO default / ci/build.sh REPO default" \
 	"$(sed -n 's/^G2425G_REPO:=$(or $(GITHUB_REPOSITORY),\([^)]*\))$/\1/p' "$I/Makefile")" \
-	"$(sed -n 's/^REPO=${REPO:-${GITHUB_REPOSITORY:-\([^}]*\)}}$/\1/p' ci/build.sh)"
+	"$(sed -n 's/^[[:space:]]*REPO=${REPO:-${GITHUB_REPOSITORY:-\([^}][^}]*\)}}$/\1/p' ci/build.sh)"
 
 # owners hold a fact once: the rules in ims.tsv let an owner file keep its
 # copy, so a second copy inside the owner is caught here

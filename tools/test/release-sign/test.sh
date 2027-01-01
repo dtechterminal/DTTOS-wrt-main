@@ -49,7 +49,9 @@ f() {
 
 facts=$(RELEASE=v2026.12.32 bash "$TOP/ci/build.sh" facts)
 fact() { printf '%s\n' "$facts" | sed -n "s/^$1=//p"; }
-REPO=$(fact repo) SUMS=$(fact sums) SIG=$(fact sig) SUP=$(fact sysupgrade)
+REPO=$(fact repo) SUMS=$(fact sums) SIG=$(fact sig)
+SUPS=$(fact sysupgrade)
+SUP=$(printf '%s\n' "$SUPS" | head -n 1)
 TAG=v2026.12.32
 KD=$HOME/.config/g2425g-release
 
@@ -90,8 +92,12 @@ t "keyid of a file that is no key is empty" test -z "$(echo junk >"$T/junk.pem";
 mkdir -p "$T/bin" "$T/rel"
 hash() { printf '%s' "$1" | sha256sum | cut -d' ' -f1; }
 {
-	for n in install.sh install-from-pc.sh slotcompose "$SUP" voice-addon.tar; do
+	for n in install.sh install-from-pc.sh slotcompose voice-addon.tar; do
 		printf '%s  %s\n' "$(hash "$n")" "$n"
+	done
+	printf '%s\n' "$SUPS" | while IFS= read -r s; do
+		[ -n "$s" ] || continue
+		printf '%s  %s\n' "$(hash "$s")" "$s"
 	done
 } >"$T/rel/$SUMS"
 cp "$T/rel/$SUMS" "$T/SUMS.orig"
@@ -404,6 +410,71 @@ cp "$T/SUMS.orig" "$T/rel/$SUMS"
 rm "$T/rel/$SIG"
 f "check: a release without $SIG is refused" "has no $SIG" sh "$R/check.sh" "$TAG" --keys "$T/trust"
 f "check refuses a name that is not a v-tag" "not a release tag" sh "$R/check.sh" main
+
+# ---- multi-image router (DEVICE_DIR) ------------------------------------
+# a device with two sysupgrade images, like the H660GM-A
+H660_DIR=/home/ankur/orca/workspaces/h660gm-a-openwrt/parity-2026-12-65-h660/device
+if [ -f "$H660_DIR/device.sh" ]; then
+	mfacts=$(DEVICE_DIR="$H660_DIR" RELEASE=v2027.1.1 bash "$TOP/ci/build.sh" facts)
+	mfact() { printf '%s\n' "$mfacts" | sed -n "s/^$1=//p"; }
+	MSUPS=$(mfact sysupgrade)
+	MREPO=$(mfact repo)
+	MSUP_COUNT=$(printf '%s\n' "$MSUPS" | grep -c .)
+	t "multi-image: facts lists two sysupgrade images" test "$MSUP_COUNT" = 2
+	t "multi-image: facts lists the airtel image" sh -c 'printf "%s\n" "$1" | grep -qF airtel' sh "$MSUPS"
+	t "multi-image: facts lists the generic image" sh -c 'printf "%s\n" "$1" | grep -qF generic' sh "$MSUPS"
+	t "multi-image: REPO comes from the child's git remote" test "$MREPO" = dtechterminal/dttos-h660gm-a
+
+	# sign/check with two images: build a checksum file that lists both
+	MTAG=v2027.1.1
+	mkdir -p "$T/mrel"
+	{
+		printf '%s  %s\n' "$(hash install)" install.sh
+		printf '%s\n' "$MSUPS" | while IFS= read -r s; do
+			[ -n "$s" ] || continue
+			printf '%s  %s\n' "$(hash "$s")" "$s"
+		done
+	} >"$T/mrel/$SUMS"
+	cp "$T/mrel/$SUMS" "$T/MSUMS.orig"
+
+	export GH_REL="$T/mrel" GH_TAG=$MTAG GH_REPO=$MREPO
+	t "multi-image: sign --dry-run with two images" \
+		env DEVICE_DIR="$H660_DIR" REPO="$MREPO" sh "$R/sign.sh" "$MTAG" --dry-run
+	t "multi-image: sign with two images uploads" \
+		env DEVICE_DIR="$H660_DIR" REPO="$MREPO" sh "$R/sign.sh" "$MTAG"
+	t "multi-image: signature is on the release" test -s "$T/mrel/$SIG"
+	t "multi-image: check --keys passes" \
+		env DEVICE_DIR="$H660_DIR" REPO="$MREPO" sh "$R/check.sh" "$MTAG" --keys "$T/trust"
+
+	# one sysupgrade missing from SHA256SUMS
+	MSUP2=$(printf '%s\n' "$MSUPS" | tail -n 1)
+	grep -v "  $MSUP2\$" "$T/MSUMS.orig" >"$T/mrel/$SUMS"
+	rm -f "$T/mrel/$SIG"
+	f "multi-image: sign refuses when one image is missing" "does not list $MSUP2" \
+		env DEVICE_DIR="$H660_DIR" REPO="$MREPO" sh "$R/sign.sh" "$MTAG" --dry-run
+
+	# restore
+	cp "$T/MSUMS.orig" "$T/mrel/$SUMS"
+	export GH_REL="$T/rel" GH_TAG=$TAG GH_REPO=$REPO
+else
+	echo "SKIP multi-image tests (no H660GM-A device directory at $H660_DIR)"
+fi
+
+# ---- REPO unset for a port ---------------------------------------------
+mkdir -p "$T/no-remote/device"
+echo 'DEVICE=test_board' >"$T/no-remote/device/device.sh"
+f "REPO unset for a port without a git remote" "REPO is not" \
+	env -u REPO -u GITHUB_REPOSITORY DEVICE_DIR="$T/no-remote/device" RELEASE=v1 \
+	bash "$TOP/ci/build.sh" facts
+
+# ---- first promotion: no latest release (full sign + check) -------------
+# restore the original checksum file and re-sign for the old tag
+cp "$T/SUMS.orig" "$T/rel/$SUMS"
+rm -f "$T/rel/$SIG"
+feeds "$TAG" "$pin_old"
+t "first-promo: sign" sh "$R/sign.sh" "$TAG"
+t "first-promo: check with no latest release" env GH_LATEST=none GH_FULL=0 sh "$R/check.sh" "$TAG"
+t "first-promo: check says no latest" grep -q "no latest release yet" "$T/last.out"
 
 echo
 echo "RESULT: $PASS passed, $FAIL failed"

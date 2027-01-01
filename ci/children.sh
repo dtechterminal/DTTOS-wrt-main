@@ -20,9 +20,10 @@ affects)
 	git -C "$TOP" cat-file -e "$3^{commit}"
 	git -C "$TOP" cat-file -e "$2^{commit}" 2>/dev/null || exit 0
 	files=$(git -C "$TOP" diff --name-only "$2" "$3")
-	# ci/build.sh makes the image; the rest of ci/ and the tests do not
+	# ci/build.sh makes the image; the rest of ci/, the tests and the
+	# release signing tools (they run after the build, not during it) do not
 	printf '%s\n' "$files" |
-		grep -Ev '^$|^(notes|docs|handoff|\.github|tools/test|ci/ssot\.d)/|^ci/(ssot|test-lint|children)\.|^packages/[^/]*/tests/|\.md$|^(LICENSE|\.gitignore)$' |
+		grep -Ev '^$|^(notes|docs|handoff|\.github|tools/(test|release)|ci/ssot\.d)/|^ci/(ssot|test-lint|children)\.|^packages/[^/]*/tests/|\.md$|^(LICENSE|\.gitignore)$' |
 		grep -q .
 	;;
 next-tag)

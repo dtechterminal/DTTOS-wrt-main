@@ -112,7 +112,16 @@ IMAGES=${IMAGES:-tclinux.trx sysupgrade.bin}
 
 OPENWRT_DIR=$(realpath -m "${OPENWRT_DIR:-$TOP/openwrt}")
 FLAVOUR=${FLAVOUR:-release}
-REPO=${REPO:-${GITHUB_REPOSITORY:-dtechterminal/g2425g-openwrt}}
+if [ -n "$DEVICE_DIR" ]; then
+	REPO=${REPO:-${GITHUB_REPOSITORY:-}}
+	if [ -z "$REPO" ]; then
+		_url=$(git -C "$CHILD" remote get-url origin 2>/dev/null) || true
+		REPO=$(printf '%s' "$_url" | sed -n 's|.*github\.com[:/]\([^/]*/[^/.]*\)\(\.git\)\{0,1\}$|\1|p')
+	fi
+	[ -n "$REPO" ] || { echo "ci/build.sh: DEVICE_DIR is set but REPO is not: pass REPO=owner/name (the child repository of this router)" >&2; exit 1; }
+else
+	REPO=${REPO:-${GITHUB_REPOSITORY:-dtechterminal/g2425g-openwrt}}
+fi
 DIST=$(realpath -m "${DIST:-$TOP/dist}")
 JOBS=${JOBS:-$(nproc)}
 MAKE_WRAP=${MAKE_WRAP:-}
@@ -1357,10 +1366,12 @@ PYEOF
 # (FACTS_FEEDS=file: the cortex feed from another feeds.conf, e.g. a
 # tag's, which check.sh passes)
 stage_facts() {
-	local feeds=${FACTS_FEEDS:-$TOP/configs/feeds.conf}
+	local feeds=${FACTS_FEEDS:-$TOP/configs/feeds.conf} p
 	[ -f "$feeds" ] || die "no $feeds"
-	printf 'repo=%s\nsums=%s\nsig=%s\nsysupgrade=%s\n' "$REPO" "$SUMS_ASSET" "$SIG_ASSET" \
-		"$IMG_PREFIX-squashfs-sysupgrade.bin"
+	printf 'repo=%s\nsums=%s\nsig=%s\n' "$REPO" "$SUMS_ASSET" "$SIG_ASSET"
+	for p in $PROFILES; do
+		printf 'sysupgrade=%s\n' "$IMG_BASE-$p-squashfs-sysupgrade.bin"
+	done
 	printf 'cortex_url=%s\ncortex_pin=%s\n' "$(cortex_url <"$feeds")" "$(cortex_pin <"$feeds")"
 }
 
