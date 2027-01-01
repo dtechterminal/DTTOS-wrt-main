@@ -1,0 +1,2 @@
+const SQLITE_VERSION = 'SQLite 3.99.1';
+	rc = sqlite3_exec(db, sql, NULL, NULL, NULL);

@@ -18,7 +18,7 @@ TOP=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 
-FILES="ci/build.sh tools/flash/common.h configs/files/sbin/g2425g-deadman
+FILES="ci/build.sh ci/sqlite.sh tools/flash/common.h configs/files/sbin/g2425g-deadman
 installer/install.sh installer/install-from-pc.ps1
 configs/files/etc/uci-defaults/99-g2425g-slotb-test notes/release-pipeline.md configs/files/lib/g2425g/flavour.sh
 packages/g2425g-voice/files/voice-paths.sh
@@ -407,6 +407,10 @@ if command -v mksquashfs >/dev/null && command -v unsquashfs >/dev/null; then
 		printf 'kernelwrite fixture\n' | tee "$tmp/t/tools/flash/build/mipsel/kernelwrite" >"$r/usr/sbin/g2425g-kernelwrite"
 		for k in $KEX; do [ "$k" = "$drop" ] || printf 'x\0%s\0' "$k"; done >"$r/usr/sbin/dropbear"
 		mkdir -p "$r/lib" "$r/usr/lib"
+		# everything that was built, for the look for a second SQLite
+		mkdir -p "$ow/staging_dir/target-x/root-x/usr/lib"
+		rm -f "$ow/staging_dir/target-x/root-x/usr/lib/"*
+		echo 'SQLite format 3' > "$ow/staging_dir/target-x/root-x/usr/lib/libsqlite3.so.0"
 		local impl=$PQ dep=libssl.so.3 inc=$ow/staging_dir/target-mipsel_24kc_musl/usr/include/openssl
 		[ "$tls" != nopq ] || impl=X25519
 		[ "$tls" != mbedtls ] || dep=libmbedtls.so.21
@@ -470,6 +474,10 @@ PYEOF
 		else bad "$2 (wrong error)"; fi
 	}
 	fixture release 0 0x400000 1; check_pass release "check: release image without a key"
+	fixture release 0 0x400000 1; echo 'SQLite format 3' > "$ow/staging_dir/target-x/root-x/usr/lib/libother.so"
+	check_fail release "check: a program with an SQLite of its own" 'an SQLite of their own in: /usr/lib/libother.so'
+	fixture release 0 0x400000 1; rm -rf "$ow/staging_dir/target-x"
+	check_fail release "check: nothing to look for a second SQLite in" 'no root with the built packages'
 	fixture release 0 0x400000 1; rm "$ow"/bin/targets/econet/en7528/*-415m-*factory.bin; check_fail release "check: no image for 41.5 MiB slots" 'images of nokia_g-2425g-415m missing'
 	fixture release 0 0x400000 1; cp "$ow/bin/targets/econet/en7528/$PFX-factory.bin" "$ow/bin/targets/econet/en7528/openwrt-econet-en7528-$DEV-415m-squashfs-factory.bin"
 	check_fail release "check: the other layout's image under the 41.5 MiB name" 'version does not start with OpenWrt-415M'

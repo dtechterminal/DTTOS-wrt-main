@@ -65,6 +65,7 @@ there. Do not type it out a second time.
 | Factory reset: what is erased, when it must wait, the address, DHCP and WiFi afterwards, and the check at the next start | `configs/files/usr/sbin/g2425g-reset` (the address itself: `CONFIG_TARGET_PREINIT_IP`) | `rc.button/reset`, `/sbin/firstboot` (LuCI's page, TR-069) and ubus `g2425g.reset` run it. The web UI asks `g2425g.reset status`. Test: `tools/test/factory-reset`. Guard: `ci/ssot.d/factory-reset.tsv` |
 | Release: repo slug, tag format, asset names, notes heading, tools list | `ci/build.sh` and `voice-addon.sh` (on the router: `cortex-update.settings.repo`) | checked by `ci/ssot.d/release.*` and `ci/build.sh lint` |
 | SSH key exchange the image's dropbear must offer (post-quantum ML-KEM768 and sntrup761 hybrids, Curve25519 and DH group14 fallbacks) | `ci/build.sh` `SSH_KEX` | `configs/g2425g-test.diffconfig` selects each `CONFIG_DROPBEAR_*` symbol. `ci/build.sh` checks it in lint (diffconfig), prepare (`.config` after defconfig) and the image check (strings of the built `/usr/sbin/dropbear`). Guard: `ci/ssot.d/ssh.tsv` |
+| SQLite: its version is OpenWrt's package feed's, or `configs/sqlite.pin` (version, file, checksums) while sqlite.org has a newer one; build options `CONFIG_SQLITE3_*` in the diffconfig. One copy for everything, and only `cortex.store` (luci-cortex `packages/cortex-store`) opens a database | `ci/sqlite.sh` | `ci/build.sh prepare` puts the pin into the feed's package, and the image check looks for a second copy. Guard: `ci/ssot.d/sqlite.*`. Test: `tools/test/sqlite-pin` |
 | Host tools of the tests (ucode, fwtool, OpenSSL versions) | OpenWrt's own Makefiles at `ci/build.sh` `OPENWRT_BASE` | `.github/actions/host-tools` reads and builds them, for the CI here and in luci-cortex |
 | Cortex updates (web UI and services, no restart): version, which packages, bundle and manifest, first firmware that has what they need | `ci/cortex.sh`. What the firmware offers: `LEVEL` in `configs/files/lib/cortex/base`; what Cortex uses: luci-cortex `packages/cortex-update/needs.tsv` | On the router: `cortex.bundle` (luci-cortex), `/lib/cortex/*`. Guard: `ci/ssot.d/cortex.tsv` |
 | The way back of a Cortex update that failed or lost power | `configs/files/lib/cortex/undo` | `cortex-update` calls it; `/etc/init.d/cortex-recover` at every start. Test: `tools/test/cortex-install` |
@@ -256,6 +257,10 @@ the owner-only and router-test rules above for its own work:
   `configs/feeds.conf` and the patches in `configs/feed-patches`. Its tools
   merge a bump only with a green full image build, and take a feed pin only
   when the commit is on that feed's own default branch;
+- look once a day whether sqlite.org has a newer SQLite than we ship, and open a
+  pull request with `configs/sqlite.pin` until OpenWrt's feed has it, then one
+  that removes it. A person merges these (owner, 2027-01-02). When it cannot look, it says
+  so;
 - merge **its own** pull requests by rebase once the `test` check passes,
   even for boot, flash, ONU identity, PPE or base changes it could not test
   on a router (it says so in the pull request);

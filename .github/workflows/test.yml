@@ -33,6 +33,11 @@ jobs:
           ci/ssot.sh
           ci/test-lint.sh
 
+      # only there while OpenWrt's feed is behind sqlite.org
+      - name: SQLite's version and checksums, when they are pinned here
+        if: hashFiles('configs/sqlite.pin') != ''
+        run: ci/sqlite.sh verify
+
       - name: Flash tools and installer
         run: |
           make -C tools/flash host
