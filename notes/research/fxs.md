@@ -102,11 +102,11 @@ STEP 0 open `/dev/dxs` → 1 `FIO_DXS_BASICDEV_INIT` (polling) → 1 get version
 - Kernel 6.18 has **no** upstream driver for the PCM engine, the CSI wrapper, TAPI or DXS. All of them come from out-of-tree airoha_voip.
 
 ## 4. Prototype written (first FXS session)
-Since packaging (§8), the canonical copies are `packages/en75xx-voip/patches/001-…` (the `fxs/patches` file is a symlink to it) and `openwrt/target/linux/econet/dts/en7528_nokia_g-2425g-fxs.dtsi` (`fxs/dts` holds an identical copy).
+Since packaging (§8), the canonical copies are `packages/en75xx-voip/patches/001-…` (the `fxs/patches` file is a symlink to it) and `openwrt/target/linux/econet/dts/en7528_nokia_g-2425g-fxs.dtsi` (from `openwrt-patches/0009`, `0010` and `0013`).
 - `fxs/patches/0001-en75xx-isi-spi-add-EN7528-CSI-for-Nokia-G-2425G.patch`: adds `econet,en7528-csi-spi` to airoha_voip `src/en75xx_isi_spi.c`. Settings: CSI, read/OR/write ACK, EN7528 PCM clock start, chipScuReg entry-3 routing (`0x15c` mask `0x1f4000` set `0x80000`, and `0x130 \|= 0xc00`), and mode nibble 5.
   - It deliberately does **not** set `0x10000`, which would turn GPIO2 into the PCM reset pad.
   - Syntax-checked with the OpenWrt MIPS gcc 15.3 against the 6.18.66 headers: clean. `en75xx_pcm.c`, `en75xx_zsi.c` and `vendor/oslec/echo.c` also pass.
-- `fxs/dts/en7528_nokia_g-2425g-fxs.dtsi`: disabled `pcm0`, `csi0` + `dxs0` and `dxs_fxs` nodes, with the stock PCM interface values (4.096 MHz, edges 0/1, offsets 7/1), IBB12, and `reset-gpios` commented out.
+- `en7528_nokia_g-2425g-fxs.dtsi` (`openwrt-patches/0009`): disabled `pcm0`, `csi0` + `dxs0` and `dxs_fxs` nodes, with the stock PCM interface values (4.096 MHz, edges 0/1, offsets 7/1), IBB12, and `reset-gpios` commented out.
   - Compiles with dtc when included at the end of `en7528_nokia_g-2425g.dts` and adds no warnings. The only warning is the existing switch one.
 - `fxs/tools/extract-dxs-firmware.sh`: host-side extraction plus hash check (see §2.5).
 
@@ -129,7 +129,7 @@ Status 2026-12-01: steps 1-3 are done (packages, DTS with the nodes disabled, fi
 | # | Piece | Work | Effort | Verifiable without touching the box? |
 |---|---|---|---|---|
 | 1 | Package import | Copy airoha_voip `openwrt/package/*` into an outer-repo package dir (like `luci-theme-cortex`). Point `EN75XX_VOIP_SOURCE_DIR` at a pinned tarball. Apply patch 0001. **Drop** `+en75xx-dxs-firmware`; firmware comes from step 3. Select `kmod-en75xx-slic-dxs-ibb12`, `asterisk`, `asterisk-chan-en75xx`. | 0.5–1 d | yes, build only (once the main session frees the tree) |
-| 2 | DTS | Include `fxs/dts/en7528_nokia_g-2425g-fxs.dtsi`, enable `pcm0` and `csi0` and `dxs_fxs` in identify mode. | 1 h | dtc yes |
+| 2 | DTS | Include `en7528_nokia_g-2425g-fxs.dtsi`, enable `pcm0` and `csi0` and `dxs_fxs` in identify mode. | 1 h | dtc yes |
 | 3 | Firmware | `extract-dxs-firmware.sh` on the host, then put the files in `/lib/firmware/airoha-voice/` in a private image or copy them over scp. | 1 h | yes (done on the backup) |
 | 4 | Bridge slot override | Add an optional `maxlinear,pcm-slots = <rx tx>` to `en75xx_slic_dxs.c` (stock is 4/3), or tune `airoha,rx-slot-config`. | 2 h | compile only |
 | 5 | GPON clock lock | Hook ONU O5 to chip SCU `0x12c/0x130` (values in §2.4); coordinate with the GPON agent. Optional for SIP. | 0.5 d | no |

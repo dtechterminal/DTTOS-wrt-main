@@ -11,7 +11,7 @@
 #                  slice itself (backups/mtd-*/mtd3_rootfs.bin).
 #   <out-dir>      receives airoha-voice/DXS_FW.bin and
 #                  airoha-voice/DXS_BBD_IBB12.bin (the names that
-#                  fxs/dts/en7528_nokia_g-2425g-fxs.dtsi expects).
+#                  the device tree, openwrt-patches/0009, expects).
 #
 # Needs: unsquashfs with LZMA (squashfs compression id 2), python3, sha256sum.
 set -eu
