@@ -1,0 +1,39 @@
+# The checks of a router's child repository. Its test.yml, whole:
+#
+#   jobs:
+#     test:
+#       runs-on: ubuntu-24.04
+#       steps:
+#         - uses: actions/checkout@v4
+#         - uses: dtechterminal/DTTOS-wrt-main/.github/actions/child-test@main
+#
+# An action and not a reusable workflow: main of some children takes only pull
+# requests with a check named "test", and a called workflow's would be named
+# "test / test".
+name: child-test
+description: Single source of truth guard, and the parent's lint with this router's device directory
+
+runs:
+  using: composite
+  steps:
+    # from main here, not from parent.lock: an old parent has old rules
+    - name: Single source of truth guard
+      shell: bash
+      run: sh "$GITHUB_ACTION_PATH/../../../ci/ssot.sh" "$GITHUB_WORKSPACE"
+
+    # the values this repository's pages quote, against the parent it is
+    # built from
+    - id: lock
+      shell: bash
+      run: echo "parent=$(cat parent.lock)" >> "$GITHUB_OUTPUT"
+
+    - uses: actions/checkout@v4
+      with:
+        repository: dtechterminal/DTTOS-wrt-main
+        path: .parent
+        ref: ${{ steps.lock.outputs.parent }}
+        persist-credentials: false
+
+    - name: The parent's lint
+      shell: bash
+      run: DEVICE_DIR=$PWD/device .parent/ci/build.sh lint
