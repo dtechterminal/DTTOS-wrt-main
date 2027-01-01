@@ -326,6 +326,8 @@ void onu_ctl_tick(struct onu_ctl *c, const struct onu_readings *r);
 void onu_ctl_rx(struct onu_ctl *c, const u32 w[ONU_PLOAM_WORDS]);
 /* Unload: laser off, MAC O1, identity wiped. */
 void onu_ctl_shutdown(struct onu_ctl *c);
+bool onu_ctl_hurry(const struct onu_ctl *c);
+bool onu_ctl_log_hold(const struct onu_ctl *c);
 
 static inline enum onu_state onu_ctl_state(const struct onu_ctl *c)
 {

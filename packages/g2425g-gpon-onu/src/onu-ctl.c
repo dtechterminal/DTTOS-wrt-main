@@ -17,6 +17,7 @@
 /* fast returns after a Deactivate in a row, and what counts as a good link */
 #define ONU_STANDBY_MAX			3
 #define ONU_STANDBY_GOOD_MS		60000
+#define ONU_LOG_HOLD_O5_MS		3000
 
 #define ctl_eventf(c, crit, ...) do {						\
 	onu_snprintf((c)->last_event, sizeof((c)->last_event), __VA_ARGS__);	\
@@ -993,6 +994,27 @@ void onu_ctl_tick(struct onu_ctl *c, const struct onu_readings *r)
 			onu_ploam_notify_ber(&c->pp, ret ? 0 : bip);
 		c->ber_next = c->now + c->ber_interval_ms;
 	}
+}
+
+/* The OLT's next message takes the ONU a step further: do not keep it waiting. */
+bool onu_ctl_hurry(const struct onu_ctl *c)
+{
+	return !c->halted &&
+	       (c->standby || c->pp.state == ONU_O3 || c->pp.state == ONU_O4);
+}
+
+/*
+ * May the log wait? From the O2 -> O3 step until the OLT has kept the ONU for
+ * a while every message needs its answer in time, and so does the
+ * Upstream_Overhead that ends standby.
+ */
+bool onu_ctl_log_hold(const struct onu_ctl *c)
+{
+	if (c->halted)
+		return false;
+	if (onu_ctl_hurry(c))
+		return true;
+	return c->pp.state == ONU_O5 && c->now - c->o5_at < ONU_LOG_HOLD_O5_MS;
 }
 
 void onu_ctl_shutdown(struct onu_ctl *c)

@@ -61,6 +61,7 @@
 #include <linux/if_vlan.h>
 #include <linux/netdevice.h>
 #include <linux/rcupdate.h>
+#include <linux/sched/clock.h>
 #include <linux/skbuff.h>
 #include <linux/slab.h>
 #include <linux/workqueue.h>
@@ -367,7 +368,29 @@ static bool rx_strip_fcs;
 module_param(rx_strip_fcs, bool, 0644);
 MODULE_PARM_DESC(rx_strip_fcs, "strip 4 trailing bytes from downstream GEM Ethernet frames (default 0: QDMA1 already removed the FCS)");
 
+/*
+ * The log queue. A kernel log line takes 5-10 ms on the serial console, and
+ * onu_poll() answers no PLOAM message meanwhile: a few lines between an
+ * Upstream_Overhead and the OLT's ranging requests make the ONU late (issue
+ * #129). So lines are queued with their own time, and onu_poll() prints them
+ * when onu_ctl_log_hold() says the OLT is not waiting for anything.
+ */
+#define ONU_LOGQ_LINES			96
+#define ONU_LOGQ_LEN			144
+#define ONU_LOGQ_LATE_NS		(20 * NSEC_PER_MSEC)
+
+struct onu_logq {
+	spinlock_t lock;
+	unsigned int head, count, dropped;
+	struct {
+		u64 at;			/* local_clock(), as dmesg prints it */
+		bool crit;
+		char msg[ONU_LOGQ_LEN];
+	} line[ONU_LOGQ_LINES];
+};
+
 struct gpon_onu {
+	struct onu_logq logq;
 	struct device *dev;
 	void __iomem *mac;
 	void __iomem *scu;
@@ -458,6 +481,67 @@ static inline void mac_wr(struct gpon_onu *o, u32 reg, u32 val)
 static inline void mac_rmw(struct gpon_onu *o, u32 reg, u32 mask, u32 val)
 {
 	mac_wr(o, reg, (mac_rd(o, reg) & ~mask) | (val & mask));
+}
+
+static __printf(3, 4) void onu_log(struct gpon_onu *o, bool crit, const char *fmt, ...)
+{
+	struct onu_logq *q = &o->logq;
+	unsigned long flags;
+	unsigned int n;
+	va_list ap;
+
+	spin_lock_irqsave(&q->lock, flags);
+	if (q->count == ONU_LOGQ_LINES) {
+		/* keep the newest: they tell why */
+		q->head = (q->head + 1) % ONU_LOGQ_LINES;
+		q->count--;
+		q->dropped++;
+	}
+	n = (q->head + q->count++) % ONU_LOGQ_LINES;
+	q->line[n].at = local_clock();
+	q->line[n].crit = crit;
+	va_start(ap, fmt);
+	vsnprintf(q->line[n].msg, ONU_LOGQ_LEN, fmt, ap);
+	va_end(ap);
+	spin_unlock_irqrestore(&q->lock, flags);
+}
+
+/* Print the oldest queued line; false when there is none. Not under o->lock. */
+static bool onu_log_print_one(struct gpon_onu *o)
+{
+	struct onu_logq *q = &o->logq;
+	char msg[ONU_LOGQ_LEN], when[32] = "";
+	unsigned int dropped;
+	unsigned long flags;
+	bool crit;
+	u64 at;
+	u32 ns;
+
+	spin_lock_irqsave(&q->lock, flags);
+	if (!q->count) {
+		spin_unlock_irqrestore(&q->lock, flags);
+		return false;
+	}
+	memcpy(msg, q->line[q->head].msg, sizeof(msg));
+	at = q->line[q->head].at;
+	crit = q->line[q->head].crit;
+	q->head = (q->head + 1) % ONU_LOGQ_LINES;
+	q->count--;
+	dropped = q->dropped;
+	q->dropped = 0;
+	spin_unlock_irqrestore(&q->lock, flags);
+
+	if (dropped)
+		dev_warn(o->dev, "%u older log lines dropped\n", dropped);
+	if (local_clock() - at > ONU_LOGQ_LATE_NS) {
+		ns = do_div(at, NSEC_PER_SEC);
+		snprintf(when, sizeof(when), " [at %llu.%06u]", at, ns / 1000);
+	}
+	if (crit)
+		dev_crit(o->dev, "%s%s\n", msg, when);
+	else
+		dev_info(o->dev, "%s%s\n", msg, when);
+	return true;
 }
 
 static u64 onu_now_ms(void)
@@ -733,10 +817,10 @@ static void onu_set_internal_delay(struct gpon_onu *o)
 		if (onu_psync_fine(o->fine_first, o->psync_first, psync, &fine)) {
 			v &= ~DBG_DLY_FINE_INT_MASK;
 			v |= FIELD_PREP(DBG_DLY_FINE_INT_MASK, fine);
-			dev_info(o->dev, "psync-to-SOF %u (first O5 %u): fine tune %u\n",
+			onu_log(o, false, "psync-to-SOF %u (first O5 %u): fine tune %u",
 				 psync, o->psync_first, fine);
 		} else {
-			dev_info(o->dev, "psync-to-SOF %u (first O5 %u): moved 16 or more, fine tune kept\n",
+			onu_log(o, false, "psync-to-SOF %u (first O5 %u): moved 16 or more, fine tune kept",
 				 psync, o->psync_first);
 		}
 	}
@@ -756,10 +840,10 @@ static void onu_note_o5_timing(struct gpon_onu *o)
 		o->psync_first_valid = true;
 	}
 	if (ok)
-		dev_info(o->dev, "O5 timing: psync-to-SOF %u, fine tune %u, internal delay %u (probed %u)\n",
+		onu_log(o, false, "O5 timing: psync-to-SOF %u, fine tune %u, internal delay %u (probed %u)",
 			 psync, fine, o->int_delay, o->int_delay_probed);
 	else
-		dev_info(o->dev, "O5 timing: fine tune %u, internal delay %u (probed %u)\n",
+		onu_log(o, false, "O5 timing: fine tune %u, internal delay %u (probed %u)",
 			 fine, o->int_delay, o->int_delay_probed);
 }
 
@@ -1232,7 +1316,7 @@ static void onu_gem_sync(struct gpon_onu *o, bool o5)
 			}
 			set_bit(port, o->gem_data);
 			set_bit(port, o->gem_valid);
-			dev_info(o->dev, "GEM %u valid (data%s)\n", port,
+			onu_log(o, false, "GEM %u valid (data%s)", port,
 				 test_bit(port, o->gem_encrypt) ? ", AES" : "");
 		}
 }
@@ -1256,7 +1340,7 @@ static void onu_dp_commit(void *arg, const struct g2425g_omci_gem *gem, unsigned
 	o->dp_commits++;
 	onu_gem_sync(o, o->ctl.pp.state == ONU_O5);
 	mutex_unlock(&o->lock);
-	dev_info(o->dev, "datapath from omcid: %u GEM ports, %u VLAN rules\n", t->ngem, t->nvl);
+	onu_log(o, false, "datapath from omcid: %u GEM ports, %u VLAN rules", t->ngem, t->nvl);
 	onu_flow_changed(o);
 	if (old)
 		kfree_rcu(old, rcu);
@@ -1398,7 +1482,7 @@ static void onu_dp_up(struct gpon_onu *o)
 		o->xmit_pending = true;
 	/* stock O4 -> O5: gponDevMbiStop(XPON_DISABLE), MAC <-> frame engine */
 	mac_rmw(o, GPON_MBI_MPI_STOP, MBI_TX_STOP | MBI_RX_STOP, 0);
-	dev_info(o->dev, "O5: GEM datapath up (mbi/mpi=%#x), OMCI %s\n",
+	onu_log(o, false, "O5: GEM datapath up (mbi/mpi=%#x), OMCI %s",
 		 mac_rd(o, GPON_MBI_MPI_STOP), o->omci_rx ? "to omcid" : "provider absent");
 }
 
@@ -1414,7 +1498,7 @@ static void onu_dp_down(struct gpon_onu *o)
 	o->pon_detach();
 	o->dp_up = false;
 	onu_flow_changed(o);
-	dev_info(o->dev, "GEM datapath down (rx %u, omci %u, tx %u)\n",
+	onu_log(o, false, "GEM datapath down (rx %u, omci %u, tx %u)",
 		 o->dp_rx, o->dp_rx_omci, o->dp_tx);
 }
 
@@ -1550,7 +1634,7 @@ static void hw_set_t3(void *hw, u8 o3_t3, u8 o5_t3)
 	if (act >= ONU_O3 && act <= ONU_O4) {
 		if (mac_rd(o, GPON_PLOu_PRMBL_TYPE3) == v)
 			return;
-		dev_info(o->dev, "EBL changed in O%u: PRMBL_TYPE3 %#x -> %#x\n",
+		onu_log(o, false, "EBL changed in O%u: PRMBL_TYPE3 %#x -> %#x",
 			 act, mac_rd(o, GPON_PLOu_PRMBL_TYPE3), v);
 	}
 	/* G_PLOu_PRMBL_TYPE3: bit 24 EBL enable, 15:8 O5, 7:0 O3/O4 */
@@ -1626,7 +1710,7 @@ static void hw_adjust_eqd(void *hw, u32 cur_eqd, u32 new_eqd)
 	hw_set_bit_delay(o, o->bit_delay);
 	o->o5_eqd_changes++;
 	ps = !onu_psync(o, &psync);
-	dev_info(o->dev, "O5 EqD %u -> %u: byte_delay=%u bit_delay=%u sync=%u%s psync=%d\n",
+	onu_log(o, false, "O5 EqD %u -> %u: byte_delay=%u bit_delay=%u sync=%u%s psync=%d",
 		 cur_eqd, new_eqd, o->byte_delay, o->bit_delay, sync,
 		 o5_eqd_mode == 1 ? " (as O4)" : "", ps ? (int)psync : -1);
 }
@@ -1844,10 +1928,7 @@ static void hw_event(void *hw, bool crit, const char *msg)
 {
 	struct gpon_onu *o = hw;
 
-	if (crit)
-		dev_crit(o->dev, "%s\n", msg);
-	else
-		dev_info(o->dev, "%s\n", msg);
+	onu_log(o, crit, "%s", msg);
 }
 
 static u32 hw_ploam_pending(void *hw)
@@ -2257,6 +2338,26 @@ static void onu_drain_ploam(struct gpon_onu *o)
 	memzero_explicit(w, sizeof(w));
 }
 
+/*
+ * A jiffy is 10 ms. In standby, O3 and O4 the OLT's next message needs its
+ * answer sooner (issue #129), so read the FIFO about every 1 ms until the next
+ * poll. Only the messages: the checks in onu_ctl_tick() count polls.
+ */
+static void onu_drain_fast(struct gpon_onu *o)
+{
+	unsigned long end = jiffies + 1;
+	bool go = true;
+
+	while (go && time_before_eq(jiffies, end)) {
+		usleep_range(800, 1200);
+		mutex_lock(&o->lock);
+		go = !o->stopping && onu_ctl_hurry(&o->ctl);
+		if (go)
+			onu_drain_ploam(o);
+		mutex_unlock(&o->lock);
+	}
+}
+
 static void onu_try_pending_arm(struct gpon_onu *o)
 {
 	const char *why = NULL;
@@ -2276,7 +2377,7 @@ static void onu_poll(struct work_struct *work)
 {
 	struct gpon_onu *o = container_of(to_delayed_work(work), struct gpon_onu, poll);
 	struct onu_readings r;
-	bool slow, hook, halted;
+	bool slow, hook, halted, hold, hurry;
 
 	mutex_lock(&o->lock);
 	if (o->stopping) {
@@ -2310,6 +2411,8 @@ static void onu_poll(struct work_struct *work)
 		o->xmit_pending = false;
 		o->xmit_hooked = true;
 	}
+	hold = onu_ctl_log_hold(&o->ctl);
+	hurry = onu_ctl_hurry(&o->ctl);
 	mutex_unlock(&o->lock);
 
 	/* outside o->lock (see onu_dp_up); teardown sets o->stopping and
@@ -2319,7 +2422,13 @@ static void onu_poll(struct work_struct *work)
 		dev_info(o->dev, "OMCI transmit hooked up (provider loaded after probe)\n");
 	}
 
-	schedule_delayed_work(&o->poll, 1);
+	/* one line per poll: the next message waits for one line at most */
+	if (!hold)
+		onu_log_print_one(o);
+	if (hurry)
+		onu_drain_fast(o);
+
+	schedule_delayed_work(&o->poll, hurry ? 0 : 1);
 }
 
 /* ------------------------------------------------------------------
@@ -2746,6 +2855,9 @@ static void onu_teardown(void *data)
 	kfree(rcu_dereference_protected(o->tbl, lockdep_is_held(&o->lock)));
 	RCU_INIT_POINTER(o->tbl, NULL);
 	mutex_unlock(&o->lock);
+
+	while (onu_log_print_one(o))
+		;
 }
 
 static void __iomem *onu_map(struct platform_device *pdev, const char *name)
@@ -2795,6 +2907,7 @@ static int onu_probe(struct platform_device *pdev)
 	if (!o)
 		return -ENOMEM;
 	o->dev = dev;
+	spin_lock_init(&o->logq.lock);
 	o->txdis_pin = (uintptr_t)device_get_match_data(dev);
 	/* measured there: the OLT answers the long preamble only */
 	p.o3_auto_preranged = o->txdis_pin == TXDIS_PIN_RH821GWV;
