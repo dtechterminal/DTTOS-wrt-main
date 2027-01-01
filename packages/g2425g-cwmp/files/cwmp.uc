@@ -627,12 +627,14 @@ function devinfo_params(R, sys, v1) {
 function region_param(sys) {
 	return {
 		type: T_STR,
-		get: () => voice.region_to_iso(sys.store.voice_main()?.region ?? voice.TONE_DEFAULT),
+		get: () => voice.region_to_iso(voice.tone_region(sys.store.voice_main()?.region, sys.store.country?.())),
 		set: function(v) {
 			let r = voice.region_from_iso(v);
 
 			if (!r) return '9007';
 			sys.store.set_voice_main('region', r);
+			/* picked, not the country's: cortex.voice set_voice */
+			sys.store.set_voice_main('region_own', '1');
 			return null;
 		}
 	};

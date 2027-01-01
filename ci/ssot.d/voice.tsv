@@ -54,7 +54,7 @@ CALLS_MAX|CALL_LOG_MAX *= *[0-9]	call log size: voice.CALL_LOG_MAX (shell: voice
 # g2425g-ims.config names it as data too (checked by ci/ssot.d/ims.sh)
 'line0'	default line: voice.DEFAULT_LINE	g2425g-voice/files/voice.uc|g2425g-voice/files/g2425g-voice.config|g2425g-ims/files/g2425g-ims.config
 'evs', 'amrwb', 'amr', 'alaw', 'ulaw'	provider codec order: voice.PROVIDERS / DEFAULT_CODECS	g2425g-voice/files/voice.uc
-cortex\.setup\.country	the one country the user picks at setup: voice.COUNTRY_UCI (shell: COUNTRY_UCI); its copies (wireless.*.country, the tone region) are kept in sync from it	g2425g-voice/files/voice.uc|g2425g-voice/files/voice-paths.sh
+cortex\.setup\.country	the one country the user picks at setup: voice.COUNTRY_UCI (shell: COUNTRY_UCI; 94-g2425g-country has it too, for routers without the voice package); the radios' country and the tone region follow it	g2425g-voice/files/voice.uc|g2425g-voice/files/voice-paths.sh|etc/uci-defaults/94-g2425g-country
 # SIP over TLS: the CA bundle (also the shipped g2425g-cwmp UCI default, which cannot import)
 ca-certificates\.crt	CA bundle: voice.CA_BUNDLE (shell: voice-paths.sh CA_BUNDLE)	g2425g-voice/files/voice.uc|g2425g-voice/files/voice-paths.sh|g2425g-cwmp/files/g2425g-cwmp.config
 # the SIP TLS method and CA: no one-version, TLS-1.0 or SSL method, no CA dir (ca-bundle ships no hash links);

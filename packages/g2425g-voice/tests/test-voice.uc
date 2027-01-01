@@ -662,6 +662,9 @@ ok(length(voice.call_list(voice.parse_call_log(''))) == 0 && length(voice.parse_
 	ok(voice.fxs_dev('line0') == '/dev/en75xx-fxs0' && voice.fxs_dev(2) == '/dev/en75xx-fxs2', 'fxs_dev');
 	ok(voice.call_party('EN75XX/1-00000001')?.id == 'line1', 'call_party: line channel from LINE_TECH');
 	ok(voice.validate_main({}).value.region == voice.TONE_DEFAULT, 'region default from TONE_DEFAULT');
+	ok(voice.validate_main({}, 'IN').value.region == 'in' && voice.validate_main({ region: '' }, 'GB').value.region == 'uk', 'an unset region follows the router country');
+	ok(voice.validate_main({ region: 'de' }, 'IN').value.region == 'de', 'a region that is set stays when the country is another one');
+	ok(voice.validate_main({}, 'LK').value.region == voice.TONE_DEFAULT && voice.validate_main({}, '00').value.region == voice.TONE_DEFAULT, 'a country without tones: the default');
 	ok(voice.region_to_iso('us-old') == 'US' && voice.region_to_iso('uk') == 'GB', 'region_to_iso: aliases');
 	ok(voice.validate_webphone({ port: '8088' }).errors.port != null && voice.validate_webphone({ port: '8443' }).errors.port == null,
 		'web phone: reserved ports');

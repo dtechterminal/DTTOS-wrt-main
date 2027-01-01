@@ -53,7 +53,7 @@ const DELTA = voice.UCI_DELTA;
 
 function load() {
 	let c = cursor();
-	let cfg = { main: {}, lines: {}, accounts: {}, softphone: null, webphone: null };
+	let cfg = { country: c.get(...split(voice.COUNTRY_UCI, '.')), main: {}, lines: {}, accounts: {}, softphone: null, webphone: null };
 
 	c.load('g2425g-voice');
 	c.foreach('g2425g-voice', null, function(s) {
@@ -411,7 +411,7 @@ function write_secret(path, text, ids) {
 
 let check = (ARGV[0] == '--check');
 let cfg = load();
-let main = voice.validate_main(cfg.main);
+let main = voice.validate_main(cfg.main, cfg.country);
 let out = { state: null, etcdir: ETCDIR, accounts: [], softphone: false, changed: [], warnings: [] };
 
 if (main.value.enabled != '1' || main.value.config_source == 'raw') {

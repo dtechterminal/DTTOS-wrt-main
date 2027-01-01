@@ -641,11 +641,11 @@ export const REGION_ALIASES = { 'us-old': 'us' };
 
 /* The one country the user picks at setup (ISO 3166-1 alpha-2): the single
  * source of truth for every country-derived setting. Its uci home. Each
- * radio's regulatory country (wireless.*.country, applied by the image's
- * uci-defaults/94-g2425g-country) and the phone tone region (region_from_iso
- * below) are copies kept in sync from it; the web UI writes it at setup and
- * reads it from cortex.voice status (catalog.country_uci). Without a country
- * the 5 GHz radio runs at the world domain's ~3 dBm. */
+ * radio's regulatory country (wireless.*.country) is a copy of it, written by
+ * the web UI (cortex/country.js) and by the image's
+ * uci-defaults/94-g2425g-country. The phone tone region follows it while the
+ * region itself is not set (tone_region below). Without a country the 5 GHz
+ * radio runs at the world domain's ~3 dBm. */
 export const COUNTRY_UCI = 'cortex.setup.country';
 
 /* g2425g-ims (optional; it depends on this package, never the other way):
@@ -853,7 +853,8 @@ const LINE_SPEC = {
 const MAIN_SPEC = {
 	enabled: [ 'enabled', '0' ],
 	config_source: [ 'config_source', 'generated' ],
-	region: [ 'region', TONE_DEFAULT ],
+	/* unset: the router's country's (validate_main) */
+	region: [ 'region', '' ],
 	sip_port: [ 'sip_port', '5060' ],
 	rtp_start: [ 'rtp_port', '10000' ],
 	rtp_end: [ 'rtp_port', '10200' ],
@@ -940,8 +941,27 @@ function apply_spec(spec, obj, required) {
 	return { value, errors };
 }
 
-export function validate_main(m) {
+/* TR-104 POTS.Region (ISO 3166-1 alpha-2, upper case) <-> Asterisk zone */
+export function region_from_iso(iso) {
+	let r = lc(iso ?? '');
+
+	if (r == 'gb') r = 'uk';
+
+	return (r in REGIONS) ? r : null;
+}
+
+/* the tone region in force: the one that is set, else the router's country's,
+ * else the default */
+export function tone_region(region, country) {
+	return (region != null && region != '') ? lc('' + region) : region_from_iso(country) ?? TONE_DEFAULT;
+}
+
+/* country: the router's (COUNTRY_UCI), which an unset region follows */
+export function validate_main(m, country) {
 	let r = apply_spec(MAIN_SPEC, m);
+
+	if (!r.errors.region)
+		r.value.region = tone_region(r.value.region, country);
 
 	if (!length(r.errors) && +r.value.rtp_start >= +r.value.rtp_end)
 		r.errors.rtp_end = 'must be above rtp_start';
@@ -1051,7 +1071,7 @@ function bare_host(h) {
  *           dns: [ servers ] }
  */
 export function voice_dns(cfg, iface) {
-	let M = validate_main(cfg?.main ?? {}).value;
+	let M = validate_main(cfg?.main ?? {}, cfg?.country).value;
 
 	if (!iface || M.wan_interface == 'wan' || iface.name != M.wan_interface)
 		return '';
@@ -1103,7 +1123,7 @@ export function voice_dns(cfg, iface) {
  *   iface: { name, device }: the SIP Interface and its netdev
  */
 export function voice_firewall(cfg, iface) {
-	let M = validate_main(cfg?.main ?? {}).value;
+	let M = validate_main(cfg?.main ?? {}, cfg?.country).value;
 
 	if (!bool(M.enabled, false) || !iface || M.wan_interface == 'wan' || iface.name != M.wan_interface)
 		return '';
@@ -1220,7 +1240,7 @@ function asterisk_conf(stock, etcdir) {
  */
 export function render(cfg, opts) {
 	let warnings = [];
-	let main = validate_main(cfg?.main ?? {});
+	let main = validate_main(cfg?.main ?? {}, cfg?.country);
 	let M = main.value;
 	let accounts = [], lines = {};
 	let ims = opts?.ims?.fragment ? opts.ims : null;
@@ -1774,15 +1794,6 @@ export function render(cfg, opts) {
 
 	return { files, warnings, accounts: map(accounts, (a) => a.name), lines: sort(keys(lines)), softphone: sp != null, webphone: wp != null, ims: ims != null,
 		codecs: chosen };
-}
-
-/* TR-104 POTS.Region (ISO 3166-1 alpha-2, upper case) <-> Asterisk zone */
-export function region_from_iso(iso) {
-	let r = lc(iso ?? '');
-
-	if (r == 'gb') r = 'uk';
-
-	return (r in REGIONS) ? r : null;
 }
 
 export function region_to_iso(zone) {

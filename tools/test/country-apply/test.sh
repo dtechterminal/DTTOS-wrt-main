@@ -1,9 +1,9 @@
 #!/bin/sh
-# Host test for configs/files/etc/uci-defaults/94-g2425g-country: the one
-# country of the SSOT (cortex.setup.country, read through voice-paths.sh's
-# COUNTRY_UCI) is applied, upper-cased, to every radio's wireless.*.country;
-# an unset or malformed country is a no-op; a second run commits nothing.
-# Runs against a fake "uci" over a flat file, never a router.
+# Host test for configs/files/etc/uci-defaults/94-g2425g-country: the router's
+# one country (cortex.setup.country) goes to every radio; a country that all
+# radios agree on and that is not the image's own is a newer choice and
+# becomes the one country; nothing chosen is a no-op; a second run commits
+# nothing. Runs against a fake "uci" over a flat file, never a router.
 #   tools/test/country-apply/test.sh
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -11,11 +11,6 @@ TOP=$(cd "$HERE/../../.." && pwd)
 S=$TOP/configs/files/etc/uci-defaults/94-g2425g-country
 T=$(mktemp -d "${TMPDIR:-/tmp}/g2425g-country.XXXXXX")
 trap 'rm -rf "$T"' EXIT
-
-# a voice-paths.sh stub exporting only COUNTRY_UCI (the real one is checked
-# against voice.uc by ci/ssot.d/voice.sh and the package test)
-mkdir -p "$T/share"
-echo 'COUNTRY_UCI=cortex.setup.country' >"$T/share/paths.sh"
 
 # a minimal "uci" over $DB (lines key=value); commits bump $COMMITS
 DB=$T/uci.db
@@ -36,12 +31,17 @@ exit 0
 EOF
 chmod +x "$T/bin/uci"
 
-# the uci-default, patched only to source our paths.sh stub and find our uci
+# what the image itself brings (/etc/board.json), '' without one
+IMAGE=
+printf '#!/bin/sh\n[ ! -s "%s" ] || cat "%s"\n' "$T/image" "$T/image" >"$T/bin/jsonfilter"
+chmod +x "$T/bin/jsonfilter"
+
 run() {
 	: >"$COMMITS"
-	sed "s|/usr/share/g2425g-voice/paths.sh|$T/share/paths.sh|" "$S" |
-		PATH="$T/bin:$PATH" sh
+	printf '%s' "$IMAGE" >"$T/image"
+	sed "s|/etc/config/cortex|$T/cortex|g" "$S" | PATH="$T/bin:$PATH" sh
 }
+home() { sed -n 's|^cortex.setup.country=||p' "$DB"; }
 countryOf() { sed -n "s|^wireless.$1.country=||p" "$DB"; }
 seed() { printf '%s\n' "$@" >"$DB"; }
 
@@ -78,6 +78,35 @@ seed 'wireless.radio0=wifi-device'
 run; eq "unset country exits 0" "$?" 0
 eq "unset country: no radio country" "$(countryOf radio0)" ""
 eq "unset country: no commit" "$(cat "$COMMITS")" ""
+
+# the radios agree on another country than the home: the newer choice (LuCI's
+# page, or Settings > System before it wrote the home) is not put back
+seed 'cortex.setup=setup' 'cortex.setup.country=IN' 'wireless.radio0=wifi-device' 'wireless.radio0.country=DE' 'wireless.radio1=wifi-device' 'wireless.radio1.country=DE'
+run; eq "newer choice on the radios: the home follows" "$(home)" DE
+eq "newer choice: radio kept" "$(countryOf radio0)" DE
+eq "newer choice: only cortex committed" "$(cat "$COMMITS")" cortex
+run; eq "newer choice: a second run commits nothing" "$(cat "$COMMITS")" ""
+
+# a choice made on the radios only, no home yet
+seed 'wireless.radio0=wifi-device' 'wireless.radio0.country=FR'
+run; eq "no home: the radios' country becomes it" "$(home)" FR
+eq "no home: the section is made" "$(sed -n 's|^cortex.setup=||p' "$DB")" setup
+
+# an upgrade made new radios: the image's country, or the world domain
+IMAGE=IN
+seed 'cortex.setup.country=DE' 'wireless.radio0=wifi-device' 'wireless.radio0.country=IN' 'wireless.radio1=wifi-device' 'wireless.radio1.country=IN'
+run; eq "image's country is no choice: DE back" "$(countryOf radio0)/$(countryOf radio1)/$(home)" DE/DE/DE
+seed 'wireless.radio0=wifi-device' 'wireless.radio0.country=IN'
+run; eq "image's country is not saved as a choice" "$(home)/$(cat "$COMMITS")" /
+IMAGE=
+seed 'cortex.setup.country=DE' 'wireless.radio0=wifi-device' 'wireless.radio0.country=00' 'wireless.radio1=wifi-device' 'wireless.radio1.country=00'
+run; eq "world domain is no choice" "$(countryOf radio0)/$(countryOf radio1)/$(home)" DE/DE/DE
+seed 'wireless.radio0=wifi-device' 'wireless.radio0.country=00'
+run; eq "world domain, no home: nothing" "$(home)/$(cat "$COMMITS")" /
+
+# radios that disagree without a home: nothing to choose
+seed 'wireless.radio0=wifi-device' 'wireless.radio0.country=FR' 'wireless.radio1=wifi-device' 'wireless.radio1.country=DE'
+run; eq "radios disagree, no home: nothing" "$(home)/$(cat "$COMMITS")" /
 
 # malformed country (not two letters): no-op
 seed 'cortex.setup.country=INDIA' 'wireless.radio0=wifi-device'

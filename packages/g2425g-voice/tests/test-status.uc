@@ -81,6 +81,20 @@ ok(st.cwmp?.running === false, 'status: CWMP client not running');
 
 const n = length(global.SPAWNS);
 
+/* the tone region: set, or following the router's country */
+ok(st.voice?.region == 'in' && st.voice?.region_set == 'in', 'status: a tone region that is set');
+{
+	delete global.UCI['g2425g-voice'].main.region;
+	global.UCI.cortex = { setup: { '.type': 'setup', country: 'DE' } };
+	let s = methods.status.call({ args: {} });
+	ok(s.voice?.region == 'de' && s.voice?.region_set === '', 'status: an unset tone region follows the country');
+	global.UCI['g2425g-voice'].main.region = 'in';
+	s = methods.status.call({ args: {} });
+	ok(s.voice?.region == 'in', 'status: a region of its own stays');
+	delete global.UCI.cortex;
+	splice(global.SPAWNS, n);
+}
+
 /* Asterisk's own answers need its CLI (4); the process checks do not */
 ok(length(filter(global.SPAWNS, (c) => match(c, /^pidof /))) == 0, 'status: no pidof (processes from /proc)');
 ok(n <= 4, `status: at most 4 commands (${n})`);

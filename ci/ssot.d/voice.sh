@@ -57,3 +57,10 @@ if [ "$a" != "$b" ]; then
 	exit 1
 fi
 echo "voice-paths.sh: $(printf '%s\n' "$a" | wc -l) values match voice.uc"
+
+# the start script that also runs on routers without this package
+home=$(sed -n 's/^home=//p' configs/files/etc/uci-defaults/94-g2425g-country)
+if [ "$home" != "$(printf '%s\n' "$b" | sed -n 's/^COUNTRY_UCI=//p')" ]; then
+	echo "94-g2425g-country: home=$home is not voice.uc COUNTRY_UCI"
+	exit 1
+fi
