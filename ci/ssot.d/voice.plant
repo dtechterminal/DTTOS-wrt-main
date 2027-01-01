@@ -13,6 +13,7 @@ if (r.value.port in [ '80', '443', '8088' ])
 	for (let f in [ `/tmp/cortex/isp-${dev}.json`, '/tmp/cortex/isp.json' ])
 repo=$(uci -q get cortex-update.main.repo)
 base="https://github.com/$repo/releases/download/$release"
+case "$release" in v[0-9]*|test-?*) ;; esac
 release=$(sed -n 's/^RELEASE=//p' /etc/g2425g-release)
 ADDON_KB=6140
 	printf '{"state":"%s","detail":"%s","time":%s}\n' "$1" "$2" "$(date +%s)" > "$STATE_DIR/state.json.tmp"

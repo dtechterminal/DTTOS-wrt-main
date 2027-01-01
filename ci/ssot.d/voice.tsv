@@ -17,6 +17,7 @@ username[:=] *'?webphone	web phone SIP user: voice.WEBPHONE_USER
 cortex-update\.main	the release repo lives in cortex-update.settings.repo	
 releases/download	release download URL: voice-addon.sh release_url()	g2425g-voice/files/voice-addon.sh|installer/test.sh
 /etc/g2425g-release	release stamp reader: voice-addon.sh addon_release()	g2425g-voice/files/voice-addon.sh
+test-\?\*	tags that can have a voice add-on: voice-addon.sh published()	g2425g-voice/files/voice-addon.sh
 ADDON_KB=	voice add-on size budget: voice-paths.sh ADDON_KB	g2425g-voice/files/voice-paths.sh
 "state":"%s","detail"	state JSON writer: voice-paths.sh write_state()	g2425g-voice/files/voice-paths.sh
 green:[a-z-]+[ "']+green:|green_(pon|auth|voip)	the list of status LEDs: g2425g-leds.sh LEDS	g2425g-leds/files/g2425g-leds.sh

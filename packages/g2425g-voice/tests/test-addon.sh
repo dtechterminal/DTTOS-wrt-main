@@ -1,6 +1,6 @@
 #!/bin/sh
 # Host test of voice-addon.sh "auto" (the add-on put back after a firmware
-# update): a fake root (ADDON_TEST_ROOT) and stub uci, logger, ip, curl,
+# update) and of the releases "install" takes: a fake root (ADDON_TEST_ROOT) and stub uci, logger, ip, curl,
 # apk, df and sleep on PATH. Nothing reaches the network or the host's apk.
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
@@ -95,9 +95,10 @@ mkroot() {
 	cp "$SRV/voice-addon.tar" "$SRV/SHA256SUMS" "$R/srv/"
 }
 
-auto() {
-	ADDON_TEST_ROOT=$R PATH="$STUB:$PATH" sh "$files/voice-addon.sh" auto
+addon() {
+	ADDON_TEST_ROOT=$R PATH="$STUB:$PATH" sh "$files/voice-addon.sh" "$1"
 }
+auto() { addon auto; }
 lines() { [ -f "$1" ] && wc -l < "$1" | tr -d ' ' || echo 0; }
 state() { sed -n 's/.*"state":"\([^"]*\)".*/\1/p' "$R/var/run/g2425g-voice/addon.json" 2>/dev/null; }
 installed() {
@@ -167,5 +168,31 @@ auto && ok || bad "lock: exit $?"
 [ "$(lines "$R/curl.calls")" = 0 ] && ok || bad "lock: downloaded while another install runs"
 exec 8>&-
 
-echo "voice add-on auto: $pass passed, $fail failed"
+# 8. a published test release: auto and install both take its own add-on
+for mode in auto install; do
+	mkroot test-fibre-2
+	: > "$R/online"
+	addon $mode && ok || bad "test release, $mode: exit $?"
+	installed && ok || bad "test release, $mode: not installed"
+	grep -q '/releases/download/test-fibre-2/voice-addon.tar$' "$R/curl.calls" && ok || bad "test release, $mode: url $(cat "$R/curl.calls")"
+	[ "$(state)" = done ] && ok || bad "test release, $mode: state $(state)"
+done
+
+# 9. a test release without an add-on: a clear error, nothing installed
+mkroot test-fibre-2
+echo "$(printf '%064d' 0)  install.sh" > "$R/srv/SHA256SUMS"
+addon install && bad "no add-on: exit 0" || ok
+grep -q 'release test-fibre-2 has no voice add-on' "$R/var/run/g2425g-voice/addon.json" && ok || bad "no add-on: $(cat "$R/var/run/g2425g-voice/addon.json")"
+[ ! -e "$R/apk.calls" ] && ok || bad "no add-on: apk ran"
+
+# 10. install refuses builds that are not published, without a download
+# (names that only start like a release's too)
+for rel in dev-0123abc dev-test-1 test test- testing-1 vtest; do
+	mkroot "$rel"
+	addon install && bad "$rel: exit 0" || ok
+	grep -q "release $rel is a development build" "$R/var/run/g2425g-voice/addon.json" && ok || bad "$rel: $(cat "$R/var/run/g2425g-voice/addon.json")"
+	[ "$(lines "$R/curl.calls")" = 0 ] && ok || bad "$rel: downloaded"
+done
+
+echo "voice add-on: $pass passed, $fail failed"
 [ "$fail" = 0 ]

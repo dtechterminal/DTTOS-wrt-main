@@ -39,10 +39,8 @@ WORK=$ROOT/tmp/g2425g-voice-addon
 LOCK=$ROOT$ADDON_LOCK
 CA=$CA_BUNDLE
 # the releases: the GitHub repository cortex-update checks
-# (cortex-update.settings.repo), else this one; a release tag (ci/build.sh
-# and the release workflow publish an add-on for v<digits>... tags only)
+# (cortex-update.settings.repo), else this one
 REPO_DEFAULT=dtechterminal/g2425g-openwrt
-RELEASE_TAG='v[0-9]*'
 # auto: wait up to AUTO_WAIT seconds for a default route, then try
 # AUTO_TRIES times, AUTO_RETRY seconds apart
 AUTO_WAIT=900
@@ -57,6 +55,16 @@ state() { # state detail
 # the RELEASE= of /etc/g2425g-release (written by ci/build.sh), or ''
 addon_release() {
 	sed -n "s/^RELEASE=['\"]\{0,1\}\([A-Za-z0-9._+-]*\).*/\1/p" "$ROOT/etc/g2425g-release" 2>/dev/null
+}
+
+# published RELEASE: is it a tag that can have an add-on to download? Releases
+# are v<digits>..., test releases test-<name>. A development build is
+# dev-<commit> (ci/build.sh) and is published nowhere.
+published() {
+	case "$1" in
+	v[0-9]*|test-?*) return 0 ;;
+	esac
+	return 1
 }
 
 # owner/name of the release repository
@@ -89,11 +97,7 @@ install_addon() {
 
 	release=$(addon_release)
 	[ -n "$release" ] || fail "no RELEASE in /etc/g2425g-release"
-	# shellcheck disable=SC2254
-	case "$release" in
-	$RELEASE_TAG) ;;
-	*) fail "release $release is a development build: it has no published add-on" ;;
-	esac
+	published "$release" || fail "release $release is a development build: it has no published add-on"
 	repo=$(addon_repo)
 	printf '%s' "$repo" | grep -qE '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' || fail "bad repository name in cortex-update"
 	base=$(release_url "$repo" "$release")
@@ -167,11 +171,7 @@ online() {
 auto_install() {
 	local waited=0 try=1 rc
 
-	# shellcheck disable=SC2254
-	case "$(addon_release)" in
-	$RELEASE_TAG) ;;
-	*) return 0 ;;
-	esac
+	published "$(addon_release)" || return 0
 	installed && return 0
 	logger -t g2425g-voice "add-on: missing (removed by a firmware update?); installing it for this release once the router is online"
 	until online; do
