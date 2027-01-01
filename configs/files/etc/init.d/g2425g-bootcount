@@ -34,6 +34,10 @@
 #   /tmp/g2425g-bootcount-gave-up  written here when the boot never got
 #                               healthy; read by g2425g-logs, g2425g-voice (status text,
 #                               slower polling) and sysupgrade's image check
+#   /tmp/g2425g-bootcount.pid   written here; read by g2425g-slot.uc: the check
+#                               runs as long as this process does. Never
+#                               removed: a process that is gone with commit
+#                               still 0 means that nobody will commit any more
 #   /tmp/deadman.pid            read here to stop the trial's dead-man
 
 START=99
@@ -46,6 +50,7 @@ start_service() {
 	procd_open_instance
 	procd_set_param command /bin/sh -c '
 		bf=/usr/sbin/g2425g-bootflag
+		echo $$ > /tmp/g2425g-bootcount.pid
 		[ -r /lib/g2425g/bootflag.sh ] && . /lib/g2425g/bootflag.sh
 		rm -f /tmp/g2425g-bootcount-gave-up
 		sleep '"$SETTLE"'

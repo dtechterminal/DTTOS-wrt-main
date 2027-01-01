@@ -1,15 +1,21 @@
 // rpcd ucode plugin: object "g2425g.slot" (Nokia G-2425G boot slots).
 //
-//   status                     -> { available, state, record{...}, deadman{...},
-//                                   max_fail, next_slot, default_slot }
+//   status                     -> { available, state, check_failed, record{...},
+//                                   deadman{...}, max_fail, next_slot, default_slot }
 //   keep      { dry_run }      -> { ok, output, save_dir }   commit-slot1
 //   revert    { dry_run }      -> { ok, output, save_dir, rebooting }
 //                                 commit-slot0, then reboot into stock
 //   keepalive                  -> { ok, deadman{...} }       touch /tmp/keepalive
 //
 // state: "trial"     running slot B, the next boot is stock unless kept
+//        "checking"  the same after an update, while g2425g-bootcount still
+//                    checks the new version: it commits slot B by itself, so
+//                    there is nothing to keep
 //        "committed" running slot B, OpenWrt is the default
 //        "unknown"   anything else
+// check_failed: a trial after an update whose check is over without a commit
+// (not healthy in time, the commit failed, or the check itself was ended):
+// nobody commits it any more, so a person has to choose.
 // max_fail: failed starts before the bootloader returns to slot A;
 // next_slot / default_slot: 'A', 'B' or null, the slot the next boot and
 // the boots after it start (the bootloader boots next_active once, then
@@ -27,6 +33,11 @@ const BF = '/usr/sbin/g2425g-bootflag';
 const SAVE = '/root/g2425g-flag-save';
 /* tools/flash/common.h BOOT_FAIL_MAX (ci/ssot.d/release.sh checks it) */
 const BOOT_FAIL_MAX = 9;
+/* an update's mark: bootcount, or keep below, commits and removes it */
+const PENDING = '/etc/g2425g-commit-pending';
+/* bootcount's process; the last service to start, so none yet for a while */
+const CHECK_PID = '/tmp/g2425g-bootcount.pid';
+const CHECK_STARTS = 300;	/* s of uptime until it must be there */
 const WORDS = [ 'commit', 'next_active', 'image0_is_valid', 'image1_is_valid',
 		'boot_fail_num', 'active' ];
 /* tools/flash/bootflag.c VALID_BE: "valid" in w2/w3 as G-2425G-A units of
@@ -102,6 +113,8 @@ function record() {
 	return w;
 }
 
+const uptime = () => +split(readfile('/proc/uptime') ?? '', /[ .]/)[0];
+
 function deadman() {
 	const pid = +trim(readfile('/tmp/deadman.pid') ?? '');
 	const st = split(trim(readfile('/tmp/deadman.state') ?? ''), ' ');
@@ -111,7 +124,7 @@ function deadman() {
 	/* the uptime of the last keepalive (third field) when the dead-man
 	   writes it: the clock can jump (NTP) after preinit armed it; else the
 	   epoch time, as older images wrote it */
-	const up = +split(readfile('/proc/uptime') ?? '', /[ .]/)[0];
+	const up = uptime();
 	const by_up = length(st) > 2 && st[2] != '' && up > 0;
 	const last = by_up ? +st[2] : +st[0], cur = by_up ? up : now;
 
@@ -123,13 +136,22 @@ function deadman() {
 	};
 }
 
+/* is the version of the last update still being checked? */
+function checking() {
+	const pid = +trim(readfile(CHECK_PID) ?? '');
+
+	return pid > 0 ?
+		index(readfile(`/proc/${pid}/cmdline`) ?? '', 'g2425g-bootcount') >= 0 :
+		uptime() < CHECK_STARTS;
+}
+
 function state(w) {
 	if (!w || w.active != 1)
 		return 'unknown';
 	if (w.commit == 1 && w.next_active == 1)
 		return 'committed';
 	if (w.commit == 0)
-		return 'trial';
+		return access(PENDING) && checking() ? 'checking' : 'trial';
 	return 'unknown';
 }
 
@@ -143,10 +165,12 @@ function status() {
 		return { available: false };
 
 	const w = record();
+	const st = state(w);
 
 	return {
 		available: !!w,
-		state: state(w),
+		state: st,
+		check_failed: st == 'trial' && !!access(PENDING),
 		record: w,
 		deadman: deadman(),
 		max_fail: BOOT_FAIL_MAX,
@@ -205,7 +229,7 @@ const methods = {
 				// OpenWrt is now the default: the trial's dead-man is done,
 				// and bootcount has nothing left to commit
 				stop_deadman();
-				unlink('/etc/g2425g-commit-pending');
+				unlink(PENDING);
 			}
 
 			res.status = status();
