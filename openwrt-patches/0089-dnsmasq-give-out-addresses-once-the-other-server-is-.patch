@@ -1,0 +1,243 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ankur Pandey <ankurpandeyvns@gmail.com>
+Date: Sat, 2 Jan 2027 02:10:22 +0530
+Subject: [PATCH] dnsmasq: give out addresses once the other server is gone
+
+Where another DHCP server answered on an interface, this one stayed silent
+until the next start, a change of the ports of the bridge or the interface
+going down. With the cable of that server pulled out nobody gave out
+addresses any more.
+
+Go on asking after such an answer. Start when a link at the ports has changed
+and nobody answers: three times in a row when a link is gone, for 90 seconds
+when there is a new one, which is longer than a router takes to restart or a
+switch to look for loops. Ask on after that, and stop again when the other
+server is back. Without a change at the ports it stays silent, so that a
+server which misses a question does not get a second one beside it.
+Nothing changes with "ignore" or "force".
+---
+ package/network/services/dnsmasq/Makefile     |   2 +-
+ .../services/dnsmasq/files/dnsmasq.init       | 139 +++++++++++++++++-
+ 2 files changed, 132 insertions(+), 9 deletions(-)
+
+diff --git a/package/network/services/dnsmasq/Makefile b/package/network/services/dnsmasq/Makefile
+index 27d3339c..f2df8c64 100644
+--- a/package/network/services/dnsmasq/Makefile
++++ b/package/network/services/dnsmasq/Makefile
+@@ -10,7 +10,7 @@ include $(TOPDIR)/rules.mk
+ PKG_NAME:=dnsmasq
+ PKG_UPSTREAM_VERSION:=2.93
+ PKG_VERSION:=$(subst test,~~test,$(subst rc,~rc,$(PKG_UPSTREAM_VERSION)))
+-PKG_RELEASE:=30
++PKG_RELEASE:=31
+ 
+ PKG_SOURCE:=$(PKG_NAME)-$(PKG_UPSTREAM_VERSION).tar.xz
+ PKG_SOURCE_URL:=https://thekelleys.org.uk/dnsmasq/
+diff --git a/package/network/services/dnsmasq/files/dnsmasq.init b/package/network/services/dnsmasq/files/dnsmasq.init
+index 2eb243ea..e4f9cef0 100755
+--- a/package/network/services/dnsmasq/files/dnsmasq.init
++++ b/package/network/services/dnsmasq/files/dnsmasq.init
+@@ -116,6 +116,9 @@ dhcp_calc() {
+ #   <device>.res.<token>	what that probe found, until a run takes it
+ #   <device>.dhcp	the result
+ #   <device>.ports	the ports of a bridge when it was probed
++#   <device>.watch	the token of the probe that found another server and
++#			goes on watching for its end
++#   <device>.answer	what that watch says now, until a run takes it
+ #   <device>.new	there until a run has written the configurations
+ #			of all instances with the result
+ #   boot		there from boot until the service is first
+@@ -130,6 +133,17 @@ DHCPPROBEMAX=6
+ # interface which netifd does not get up, a probe which was killed or a
+ # state which is misread here: seconds from the first reload after boot.
+ DHCPBOOTMAX=15
++# Where there was another server, this one only starts after something has
++# changed at the ports and nobody has answered since: three probes in a row
++# when a link is gone, and for DHCPWATCHQUIET seconds when there is a new one,
++# as a router which restarts, or a switch which first looks for loops, is
++# silent for that long too. The other server may still come back after that.
++# So the watch goes on, every DHCPWATCHSTEP seconds for the first
++# DHCPWATCHSOON and then every DHCPWATCHLATE, and this one stops again.
++DHCPWATCHSTEP=5
++DHCPWATCHQUIET=90
++DHCPWATCHSOON=600
++DHCPWATCHLATE=60
+ 
+ dhcp_probe_now() {
+ 	local up
+@@ -142,6 +156,90 @@ dhcp_probe_ports() {
+ 	ls "/sys/class/net/$1/brif" 2>/dev/null
+ }
+ 
++# The ports of a bridge which have a link, each with the number of times that
++# changed
++dhcp_probe_links() {
++	local port ports
++
++	# a VLAN of a bridge has the ports of the bridge
++	ports="$(dhcp_probe_ports "$1")"
++	for port in ${ports:-$(dhcp_probe_ports "${1%.*}")}; do
++		[ "$(cat "/sys/class/net/$port/carrier" 2>/dev/null)" = 1 ] &&
++			echo "$port:$(cat "/sys/class/net/$port/carrier_changes" 2>/dev/null)"
++	done
++}
++
++# Is each word of $1 in $2?
++dhcp_probe_within() {
++	local word
++
++	for word in $1; do
++		case " $(echo $2) " in
++			*" $word "*) ;;
++			*) return 1;;
++		esac
++	done
++}
++
++# 0: another server answers
++dhcp_probe_ask() {
++	udhcpc -n -q -s /bin/true -t 1 -i "$1" </dev/null >/dev/null 2>&1
++}
++
++# Another server answered on a device: see whether it is gone, and whether it
++# comes back. Runs without the lock of the service, until the service stops or
++# the device is probed anew. $3: the links when it answered
++dhcp_probe_watch() {
++	local ifname="$1" token="$2" found="$3"
++	local stamp="$DHCPPROBEDIR/$ifname"
++	local other=1 missed=0 now links last="$3" since asked=0 wait
++
++	since="$(dhcp_probe_now)"
++	while sleep "$DHCPWATCHSTEP"; do
++		[ "$(cat "$stamp.watch" 2>/dev/null)" = "$token" ] || return 0
++		now="$(dhcp_probe_now)"
++		links="$(dhcp_probe_links "$ifname")"
++		[ "$links" = "$last" ] || {
++			last="$links"
++			since="$now"
++			missed=0
++			asked=0
++		}
++
++		if [ "$other" = 1 ]; then
++			# Nothing has changed: it is there, even if it is slow
++			dhcp_probe_within "$found" "$links" && continue
++			if dhcp_probe_ask "$ifname"; then
++				found="$links"
++				missed=0
++				continue
++			fi
++			missed=$((missed + 1))
++			wait=0
++			dhcp_probe_within "$links" "$found" || wait="$DHCPWATCHQUIET"
++			[ "$missed" -ge 3 ] && [ "$((now - since))" -ge "$wait" ] || continue
++			other=0
++		else
++			wait="$DHCPWATCHSTEP"
++			[ "$((now - since))" -lt "$DHCPWATCHSOON" ] || wait="$DHCPWATCHLATE"
++			[ "$((now - asked))" -ge "$wait" ] || continue
++			asked="$now"
++			dhcp_probe_ask "$ifname" || continue
++			other=1
++			found="$links"
++			missed=0
++		fi
++
++		echo "$other $token" > "$stamp.answer"
++		(
++			network_flush_cache
++			export DNSMASQ_RELOAD_IF="$stamp.new"
++			export DNSMASQ_PROBE="$ifname $token"
++			exec /etc/init.d/dnsmasq reload
++		)
++	done
++}
++
+ dhcp_probe_running() {
+ 	local start pid
+ 
+@@ -168,13 +266,34 @@ dhcp_probe_take() {
+ 	# In this order: a run which takes the second away has seen
+ 	# the first
+ 	mv -f "$stamp.res.$token" "$stamp.dhcp"
++	rm -f "$stamp.answer"
++	if [ "$(cat "$stamp.dhcp")" = 1 ]; then
++		echo "$token" > "$stamp.watch"
++	else
++		rm -f "$stamp.watch"
++	fi
+ 	: > "$stamp.new"
+ 	rm -f "$stamp.probing"
+ }
+ 
+ # The reload which a probe brings, with the device and the token
+ dhcp_probe_end() {
++	local stamp="$DHCPPROBEDIR/$1"
++	local other token
++
+ 	dhcp_probe_take "$1"
++	# From its watch: only while it is the one for this device
++	read -r other token 2>/dev/null < "$stamp.answer" &&
++		[ "$token" = "$2" ] && [ "$(cat "$stamp.watch" 2>/dev/null)" = "$2" ] && {
++			echo "$other" > "$stamp.dhcp"
++			: > "$stamp.new"
++			if [ "$other" = 1 ]; then
++				logger -t dnsmasq "another DHCP server answers on '$1' again: no addresses from this one"
++			else
++				logger -t dnsmasq "the other DHCP server on '$1' is gone: addresses from this one"
++			fi
++		}
++	rm -f "$stamp.answer"
+ 	# Not taken: the service was stopped, or the device probed again
+ 	rm -f "$DHCPPROBEDIR/$1.res.$2"
+ }
+@@ -183,7 +302,7 @@ dhcp_probe_start() {
+ 	local ifname="$1"
+ 	local stamp="$DHCPPROBEDIR/$ifname"
+ 	local now="$(dhcp_probe_now)"
+-	local up token
++	local up token links
+ 
+ 	mkdir -p "$DHCPPROBEDIR"
+ 
+@@ -197,14 +316,18 @@ dhcp_probe_start() {
+ 
+ 	# Not with the lock of the service, which is file descriptor 1000
+ 	(
+-		udhcpc -n -q -s /bin/true -t 1 -i "$ifname" && rv=1 || rv=0
++		dhcp_probe_ask "$ifname" && rv=1 || rv=0
++		links="$(dhcp_probe_links "$ifname")"
+ 		echo "$rv" > "$stamp.res.$token"
+ 
+ 		# Not with what this run knew of the interfaces
+-		network_flush_cache
+-		export DNSMASQ_RELOAD_IF="$stamp.new"
+-		export DNSMASQ_PROBE="$ifname $token"
+-		exec /etc/init.d/dnsmasq reload
++		(
++			network_flush_cache
++			export DNSMASQ_RELOAD_IF="$stamp.new"
++			export DNSMASQ_PROBE="$ifname $token"
++			exec /etc/init.d/dnsmasq reload
++		)
++		[ "$rv" = 0 ] || dhcp_probe_watch "$ifname" "$token" "$links"
+ 	) </dev/null >/dev/null 2>&1 1000>&- &
+ 
+ 	echo "$now $! $token" > "$stamp.probing"
+@@ -233,11 +356,11 @@ dhcp_probe_begin() {
+ 		ifname="${f##*/}"
+ 		ifname="${ifname%.dhcp}"
+ 		case "$(devstatus "$ifname" | jsonfilter -e @.up)" in
+-			false) rm -f "$f"; continue;;
++			false) rm -f "$f" "$DHCPPROBEDIR/$ifname.watch"; continue;;
+ 		esac
+ 		[ "$(cat "$f")" = 1 ] || continue
+ 		for port in $(cat "$DHCPPROBEDIR/$ifname.ports"); do
+-			[ -e "/sys/class/net/$ifname/brif/$port" ] || rm -f "$f"
++			[ -e "/sys/class/net/$ifname/brif/$port" ] || rm -f "$f" "$DHCPPROBEDIR/$ifname.watch"
+ 		done
+ 	done
+ }
+-- 
+2.56.1
+
