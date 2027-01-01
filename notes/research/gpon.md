@@ -1134,7 +1134,7 @@ both send the same delimiter, options and lengths (70/25) as above. The ONU reac
 times) and gets Deactivate_ONU-ID about 0.8 s after O5, every time. The next Upstream_Overhead
 comes 2 s later and finds the driver disarmed. Stock registers there; one stock capture shows
 the 7 Gets twice in a row. So the Nokia now uses `standby_ms` 7000 too, but only when the
-Deactivate comes within 3 s of O5. Not proven to be the cause, not tested on a router.
+Deactivate comes soon after O5 (3 s, later 10 s). It worked only some of the time until 13.9.
 
 
 ### 13.5 MAC interrupt bits in stock, and TX late start (2026-12-19, issue #89)
@@ -1310,3 +1310,6 @@ Result on that unit (`test-fibre-2`, 6 restarts of the fibre service): every qui
 reached O5, 32-36 ms after the ONU-ID, and 4 of 6 restarts had just the one Deactivate this OLT always
 sends. In one restart that Deactivate came 3.9 s after O5 instead of 0.8 s, so the 3 s limit of
 `standby_early_ms` sent it the slow way. The limit is 10 s now.
+
+With that limit (`test-fibre-3`): 7 of 7 quick returns reached O5, one at boot and 6 after restarts of
+the fibre service, 32-35 ms after the ONU-ID. Not run on an OLT that does not do this.
