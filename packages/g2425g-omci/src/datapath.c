@@ -338,6 +338,14 @@ static int filter_vid(struct omci_ctx *ctx, const struct dp *dp)
 	return vid >= 0 && vid_passes(dp, (uint16_t)vid) ? vid : -1;
 }
 
+static bool gem_any(const uint16_t g[8])
+{
+	for (int i = 0; i < 8; i++)
+		if (g[i])
+			return true;
+	return false;
+}
+
 /*
  * VLANs the OLT names only on the ANI side. The Extended VLAN rules are the
  * UNI's: what a device on the LAN port may send. A service that starts in the
@@ -347,10 +355,16 @@ static int filter_vid(struct omci_ctx *ctx, const struct dp *dp)
  * drop rule took every frame of it (g2425g-openwrt#191: Airtel, voice on VLAN
  * 660 with a GEM port of its own).
  *
- * Only VIDs nothing else decides about: not one a rule names, not one a rule
- * translates to (the reverse direction would then find two), and none at all
- * when the default rule passes tagged frames. Only forward operation 0x10,
- * the one seen on real lines: tagged frames pass when their VID is listed.
+ * A default rule that passes tagged frames unchanged is no path for such a VLAN
+ * either: it has one GEM port for every VID, the first ANI port's, and the OLT
+ * only takes the VID on the port that lists it (same issue, a second line:
+ * frames on 660 went out on the Internet's GEM port). There, only a VID whose
+ * own GEM port differs gets a rule; the service's bridge comes first.
+ *
+ * Only VIDs nothing else decides about: not one a rule names, and not one a
+ * rule translates to (the reverse direction would then find two). Only forward
+ * operation 0x10, the one seen on real lines: tagged frames pass when their VID
+ * is listed.
  */
 static void add_ani_vlans(struct omci_ctx *ctx, struct dp *dp)
 {
@@ -364,18 +378,22 @@ static void add_ani_vlans(struct omci_ctx *ctx, struct dp *dp)
 		unsigned n = (unsigned)me_uint(f, 2);
 
 		for (unsigned i = 0; i < n && i < 12; i++) {
-			uint16_t vid = be16(me_attr(f, 0) + 2 * i) & 0x0fff, g[8];
-			bool taken = vid < 1 || vid > 4094 || vlan_for(dp, vid) || vid_passes(dp, vid), any = false;
+			uint16_t vid = be16(me_attr(f, 0) + 2 * i) & 0x0fff, g[8] = { 0 };
+			const struct g2425g_omci_vlan *def = vlan_for(dp, G2425G_VID_ANY);
+			bool pass = def && def->action == G2425G_VLAN_TRANSPARENT;
+			bool taken = vid < 1 || vid > 4094 || vlan_for(dp, vid) || (!pass && vid_passes(dp, vid));
 
 			for (unsigned k = 0; k < dp->nvl; k++)
 				taken |= dp->vl[k].action != G2425G_VLAN_DROP && dp->vl[k].net_vid == vid;
 			if (taken)
 				continue;
-			gem_by_pcp(ctx, (uint16_t)me_uint(m, 0), 0, vid, g);
-			for (int k = 0; k < 8; k++)
-				any |= g[k] != 0;
-			if (any)
-				add_vlan(dp, vid, vid, G2425G_VLAN_TRANSPARENT, G2425G_PCP_COPY, 0, 0, g);
+			if (pass)
+				gem_by_pcp(ctx, dp->bridge, 0, vid, g);
+			if (!gem_any(g))
+				gem_by_pcp(ctx, (uint16_t)me_uint(m, 0), 0, vid, g);
+			if (!gem_any(g) || (pass && !memcmp(g, def->gem_by_pcp, sizeof(g))))
+				continue;
+			add_vlan(dp, vid, vid, G2425G_VLAN_TRANSPARENT, G2425G_PCP_COPY, 0, 0, g);
 		}
 	}
 }

@@ -164,8 +164,9 @@ VLAN rules → broadcast GEM → 0xFF19 → get-all-alarms → 0xFF37.
   is still set up as configured (`wan2_vlan 4052`, network `iptv`, DHCP), flagged `"omci": false` with a note.
 - **A VLAN only the ANI side names** (g2425g-openwrt#191, Airtel): the voice VLAN has a GEM port and a VLAN tagging filter
   of its own, and no rule on the UNI, because the ONU itself is the phone. omcid lets such a VLAN through unchanged on
-  that GEM port (`add_ani_vlans()`), unless a rule names it, a rule translates to it, or the default rule passes tagged
-  frames anyway. On the line in this trace that adds nothing: 2513 is what 4051 is translated to.
+  that GEM port (`add_ani_vlans()`), unless a rule names it or translates to it. A default rule that passes tagged frames
+  has one GEM port for all of them, the first one's, so with such a rule a VLAN whose own GEM port is another one gets
+  its rule too. On the line in this trace that adds nothing: 2513 is what 4051 is translated to.
 
 ## 5. Mapping to UCI (coordination with g2425g-cwmp)
 
