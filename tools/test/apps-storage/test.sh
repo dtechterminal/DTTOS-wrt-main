@@ -56,7 +56,8 @@ esac'
 fresh() {
 	R=$T/$1; export R APPS_ROOT=$R APPS_MOUNTS=$R/mounts STOCK_PROC_MTD=$R/mtd STOCK_SYS=$R/sys
 	mkdir -p "$R/tmp" "$R/vol/lxc" "$R/overlay/upper/usr" "$R/rom/usr" "$R/rom/www" "$R/rom/etc/apk" "$R/rom/lib/apk/db" "$R/lib/apk/db" "$R/etc/apk" "$R/usr" "$R/www" "$R/lib/g2425g" "$R/sys/mtd/mtd14" "$R/sys/ubi/ubi0"
-	cp "$TOP/configs/files/lib/g2425g/stock-volume.sh" "$R/lib/g2425g/"
+	cp "$TOP/configs/files/lib/g2425g/stock-volume.sh" "$TOP/configs/files/lib/g2425g/bootflag.sh" "$R/lib/g2425g/"
+	G2425G_SYS_MTD=$R/sys/mtd; export G2425G_SYS_MTD
 	printf 'dev:    size   erasesize  name\nmtd14: 06e00000 00020000 "data"\n' > "$R/mtd"
 	echo 0x400 > "$R/sys/mtd/mtd14/flags"; echo 4 > "$R/sys/ubi/ubi0/mtd_num"
 	printf 'busybox\nluci\nlibc=1.2.6-r1\nkernel=6.18.71~0abc-r1\n' > "$R/rom/etc/apk/world"; cp "$R/rom/etc/apk/world" "$R/etc/apk/world"

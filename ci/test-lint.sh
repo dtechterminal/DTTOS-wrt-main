@@ -23,7 +23,7 @@ installer/install.sh installer/install-from-pc.ps1
 configs/files/etc/uci-defaults/99-g2425g-slotb-test notes/release-pipeline.md configs/files/lib/g2425g/flavour.sh
 packages/g2425g-voice/files/voice-paths.sh
 configs/files/usr/share/rpcd/ucode/g2425g-slot.uc configs/files/etc/rc.local
-configs/files/etc/init.d/g2425g-bootcount packages/g2425g-voice/files/g2425g-voice.run
+configs/files/etc/init.d/g2425g-bootcount packages/g2425g-voice/files/g2425g-voice.run configs/files/usr/sbin/g2425g-slots
 configs/g2425g-test.diffconfig configs/feeds.conf configs/debug.diffconfig ci/ssot.d/tls.tsv tools/release/lib.sh"
 
 # the SSH key exchange list (name:SYMBOL pairs) as build.sh SSH_KEX has it,
@@ -91,6 +91,9 @@ expect_fail() {
 fresh; expect_pass "unchanged tree"
 [ "$(RELEASE=test "$tmp/t/ci/build.sh" base)" = "$(sed -n 's/^OPENWRT_BASE=//p' "$TOP/ci/build.sh")" ] &&
 	ok "base prints OPENWRT_BASE" || { echo "base: wrong output" >"$tmp/out"; bad "base prints OPENWRT_BASE"; }
+
+fresh; echo "export const SLOT_ORDER = '/tmp/g2425g-update';" >>"$tmp/t/update.uc"; expect_pass "the updater's note for the slots"
+fresh; echo "export const SLOT_ORDER = '/tmp/g2425g-order';" >>"$tmp/t/update.uc"; expect_fail "the updater writes another note" 'is not the ORDER of g2425g-slots'
 
 fresh; sed -i 's/LIMIT=900/LIMIT=1200/' "$tmp/t/configs/files/sbin/g2425g-deadman"
 expect_fail "dead-man window changed, text not" '20 minutes'
@@ -390,7 +393,7 @@ if command -v mksquashfs >/dev/null && command -v unsquashfs >/dev/null; then
 			usr/share/rpcd/ucode/g2425g-slot.uc usr/share/rpcd/acl.d/g2425g-slot.json \
 			lib/preinit/82_g2425g_wifi_cal lib/g2425g/wifi-cal.sh usr/libexec/g2425g-voice/run usr/sbin/ubiattach usr/sbin/ubidetach sbin/mtd \
 			usr/sbin/g2425g-reset etc/init.d/g2425g-reset etc/uci-defaults/00-g2425g-new-settings \
-			usr/share/rpcd/ucode/g2425g-reset.uc usr/share/rpcd/acl.d/g2425g-reset.json; do
+			usr/share/rpcd/ucode/g2425g-reset.uc usr/share/rpcd/acl.d/g2425g-reset.json usr/sbin/g2425g-slots; do
 			echo x >"$r/$f"
 		done
 		echo /usr/sbin/g2425g-reset >"$r/sbin/firstboot"
@@ -401,6 +404,7 @@ if command -v mksquashfs >/dev/null && command -v unsquashfs >/dev/null; then
 		echo cortex-update >"$r/lib/cortex/packages"
 		ln -s ../init.d/cortex-recover "$r/etc/rc.d/S11cortex-recover"
 		cp "$tmp/t/tools/flash/build/mipsel/bootflag" "$r/usr/sbin/g2425g-bootflag"
+		printf 'kernelwrite fixture\n' | tee "$tmp/t/tools/flash/build/mipsel/kernelwrite" >"$r/usr/sbin/g2425g-kernelwrite"
 		for k in $KEX; do [ "$k" = "$drop" ] || printf 'x\0%s\0' "$k"; done >"$r/usr/sbin/dropbear"
 		mkdir -p "$r/lib" "$r/usr/lib"
 		local impl=$PQ dep=libssl.so.3 inc=$ow/staging_dir/target-mipsel_24kc_musl/usr/include/openssl
@@ -447,8 +451,9 @@ b[0:4] = b"HDR2"
 b[0x50:0x54] = struct.pack("<I", kl)
 if ubi:
     b[0x700000:0x700004] = b"UBI#"
+b[16:27] = b"OpenWrt-AB-"
 open(p, "wb").write(b)
-b[16:28] = b"OpenWrt-415M"
+b[16:32] = b"OpenWrt-415M-AB-"
 open(p415, "wb").write(b)
 PYEOF
 	}
@@ -470,6 +475,12 @@ PYEOF
 	check_fail release "check: the other layout's image under the 41.5 MiB name" 'version does not start with OpenWrt-415M'
 	fixture release 0 0x400000 1; cp "$ow/bin/targets/econet/en7528/openwrt-econet-en7528-$DEV-415m-squashfs-factory.bin" "$ow/bin/targets/econet/en7528/$PFX-factory.bin"
 	check_fail release "check: the 41.5 MiB image under the normal name" 'is marked OpenWrt-415M'
+	fixture release 0 0x400000 1; printf 'OpenWrt-r1\0' | dd of="$ow/bin/targets/econet/en7528/$PFX-factory.bin" bs=1 seek=16 conv=notrunc 2>/dev/null
+	check_fail release "check: an image for slot B only" 'version does not start with OpenWrt-AB-'
+	fixture release 0 0x400000 1; echo other >"$tmp/root/usr/sbin/g2425g-kernelwrite"; repack
+	check_fail release "check: another build's kernelwrite" "is not this build's kernelwrite"
+	fixture release 0 0x400000 1; rm "$tmp/root/usr/sbin/g2425g-slots"; repack
+	check_fail release "check: image without the slot updates" 'image is missing /usr/sbin/g2425g-slots'
 	fixture release 0 0x400000 1; rm "$tmp/root/usr/libexec/g2425g-voice/run"; repack
 	check_fail release "check: image without the phone service" 'image is missing /usr/libexec/g2425g-voice/run'
 	fixture release 0 0x400000 1; rm "$tmp/root/lib/cortex/undo"; repack

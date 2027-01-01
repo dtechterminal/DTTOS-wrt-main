@@ -18,12 +18,16 @@
  * as a temporary file in the output directory, fsync()ed, then rename()d.
  *
  * Usage: g2425g-dxs-extract [-n] [-o OUTDIR] [IMAGE...]
+ *        g2425g-dxs-extract -s DIR [-n] [-o OUTDIR]
  *   IMAGE   a dump or device holding the stock squashfs: /dev/mtdXro of
  *           slot "linux" (HDR2 image) or the squashfs slice itself. Several
  *           are tried in order. Default: the read-only devices of the mtd
  *           partitions "linux" and "image1".
  *   -o DIR  output directory (default /lib/firmware/airoha-voice)
  *   -n      check only: find and verify both files, write nothing
+ *   -s DIR  take the two files from DIR, where an earlier run put them, with
+ *           the same check of their SHA-256 (/usr/sbin/g2425g-slots keeps a
+ *           copy for the time when slot A no longer holds the stock firmware)
  *
  * Exit status: 0 written (or already present), 1 usage or I/O error,
  * 2 no LZMA squashfs or the files are not in it, 3 SHA-256 mismatch.
@@ -795,34 +799,75 @@ out:
 	return ret;
 }
 
+/* the same from a directory with both files */
+static int from_dir(const char *dir, uint8_t *data[NWANT], size_t len[NWANT])
+{
+	size_t i;
+
+	for (i = 0; i < NWANT; i++) {
+		char p[4200];
+		struct stat st;
+		int fd, ok;
+
+		if (!present(dir, WANT[i].name, WANT[i].sha256)) {
+			msg("%s: no %s with the expected SHA-256", dir, WANT[i].name);
+			return E_NOTFOUND;
+		}
+		snprintf(p, sizeof(p), "%s/%s", dir, WANT[i].name);
+		fd = open(p, O_RDONLY | O_CLOEXEC);
+		ok = fd >= 0 && !fstat(fd, &st) && (data[i] = malloc((size_t)st.st_size)) &&
+		     !pread_full(fd, data[i], (size_t)st.st_size, 0);
+		if (fd >= 0)
+			close(fd);
+		if (!ok) {
+			msg("%s: %s", p, strerror(errno));
+			return E_IO;
+		}
+		len[i] = (size_t)st.st_size;
+	}
+	return E_OK;
+}
+
 static void usage(void)
 {
 	fprintf(stderr,
-		"Usage: g2425g-dxs-extract [-n] [-o OUTDIR] [IMAGE...]\n"
+		"Usage: g2425g-dxs-extract [-n] [-o OUTDIR] [-s DIR | IMAGE...]\n"
 		"Copies DXS_FW.bin and DXS_BBD_IBB12.bin out of the stock firmware's\n"
 		"squashfs (read-only) into OUTDIR (default " DEFAULT_OUT "),\n"
 		"only if their SHA-256 matches the stock G-2425G-A copies.\n"
 		"IMAGE defaults to the mtd partitions \"linux\" and \"image1\".\n"
-		"  -n  check only, write nothing\n");
+		"  -n  check only, write nothing\n"
+		"  -s  take the files from DIR, with the same check\n");
 }
 
 int main(int argc, char **argv)
 {
-	const char *out = DEFAULT_OUT;
+	const char *out = DEFAULT_OUT, *src = NULL;
 	char *def[2];
 	char **images;
 	uint8_t *data[NWANT] = { NULL };
 	size_t len[NWANT] = { 0 }, i;
 	int nimages, check = 0, c, ret = E_NOTFOUND, k;
 
-	while ((c = getopt(argc, argv, "no:h")) != -1) {
+	while ((c = getopt(argc, argv, "no:s:h")) != -1) {
 		switch (c) {
 		case 'n': check = 1; break;
 		case 'o': out = optarg; break;
+		case 's': src = optarg; break;
 		default: usage(); return c == 'h' ? 0 : E_IO;
 		}
 	}
 
+	if (src) {
+		if (optind < argc) {
+			usage();
+			return E_IO;
+		}
+		ret = from_dir(src, data, len);
+		if (ret != E_OK)
+			return ret;
+		goto found;
+	}
 	if (optind < argc) {
 		images = argv + optind;
 		nimages = argc - optind;
@@ -855,6 +900,7 @@ int main(int argc, char **argv)
 	if (ret != E_OK)
 		return ret;
 
+found:
 	if (check) {
 		printf("check only: nothing written\n");
 		goto done;

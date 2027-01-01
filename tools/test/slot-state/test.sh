@@ -48,10 +48,10 @@ export PATH="$T/bin:$PATH" G2425G_BF="$R/usr/sbin/g2425g-bootflag"
 
 # /proc is the PC's but for the uptime
 paths() { sed -e "s#/proc/uptime#@R@&#g" -e "s#/usr/sbin/g2425g-bootflag#@R@&#g" -e "s#/etc/g2425g-commit-pending#@R@&#g" \
-	-e "s#/tmp/#@R@&#g" -e "s#/root/#@R@&#g" -e "s#\[ -r /lib/g2425g/bootflag.sh \]#true#" \
+	-e "s#/tmp/#@R@&#g" -e "s#/root/#@R@&#g" -e "s#start-stop-daemon -S#true#" -e "s#\[ -r /lib/g2425g/bootflag.sh \]#true#" \
 	-e "s#/lib/g2425g/bootflag.sh#@TOP@/configs/files&#g" -e "s#@R@#$R#g" -e "s#@TOP@#$TOP#g" "$1"; }
 paths "$TOP/configs/files/usr/share/rpcd/ucode/g2425g-slot.uc" |
-	sed "s|^return { 'g2425g.slot': methods };|const a = methods[ARGV[0]].call({ args: { dry_run: false } }); print(join(' ', map(slice(ARGV, 1), (k) => a[k] ?? 'null')), '\\\\n');|" > "$T/slot.uc"
+	sed "s|^return { 'g2425g.slot': methods };|const a = methods[ARGV[0]].call({ args: { dry_run: false, on: getenv('ON') == 'none' ? null : getenv('ON') != '0' } }); print(join(' ', map(slice(ARGV, 1), (k) => a[k] ?? 'null')), '\\\\n');|" > "$T/slot.uc"
 paths "$TOP/configs/files/etc/init.d/g2425g-bootcount" | sed -e '1d' -e 's/sleep 10/sleep 0.05/' > "$T/bootcount"
 cat > "$T/run.sh" <<END
 procd_open_instance() { :; }
@@ -133,6 +133,44 @@ boot pending; rec 1 1 1 1 1 1
 eq "the mark alone, on a kept slot: nothing is checked" "$(says)" "committed false B"
 boot pending; rec 0 0 1 1 1 0
 eq "slot A runs: unknown as before" "$(says)" "unknown false A"
+
+# ---- slot A runs (what g2425g-slots found; ../other-slot has the whole life) ----
+slots() { printf 'running=%s\nother=%s\nkind=%s\nrelease=v3\nfailed=%s\ncount=4\ncount_min=2\nready=1\nwhy=\n' "$1" "$2" "$3" "${4:-}" > "$R/tmp/g2425g-slots"; }
+rpc() { "$UCODE" -L "$LIB" "$T/slot.uc" "$@" 2>&1; }
+boot pending; slots A B openwrt; rec 1 1 1 1 1 0
+eq "slot A, after an update" "$(says)" "checking false B"
+echo 1 > "$R/tmp/g2425g-bootcount.pid"
+eq "slot A, the check is over without a commit" "$(says)" "trial true B"
+eq "go back: only a restart" "$(rpc revert ok rebooting) $(commit)" "true true 1"
+rm -rf "$R/root"; mkdir "$R/root"
+eq "slot A, use it anyway: slot A is the default" "$(rpc keep ok) $(says) $(commit)" "true committed false A 0"
+eq "no way to a stock firmware that is gone" "$(rpc revert ok rebooting) $(commit)" "false false 0"
+boot; slots A B openwrt; rec 1 1 1 1 1 1
+eq "slot A by the kernel, B by the record: unknown" "$(says)" "unknown false B"
+boot; slots B A stock; rec 1 1 1 1 1 1
+eq "slots for the page" "$(rpc status slots)" '{ "running": "B", "other": "A", "kind": "stock", "release": "v3", "failed": null, "count": 4, "count_min": 2, "ready": true, "why": null, "stock_name": "Nokia", "keep_stock": null }'
+
+# the choice to keep the stock firmware, in uci (a stand-in with one value)
+cat > "$T/uci.uc" <<EOF
+import { readfile, writefile } from 'fs';
+const f = '$T/keep';
+return { cursor: function() {
+	let v = readfile(f);
+	return {
+		get: (c, s, o) => c == 'system' && s == '@system[0]' && o == 'keep_stock' && length(v) ? v : null,
+		set: (c, s, o, x) => { v = x; return true; },
+		commit: (c) => (writefile(f, v ?? ''), c == 'system')
+	};
+} };
+EOF
+rpcu() { "$UCODE" -L "$T/*.uc" -L "$LIB" "$T/slot.uc" "$@" 2>&1; }
+eq "no choice made: an update asks" "$(rpcu status slots | grep -o '"keep_stock": [a-z]*')" '"keep_stock": null'
+eq "a call without an answer chooses nothing" "$(ON=none rpcu keep_stock ok) $(rpcu status slots | grep -o '"keep_stock": [a-z]*')" 'false "keep_stock": null'
+eq "keep the stock firmware" "$(rpcu keep_stock ok) $(rpcu status slots | grep -o '"keep_stock": [a-z]*')" 'true "keep_stock": true'
+eq "changed: its place for updates" "$(ON=0 rpcu keep_stock ok) $(rpcu status slots | grep -o '"keep_stock": [a-z]*')" 'true "keep_stock": false'
+eq "and back" "$(rpcu keep_stock ok) $(rpcu status slots | grep -o '"keep_stock": [a-z]*')" 'true "keep_stock": true'
+rm "$T/keep"
+eq "a factory reset: no choice again" "$(rpcu status slots | grep -o '"keep_stock": [a-z]*')" '"keep_stock": null'
 
 echo
 echo "RESULT: $PASS passed, $FAIL failed"

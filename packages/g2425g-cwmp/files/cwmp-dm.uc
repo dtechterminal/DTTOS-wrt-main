@@ -1485,7 +1485,7 @@ function handle(cmd) {
 					out({ fault_code: '9018' });
 					return;
 				}
-				logmsg('firmware from the ACS accepted, starting sysupgrade (slot B trial boot)');
+				logmsg('firmware from the ACS accepted, starting sysupgrade (one trial boot)');
 				out({ status: '1' });
 				system(`start-stop-daemon -S -b -x /sbin/sysupgrade -- ${DLDIR}/${f}`);
 				return;

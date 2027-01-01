@@ -36,14 +36,15 @@ mkeep "$T/bad5g" 1234 1536
 IMG1=36175872             # image1 offset (any value; only the difference counts)
 PART=$((IMG1 + 0x6e0000))
 
-# a fresh set of fake partitions: image1 (mtd3) with a kernel of TOTAL bytes,
+# a fresh set of fake partitions: linux (mtd2, slot A), image1 (mtd3) with a kernel of TOTAL bytes,
 # extfs (mtd8) blank, wifi-cal (mtd15) blank
 reset() {
 	total=${1:-0x400000}
 	rm -rf "$T/dev" "$T/sys" "$T/cfg"
-	mkdir -p "$T/dev" "$T/sys/mtd3" "$T/sys/mtd15" "$T/cfg/bin_ac"
+	mkdir -p "$T/dev" "$T/sys/mtd2" "$T/sys/mtd3" "$T/sys/mtd15" "$T/cfg/bin_ac"
 	cat >"$T/proc_mtd" <<-'EOF'
 	dev:    size   erasesize  name
+	mtd2: 02200000 00020000 "linux"
 	mtd3: 02200000 00020000 "image1"
 	mtd4: 01b00000 00020000 "ubi"
 	mtd6: 00800000 00020000 "config"
@@ -56,6 +57,7 @@ reset() {
 	  ff 4084; } >"$T/dev/mtd3"
 	ff $((0x100000)) >"$T/dev/mtd8"
 	ff $((0x20000)) >"$T/dev/mtd15"
+	echo $((IMG1 - 0x2200000)) >"$T/sys/mtd2/offset"
 	echo "$IMG1" >"$T/sys/mtd3/offset"
 	echo "$PART" >"$T/sys/mtd15/offset"
 }
@@ -160,16 +162,21 @@ run; rc=$?
 check "kernel ends at the block: allowed" '[ $rc = 0 ] && ! blank'
 reset; extfs_item 0xa0000 "$T/e2g"; echo $((PART - 0x20000)) >"$T/sys/mtd15/offset"
 run; rc=$?
-check "partition elsewhere: refused" '[ $rc = 1 ] && blank && grep -q "not at image1" "$T/log"'
+check "partition elsewhere: refused" '[ $rc = 1 ] && blank && grep -q "not at a slot" "$T/log"'
 reset; extfs_item 0xa0000 "$T/e2g"; sed -i 's/^mtd15: 00020000/mtd15: 00040000/' "$T/proc_mtd"
 run; rc=$?
 check "partition size: refused" '[ $rc = 1 ] && blank'
 reset; extfs_item 0xa0000 "$T/e2g"; printf 'XXXX' | dd of="$T/dev/mtd3" conv=notrunc 2>/dev/null
 run; rc=$?
 check "no HDR2 kernel: refused" '[ $rc = 1 ] && blank'
+# a start from slot A: wifi-cal lies in "linux"
+reset; extfs_item 0xa0000 "$T/e2g"; extfs_item 0xe0000 "$T/e5g"
+mv "$T/dev/mtd3" "$T/dev/mtd2"; printf 'XXXX' >"$T/dev/mtd3"; echo $((PART - 0x2200000)) >"$T/sys/mtd15/offset"
+run; rc=$?
+check "slot A runs: its own kernel is looked at" '[ $rc = 0 ] && ! blank'
 reset; sed -i '/"wifi-cal"/d' "$T/proc_mtd"
 run; rc=$?
-check "older device tree (no wifi-cal): exit 1, quiet" '[ $rc = 1 ] && grep -q "no image1, wifi-cal or extfs" "$T/log"'
+check "older device tree (no wifi-cal): exit 1, quiet" '[ $rc = 1 ] && grep -q "no wifi-cal or extfs" "$T/log"'
 
 # 9. the preinit hook never fails the boot
 check "preinit hook: returns 0 without the library" '(

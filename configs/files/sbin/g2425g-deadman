@@ -5,10 +5,11 @@
 # /etc/rc.local. Unless someone proves they can still reach the box by
 # creating /tmp/keepalive (e.g. over SSH: "touch /tmp/keepalive", or the web
 # UI's "More time") at least every LIMIT seconds, the box reboots; the bootloader's one-shot slot
-# record then brings up stock firmware, so a test image that boots but is
-# unreachable recovers on its own. There is deliberately no off switch
-# other than committing slot B ("Keep OpenWrt" in the web UI, or
-# g2425g-bootflag commit-slot1), which ends it.
+# record then brings up the other slot (the stock firmware, or the OpenWrt
+# before this one), so a test image that boots but is unreachable recovers on
+# its own. There is deliberately no off switch other than committing the slot
+# that runs ("Keep OpenWrt" in the web UI, or g2425g-bootflag commit-slot1 in
+# slot B, commit-slot0 in slot A), which ends it.
 #
 # Escalation if a step does not take the box down: procd reboot ->
 # sysrq 'b' (immediate restart) -> sysrq 'c' (panic; panic=5 restarts,
@@ -21,7 +22,8 @@
 #   /tmp/deadman.pid          written here; read by /etc/rc.local (respawn),
 #                             g2425g-bootcount and g2425g-slot.uc (kill)
 #   /tmp/deadman.state        written here; read by g2425g-slot.uc (countdown)
-#   /etc/g2425g-commit-pending  created by sysupgrade (openwrt-patches/0007);
+#   /etc/g2425g-commit-pending  created by sysupgrade (openwrt-patches/0007)
+#                             or by g2425g-slots in the other slot;
 #                             removed by g2425g-bootcount or g2425g-slot.uc keep;
 #                             read there as well ("checking"); g2425g-voice waits
 #                             while it exists; sysupgrade's
@@ -58,14 +60,15 @@ state() { echo "$(date +%s) $LIMIT $(cut -d. -f1 /proc/uptime)" > /tmp/deadman.s
 
 log() { echo "deadman: $*" >/dev/kmsg; logger -t deadman "$*" 2>/dev/null; }
 
-# Only for one-shot trial boots. Once slot B is committed (w0 = 1) the
+# Only for one-shot trial boots. Once the slot that runs is committed (w0) the
 # bootloader's boot_fail_num (cleared by /etc/init.d/g2425g-bootcount) is
 # the fallback, and a reboot would just come back here.
 # Unknown (unreadable record, or no helper: a failed "." would exit ash)
-# keeps it armed: only commit=1 disarms it.
+# keeps it armed: only the running slot in "commit" disarms it. An erased
+# record in slot A is such a case: g2425g-bootcount makes it again and ends this.
 [ -r /lib/g2425g/bootflag.sh ] && . /lib/g2425g/bootflag.sh
-if [ "$(g2425g_bf_get commit 2>/dev/null)" = 1 ]; then
-	log "slot B committed, not armed"
+if g2425g_bf_load 2>/dev/null && g2425g_kept 2>/dev/null; then
+	log "slot $(g2425g_running) committed, not armed"
 	exit 0
 fi
 
@@ -85,7 +88,7 @@ while :; do
 	idle=$((idle + STEP))
 	[ "$idle" -lt "$LIMIT" ] && continue
 
-	log "no keepalive for ${idle}s, rebooting (back to stock)"
+	log "no keepalive for ${idle}s, rebooting (back to the other slot)"
 	sync
 	reboot
 	sleep 60

@@ -16,7 +16,7 @@ PROGS         := slotwrite bootflag kernelwrite slotcompose
 
 all: mipsel
 mipsel: $(addprefix build/mipsel/,$(PROGS))
-host:   $(addprefix build/host/,$(PROGS))
+host:   $(addprefix build/host/,$(PROGS)) build/host/rtshim.so
 
 build/mipsel/%: %.c $(SRCS_COMMON) $(HDRS)
 	@mkdir -p $(@D)
@@ -25,6 +25,11 @@ build/mipsel/%: %.c $(SRCS_COMMON) $(HDRS)
 build/host/%: %.c $(SRCS_COMMON) $(HDRS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS_COMMON) -O2 -g -fsanitize=address,undefined -o $@ $< $(SRCS_COMMON)
+
+# stands in for musl and the kernel in test-compose.sh
+build/host/rtshim.so: rtshim.c
+	@mkdir -p $(@D)
+	$(CC) -std=gnu11 -Wall -Wextra -O2 -shared -fPIC -o $@ $< -ldl
 
 # slotcompose also needs the LZMA decoder
 build/mipsel/slotcompose: slotcompose.c lzmadec.c lzmadec.h $(SRCS_COMMON) $(HDRS)

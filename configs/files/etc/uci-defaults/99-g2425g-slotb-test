@@ -90,8 +90,8 @@ else
 fi
 uci -q commit wireless
 
-grep -q 'G-2425G slot B' /etc/banner 2>/dev/null || \
-	echo ' G-2425G slot B (stock stays in slot A as the fallback)' >> /etc/banner
+grep -q 'G-2425G: two slots' /etc/banner 2>/dev/null || \
+	echo ' G-2425G: two slots, see g2425g-slots status' >> /etc/banner
 cp /etc/banner /etc/motd 2>/dev/null
 
 exit 0

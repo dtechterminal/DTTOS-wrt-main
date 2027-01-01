@@ -1,0 +1,433 @@
+From d088db7e88984e657a1bc50e7f4f25fe07664c22 Mon Sep 17 00:00:00 2001
+From: Ankur Pandey <ankurpandeyvns@gmail.com>
+Date: Sat, 2 Jan 2027 00:02:27 +0530
+Subject: [PATCH] econet: nokia g-2425g: one image for both firmware slots
+
+The image finds its root filesystem by the slot the bootloader has loaded it
+from, so the same image runs in slot A and in slot B.
+
+- mtd: a partition parser for the two slots reads the boot record and the
+  bootloader's choice, and names "ubi" in the slot that runs and "ubi-other"
+  in the other one.
+- image: the HDR2 version starts with "OpenWrt-AB-" ("OpenWrt-415M-AB-"), by
+  which the flash tools know an image that may go into slot A.
+- sysupgrade: g2425g-slots decides where an update goes. Without it, or when
+  it says so, the slot that runs is written as before.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../econet/base-files/lib/upgrade/platform.sh |  41 +++-
+ .../econet/dts/en7528_nokia_g-2425g-415m.dts  |   5 +
+ .../linux/econet/dts/en7528_nokia_g-2425g.dts |  20 +-
+ target/linux/econet/en751221/config-6.18      |   1 +
+ target/linux/econet/en751627/config-6.18      |   1 +
+ target/linux/econet/en7528/config-6.18        |   1 +
+ target/linux/econet/image/en7528.mk           |   6 +-
+ .../905-mtd-ofpart-nokia-g2425g-slots.patch   | 189 ++++++++++++++++++
+ 8 files changed, 255 insertions(+), 9 deletions(-)
+ create mode 100644 target/linux/econet/patches-6.18/905-mtd-ofpart-nokia-g2425g-slots.patch
+
+diff --git a/target/linux/econet/base-files/lib/upgrade/platform.sh b/target/linux/econet/base-files/lib/upgrade/platform.sh
+index 326e80a1..937f7868 100644
+--- a/target/linux/econet/base-files/lib/upgrade/platform.sh
++++ b/target/linux/econet/base-files/lib/upgrade/platform.sh
+@@ -1,11 +1,18 @@
+-# Nokia G-2425G: tools for the slot-B upgrade, needed in the stage-2 ramfs
+-[ -x /usr/sbin/g2425g-kernelwrite ] &&
+-	RAMFS_COPY_BIN="/usr/sbin/g2425g-kernelwrite /usr/sbin/g2425g-bootflag"
++# Nokia G-2425G: tools for the upgrade, needed in the stage-2 ramfs
++[ -x /usr/sbin/g2425g-kernelwrite ] && {
++	RAMFS_COPY_BIN="/usr/sbin/g2425g-kernelwrite /usr/sbin/g2425g-bootflag /usr/sbin/g2425g-slots head tail tr sha256sum"
++	RAMFS_COPY_DATA="/lib/g2425g/bootflag.sh"
++}
+ 
+ # Nokia G-2425G: OpenWrt runs from slot B ("image1"): HDR2 kernel + stock
+ # bootram trailer in the first 7 MiB, OpenWrt's UBI ("ubi") behind it. Stock
+ # stays in slot A ("linux") as the fallback.
+ #
++# That is the upgrade in place. /usr/sbin/g2425g-slots decides whether an
++# upgrade goes into the slot that does not run instead, and does that one.
++# The commit-pending mark says "count <id>" in both: an upgrade by a firmware
++# that counts them (an older one left the mark empty).
++#
+ # 0. platform_check_image: g2425g_check_slot asked whether step 2 will work
+ # 1. validate everything (g2425g-kernelwrite dry run)
+ # 2. arm a one-shot trial of slot B (commit -> 0): any failure from here on
+@@ -44,7 +51,7 @@ g2425g_do_upgrade() {
+ 	rm -rf "$cfg"
+ 	mkdir -p "$cfg/etc"
+ 	[ -f /tmp/sysupgrade.tgz ] && tar xzf /tmp/sysupgrade.tgz -C "$cfg"
+-	touch "$cfg/etc/g2425g-commit-pending"
++	echo "count $(cat /proc/sys/kernel/random/uuid)" > "$cfg/etc/g2425g-commit-pending"
+ 	tar czf /tmp/sysupgrade.tgz -C "$cfg" . || return 1
+ 
+ 	CI_KERNPART=none
+@@ -106,6 +113,15 @@ platform_check_image() {
+ 			echo "g2425g-kernelwrite missing: cannot write slot B"
+ 			return 1
+ 		}
++		# 0: into the other slot; 10: in place, which has its own check
++		[ ! -x /usr/sbin/g2425g-slots ] || {
++			/usr/sbin/g2425g-slots check "$1"
++			case $? in
++			0) return 0 ;;
++			10) ;;
++			*) return 74 ;;
++			esac
++		}
+ 		g2425g_check_slot
+ 		return
+ 		;;
+@@ -114,6 +130,16 @@ platform_check_image() {
+ 	return 1
+ }
+ 
++# while the root filesystem is still there
++platform_pre_upgrade() {
++	case "$(board_name)" in
++	nokia,g-2425g|\
++	nokia,g-2425g-415m)
++		[ ! -x /usr/sbin/g2425g-slots ] || /usr/sbin/g2425g-slots begin "$1"
++		;;
++	esac
++}
++
+ platform_do_upgrade() {
+ 	local board=$(board_name)
+ 
+@@ -128,7 +154,12 @@ platform_do_upgrade() {
+ 		;;
+ 	nokia,g-2425g|\
+ 	nokia,g-2425g-415m)
+-		g2425g_do_upgrade "$1"
++		# "begin" left the slot here; the restart follows in do_stage2
++		if [ -e /tmp/g2425g-other-slot ]; then
++			/usr/sbin/g2425g-slots write "$1"
++		else
++			g2425g_do_upgrade "$1"
++		fi
+ 		;;
+ 	esac
+ }
+diff --git a/target/linux/econet/dts/en7528_nokia_g-2425g-415m.dts b/target/linux/econet/dts/en7528_nokia_g-2425g-415m.dts
+index ab0fe1fb..98fe0ca9 100644
+--- a/target/linux/econet/dts/en7528_nokia_g-2425g-415m.dts
++++ b/target/linux/econet/dts/en7528_nokia_g-2425g-415m.dts
+@@ -37,6 +37,11 @@
+ 			reg = <0x30e0000 0x20000>;
+ 		};
+ 
++		/* ubi-other: slot A + 7 MiB to its end */
++		partition@780000 {
++			reg = <0x780000 0x2280000>;
++		};
++
+ 		/delete-node/ partition@4480000;
+ 	};
+ };
+diff --git a/target/linux/econet/dts/en7528_nokia_g-2425g.dts b/target/linux/econet/dts/en7528_nokia_g-2425g.dts
+index f251b8f3..8fa14e44 100644
+--- a/target/linux/econet/dts/en7528_nokia_g-2425g.dts
++++ b/target/linux/econet/dts/en7528_nokia_g-2425g.dts
+@@ -400,8 +400,13 @@
+ 	econet,bmt;
+ 	econet,bbt-table-size = <250>;
+ 
++	/*
++	 * As on a start from slot B. On one from slot A the kernel's parser
++	 * (ofpart_nokia_g2425g.c) lets "ubi" and "ubi-other" change places and
++	 * moves "wifi-cal" to slot A.
++	 */
+ 	partitions {
+-		compatible = "fixed-partitions";
++		compatible = "nokia,g2425g-partitions", "fixed-partitions";
+ 		#address-cells = <1>;
+ 		#size-cells = <1>;
+ 
+@@ -417,11 +422,13 @@
+ 			read-only;
+ 		};
+ 
+-		/* image0 (slot A) */
++		/* image0 (slot A): the stock firmware, until an update that
++		 * the owner agreed to puts OpenWrt here. Its first page also
++		 * holds the load address of slot B: only g2425g-kernelwrite
++		 * writes the kernel region. */
+ 		partition@80000 {
+ 			label = "linux";
+ 			reg = <0x80000 0x2200000>;
+-			read-only;
+ 		};
+ 
+ 		/* image1 (slot B); the kernel region is written only by
+@@ -550,6 +557,13 @@
+ 				};
+ 			};
+ 		};
++
++		/* the UBI of the slot that does not run: written by the next
++		 * update (/usr/sbin/g2425g-slots), never attached at a start */
++		partition@780000 {
++			label = "ubi-other";
++			reg = <0x780000 0x1b00000>;
++		};
+ 	};
+ };
+ 
+diff --git a/target/linux/econet/en751221/config-6.18 b/target/linux/econet/en751221/config-6.18
+index eb4c3e48..a0eb170a 100644
+--- a/target/linux/econet/en751221/config-6.18
++++ b/target/linux/econet/en751221/config-6.18
+@@ -114,6 +114,7 @@ CONFIG_MODULES_USE_ELF_REL=y
+ CONFIG_MTD_NAND_CORE=y
+ CONFIG_MTD_NAND_ECC=y
+ CONFIG_MTD_NAND_MTK_BMT=y
++# CONFIG_MTD_OF_PARTS_NOKIA_G2425G is not set
+ CONFIG_MTD_SPI_NAND=y
+ CONFIG_MTD_UBI=y
+ CONFIG_MTD_UBI_BEB_LIMIT=13
+diff --git a/target/linux/econet/en751627/config-6.18 b/target/linux/econet/en751627/config-6.18
+index 45c28fe9..4770f695 100644
+--- a/target/linux/econet/en751627/config-6.18
++++ b/target/linux/econet/en751627/config-6.18
+@@ -129,6 +129,7 @@ CONFIG_MODULES_USE_ELF_REL=y
+ CONFIG_MTD_NAND_CORE=y
+ CONFIG_MTD_NAND_ECC=y
+ CONFIG_MTD_NAND_MTK_BMT=y
++# CONFIG_MTD_OF_PARTS_NOKIA_G2425G is not set
+ CONFIG_MTD_SPI_NAND=y
+ CONFIG_MTD_UBI=y
+ CONFIG_MTD_UBI_BEB_LIMIT=13
+diff --git a/target/linux/econet/en7528/config-6.18 b/target/linux/econet/en7528/config-6.18
+index 5f25170d..e17a5147 100644
+--- a/target/linux/econet/en7528/config-6.18
++++ b/target/linux/econet/en7528/config-6.18
+@@ -140,6 +140,7 @@ CONFIG_MODULES_USE_ELF_REL=y
+ CONFIG_MTD_NAND_CORE=y
+ CONFIG_MTD_NAND_ECC=y
+ CONFIG_MTD_NAND_MTK_BMT=y
++CONFIG_MTD_OF_PARTS_NOKIA_G2425G=y
+ CONFIG_MTD_SPI_NAND=y
+ CONFIG_MTD_UBI=y
+ CONFIG_MTD_UBI_BEB_LIMIT=13
+diff --git a/target/linux/econet/image/en7528.mk b/target/linux/econet/image/en7528.mk
+index 8d274622..e79bb969 100644
+--- a/target/linux/econet/image/en7528.mk
++++ b/target/linux/econet/image/en7528.mk
+@@ -82,6 +82,10 @@ define Device/nokia_g-2425g
+   # overruns the bootram itself at 0x81f00000 unless kernel_len <
+   # 0x62fee8; tclinux-hdr2 enforces 0x5f0000 for margin.
+   HDR2_MAX_KERNEL := 0x5f0000
++  # "AB-": this kernel finds its root filesystem in the slot it was started
++  # from. Only such an image may be written to slot A (tools/flash/common.h
++  # MARK_AB, ofpart_nokia_g2425g.c).
++  HDR2_VERSION := OpenWrt-AB-$(REVISION)
+   KERNEL := kernel-bin | append-dtb | econet-wdt-jump | \
+     check-size $$(KERNEL_SIZE) | lzma-no-dict -lc3 -lp0 -pb2 | \
+     tclinux-hdr2
+@@ -103,6 +107,6 @@ define Device/nokia_g-2425g-415m
+   $(Device/nokia_g-2425g)
+   DEVICE_VARIANT := 41.5 MiB slots
+   DEVICE_DTS := en7528_nokia_g-2425g-415m
+-  HDR2_VERSION := OpenWrt-415M-$(REVISION)
++  HDR2_VERSION := OpenWrt-415M-AB-$(REVISION)
+ endef
+ TARGET_DEVICES += nokia_g-2425g-415m
+diff --git a/target/linux/econet/patches-6.18/905-mtd-ofpart-nokia-g2425g-slots.patch b/target/linux/econet/patches-6.18/905-mtd-ofpart-nokia-g2425g-slots.patch
+new file mode 100644
+index 00000000..7ee93984
+--- /dev/null
++++ b/target/linux/econet/patches-6.18/905-mtd-ofpart-nokia-g2425g-slots.patch
+@@ -0,0 +1,189 @@
++From: Ankur Pandey <ankurpandeyvns@gmail.com>
++Subject: mtd: ofpart: Nokia G-2425G: one image for both firmware slots
++
++The flash of the G-2425G has two firmware slots. OpenWrt's UBI lies inside
++the slot, so its place depends on the slot that was started. Read that from
++the bootloader's boot record, and move "ubi", "ubi-other" and "wifi-cal"
++before the partitions are registered.
++
++---
++--- a/drivers/mtd/parsers/Kconfig
+++++ b/drivers/mtd/parsers/Kconfig
++@@ -91,6 +91,14 @@
++ 	  two "firmware" partitions. Currently used firmware has to be detected
++ 	  using CFE environment variable.
++ 
+++config MTD_OF_PARTS_NOKIA_G2425G
+++	bool "Nokia G-2425G partitioning support"
+++	depends on MTD_OF_PARTS && (ECONET || COMPILE_TEST)
+++	help
+++	  This provides partitions parser for the Nokia G-2425G, whose flash
+++	  has two firmware slots. OpenWrt runs from either of them; the one
+++	  that was started is read from the bootloader's boot record.
+++
++ config MTD_PARSER_IMAGETAG
++ 	tristate "Parser for BCM963XX Image Tag format partitions"
++ 	depends on BCM63XX || BMIPS_GENERIC || COMPILE_TEST
++--- a/drivers/mtd/parsers/Makefile
+++++ b/drivers/mtd/parsers/Makefile
++@@ -7,6 +7,7 @@
++ ofpart-y				+= ofpart_core.o
++ ofpart-$(CONFIG_MTD_OF_PARTS_BCM4908)	+= ofpart_bcm4908.o
++ ofpart-$(CONFIG_MTD_OF_PARTS_LINKSYS_NS)+= ofpart_linksys_ns.o
+++ofpart-$(CONFIG_MTD_OF_PARTS_NOKIA_G2425G)+= ofpart_nokia_g2425g.o
++ obj-$(CONFIG_MTD_PARSER_IMAGETAG)	+= parser_imagetag.o
++ obj-$(CONFIG_MTD_AFS_PARTS)		+= afs.o
++ obj-$(CONFIG_MTD_PARSER_TPLINK_SAFELOADER)	+= tplink_safeloader.o
++--- a/drivers/mtd/parsers/ofpart_core.c
+++++ b/drivers/mtd/parsers/ofpart_core.c
++@@ -18,6 +18,7 @@
++ 
++ #include "ofpart_bcm4908.h"
++ #include "ofpart_linksys_ns.h"
+++#include "ofpart_nokia_g2425g.h"
++ 
++ struct fixed_partitions_quirks {
++ 	int (*post_parse)(struct mtd_info *mtd, struct mtd_partition *parts, int nr_parts);
++@@ -31,6 +32,10 @@
++ 	.post_parse = linksys_ns_partitions_post_parse,
++ };
++ 
+++static struct fixed_partitions_quirks nokia_g2425g_partitions_quirks = {
+++	.post_parse = nokia_g2425g_partitions_post_parse,
+++};
+++
++ static const struct of_device_id parse_ofpart_match_table[];
++ 
++ static bool node_has_compatible(struct device_node *pp)
++@@ -206,6 +211,7 @@
++ 	/* Customized */
++ 	{ .compatible = "brcm,bcm4908-partitions", .data = &bcm4908_partitions_quirks, },
++ 	{ .compatible = "linksys,ns-partitions", .data = &linksys_ns_partitions_quirks, },
+++	{ .compatible = "nokia,g2425g-partitions", .data = &nokia_g2425g_partitions_quirks, },
++ 	{},
++ };
++ MODULE_DEVICE_TABLE(of, parse_ofpart_match_table);
++--- a/drivers/mtd/parsers/ofpart_nokia_g2425g.c
+++++ b/drivers/mtd/parsers/ofpart_nokia_g2425g.c
++@@ -0,0 +1,100 @@
+++// SPDX-License-Identifier: GPL-2.0
+++/*
+++ * Nokia G-2425G: one image for both firmware slots.
+++ *
+++ * The flash has two slots of the same size, A ("linux") and B ("image1").
+++ * OpenWrt keeps its kernel in the first part of a slot and its UBI behind it.
+++ * The device tree describes a start from slot B: "ubi" and "wifi-cal" lie in
+++ * slot B, "ubi-other" is the UBI of the slot that is not running. On a start
+++ * from slot A the two UBIs change places and "wifi-cal" moves to slot A.
+++ *
+++ * The bootloader writes the slot it starts into word 5 of the record at the
+++ * beginning of "flag" before it loads anything (1: B, anything else: A, also
+++ * an erased record). The stock firmware in slot A can't have started this
+++ * kernel, so slot A also has to hold an image that is made for both slots;
+++ * without one the device tree stays as it is, whatever the record says.
+++ */
+++
+++#include <linux/mtd/mtd.h>
+++#include <linux/mtd/partitions.h>
+++#include <linux/string.h>
+++#include <linux/unaligned.h>
+++
+++#include "ofpart_nokia_g2425g.h"
+++
+++#define REC_ACTIVE	0x14
+++#define REC_LEN		0x18
+++#define HDR2_VERSION	0x10
+++#define HDR2_LEN	0x30
+++
+++static struct mtd_partition *g2425g_part(struct mtd_partition *parts,
+++					 int nr_parts, const char *name)
+++{
+++	int i;
+++
+++	for (i = 0; i < nr_parts; i++)
+++		if (parts[i].name && !strcmp(parts[i].name, name))
+++			return &parts[i];
+++
+++	return NULL;
+++}
+++
+++static int g2425g_read(struct mtd_info *mtd, struct mtd_partition *part,
+++		       void *buf, size_t len)
+++{
+++	size_t got = 0;
+++	int err;
+++
+++	if (!part)
+++		return -ENODEV;
+++	err = mtd_read(mtd, part->offset, len, &got, buf);
+++	if (err && !mtd_is_bitflip(err))
+++		return err;
+++
+++	return got == len ? 0 : -EIO;
+++}
+++
+++/*
+++ * An OpenWrt that finds its own slot: the same words as MARK_AB in
+++ * tools/flash/common.h of the firmware's repository.
+++ */
+++static bool g2425g_both_slots(const u8 *hdr)
+++{
+++	const char *version = (const char *)hdr + HDR2_VERSION;
+++
+++	return !memcmp(hdr, "HDR2", 4) &&
+++	       (!strncmp(version, "OpenWrt-AB-", 11) ||
+++		!strncmp(version, "OpenWrt-415M-AB-", 16));
+++}
+++
+++int nokia_g2425g_partitions_post_parse(struct mtd_info *mtd,
+++				       struct mtd_partition *parts,
+++				       int nr_parts)
+++{
+++	struct mtd_partition *a = g2425g_part(parts, nr_parts, "linux");
+++	struct mtd_partition *b = g2425g_part(parts, nr_parts, "image1");
+++	struct mtd_partition *ubi = g2425g_part(parts, nr_parts, "ubi");
+++	struct mtd_partition *other = g2425g_part(parts, nr_parts, "ubi-other");
+++	struct mtd_partition *cal = g2425g_part(parts, nr_parts, "wifi-cal");
+++	u8 rec[REC_LEN], hdr[HDR2_LEN];
+++	u32 active = ~0;
+++
+++	if (!a || !b || !ubi || !other || !cal)
+++		return -EINVAL;
+++
+++	/* the bootloader reads "flagback" when it can't read "flag" */
+++	if (!g2425g_read(mtd, g2425g_part(parts, nr_parts, "flag"), rec, REC_LEN) ||
+++	    !g2425g_read(mtd, g2425g_part(parts, nr_parts, "flagback"), rec, REC_LEN))
+++		active = get_unaligned_le32(rec + REC_ACTIVE);
+++
+++	if (active != 1 && !g2425g_read(mtd, a, hdr, HDR2_LEN) &&
+++	    g2425g_both_slots(hdr)) {
+++		swap(ubi->offset, other->offset);
+++		cal->offset -= b->offset - a->offset;
+++		pr_info("%s: started from slot A\n", mtd->name);
+++	} else {
+++		pr_info("%s: started from slot B\n", mtd->name);
+++	}
+++
+++	return 0;
+++}
++--- a/drivers/mtd/parsers/ofpart_nokia_g2425g.h
+++++ b/drivers/mtd/parsers/ofpart_nokia_g2425g.h
++@@ -0,0 +1,18 @@
+++/* SPDX-License-Identifier: GPL-2.0 */
+++#ifndef __OFPART_NOKIA_G2425G_H
+++#define __OFPART_NOKIA_G2425G_H
+++
+++#ifdef CONFIG_MTD_OF_PARTS_NOKIA_G2425G
+++int nokia_g2425g_partitions_post_parse(struct mtd_info *mtd,
+++				       struct mtd_partition *parts,
+++				       int nr_parts);
+++#else
+++static inline int nokia_g2425g_partitions_post_parse(struct mtd_info *mtd,
+++						     struct mtd_partition *parts,
+++						     int nr_parts)
+++{
+++	return -EOPNOTSUPP;
+++}
+++#endif
+++
+++#endif
+-- 
+2.56.1
+

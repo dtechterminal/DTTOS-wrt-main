@@ -67,6 +67,8 @@ const CW = voice.cwmp_paths();
 const DXS_FW = voice.dxs_firmware(readfile(voice.DXS_FW_LIST));
 /* package g2425g-dxs-extract: reads the stock squashfs, never writes flash */
 const DXS_EXTRACT = '/usr/sbin/g2425g-dxs-extract';
+/* the firmware's own: has a copy of the files for when slot A holds OpenWrt */
+const SLOTS = '/usr/sbin/g2425g-slots';
 /* the voice add-on installer (progress: voice.ADDON_STATE) */
 const ADDON = '/usr/libexec/g2425g-voice/addon';
 /* the call log helper (trim, flash copy) */
@@ -1014,6 +1016,8 @@ function set_line(req) {
  * stock slot ("linux", else "image1") opened read-only, the two files
  * written to DXS_FW_DIR (tmp + rename) only when their SHA-256 matches
  * the stock G-2425G-A copies. Nothing is downloaded. A few seconds.
+ * Without the stock firmware (an update has replaced it) they come from the
+ * copy that g2425g-slots made before that, with the same check.
  */
 function copy_firmware_from_stock() {
 	if (!access(DXS_EXTRACT, 'x'))
@@ -1026,6 +1030,16 @@ function copy_firmware_from_stock() {
 
 	let out = p.read('all') ?? '';
 	let rc = p.close();
+
+	if (rc == 2 && access(SLOTS, 'x')) {
+		p = popen(`${SLOTS} voice-restore 2>&1`);
+
+		const kept = p?.read('all') ?? '';
+
+		if (p?.close() == 0)
+			out = kept, rc = 0;
+	}
+
 	let lines = filter(split(trim(out), '\n'), (l) => l != '');
 	let missing = firmware_missing();
 
@@ -1034,7 +1048,7 @@ function copy_firmware_from_stock() {
 		let why = 'reading the stock firmware failed';
 
 		if (rc == 2)
-			why = 'the stock firmware or the files in it were not found on this router (slot A no longer holds the stock firmware?)';
+			why = 'the stock firmware or the files in it were not found on this router, and there is no kept copy of them (slot A no longer holds the stock firmware?)';
 		else if (rc == 3)
 			why = 'the files in the stock firmware are not the expected version (SHA-256 mismatch); nothing was written';
 

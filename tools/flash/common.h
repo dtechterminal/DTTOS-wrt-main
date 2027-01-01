@@ -62,6 +62,12 @@ struct part {
 	int inject_corrupt;   /* flip a byte after each part_write() */
 };
 
+/* file mode only: the power goes during or after one of the erases and page
+ * writes, which part_ops counts over all partitions. part_cut 2n-1: number n
+ * is half done; 2n: it is done; 0: never. The program ends with EX_CUT. */
+#define EX_CUT 99
+extern unsigned long part_cut, part_ops;
+
 int  part_open(struct part *p, const char *path, const struct procmtd_ent *e,
 	       int file_mode, int writable);
 void part_close(struct part *p);
@@ -154,6 +160,12 @@ int parse_u64(const char *s, uint64_t *out);
 #define SLOT_B_415M    0x2a00000u
 #define MARK_415M      "OpenWrt-415M"
 
+/* An image whose kernel finds its own slot (openwrt-patches 0090,
+ * ofpart_nokia_g2425g.c) has this in its HDR2 version, behind "OpenWrt-" or
+ * MARK_415M "-". Any other image looks for its root filesystem in slot B, so
+ * only a marked one may be written to slot A. */
+#define MARK_AB        "AB-"
+
 /* 1 if pm is exactly the issue #72 table, in either naming (stock running
  * from slot A: mtd2 "linux", mtd3 "rootfs", mtd4 "image1"; from slot B:
  * mtd2 "image0", mtd3 "linux", mtd4 "rootfs"), else 0 */
@@ -166,5 +178,12 @@ int procmtd_openwrt_415m(const struct procmtd *pm);
 /* 0 if the HDR2 version field (32 bytes) belongs on this layout, else -1
  * with a message: MARK_415M exactly on the 41.5 MiB slots */
 int mark_check(const uint8_t *version, int is_415m);
+
+/* 1 if the HDR2 version field is that of an OpenWrt for both slots */
+int mark_ab(const uint8_t *version);
+
+/* The slot this OpenWrt runs from, as its kernel sees it: 0 (A) or 1 (B), by
+ * the place of "ubi" (sysfs offsets below sys_mtd); -1 if it can't be told */
+int running_slot(const struct procmtd *pm, const char *sys_mtd);
 
 #endif

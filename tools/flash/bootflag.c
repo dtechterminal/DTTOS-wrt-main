@@ -10,11 +10,27 @@
  *   bootflag clear-fail-count [--write]              (after a healthy boot)
  *   bootflag trial-slot1 [--write --save-dir DIR]    (committed B -> boot B once,
  *                                                     then stock unless re-committed)
+ *   bootflag trial-other [--write --save-dir DIR]    (the running slot is the
+ *                                                     default -> boot the other
+ *                                                     slot once, then this one
+ *                                                     again unless committed)
+ *   bootflag repair-slot0 [--write --save-dir DIR]   (an erased record -> slot A)
  *   bootflag mark-slot0-valid [--write --save-dir DIR] (w2 image0_is_valid 0 -> 1,
  *                                                     after proving slot A holds a
  *                                                     complete image)
  *
  *   test/file mode: --proc-mtd FILE --dev-dir DIR [--test-inject-corrupt NAME]
+ *                   [--test-cut N]
+ *
+ * trial-other is the update into the other slot: the default stays the slot
+ * that runs, and only next_active changes. The other slot has to hold a whole
+ * image, and in slot A one that finds its own slot (common.h MARK_AB).
+ *
+ * repair-slot0: a power cut in the middle of a write can leave the record
+ * erased. The bootloader takes that for slot A and writes its words back as
+ * 0xffffffff with a count of starts, so no command above accepts it. Slot A
+ * therefore runs, and becomes the default. Slot A has to hold an OpenWrt for
+ * both slots: the stock firmware repairs its own record.
  *
  * "state" prints the flag record as stable key=value lines, one per line:
  *   commit= next_active= image0_is_valid= image1_is_valid= boot_fail_num=
@@ -128,8 +144,9 @@ static void usage(void)
 		"       bootflag clear-fail-count [--write]\n"
 		"       bootflag trial-slot1 [--write --save-dir DIR]\n"
 		"       bootflag mark-slot0-valid [--write --save-dir DIR]\n"
+		"       bootflag trial-other|repair-slot0 [--write --save-dir DIR]\n"
 		"  test/file mode: --proc-mtd FILE --dev-dir DIR "
-		"[--test-inject-corrupt flag|flagback]\n");
+		"[--test-inject-corrupt flag|flagback] [--test-cut N]\n");
 }
 
 static void print_record(const char *label, const struct part *p,
@@ -181,6 +198,8 @@ static int lookup(const struct procmtd *pm, const char *name,
  * and the LZMA bootram trailer.  Read-only.
  */
 /* HDR2_LEN, HDR2_LOAD_ADDR: common.h */
+static int found_ab;	/* the image last checked is one for both slots */
+
 static int check_slot_image(const struct procmtd *pm, const char *dev_dir,
 			    int file_mode, const char *name, const char *slot)
 {
@@ -246,6 +265,7 @@ static int check_slot_image(const struct procmtd *pm, const char *dev_dir,
 	printf("%s check: %s mtd%d HDR2 version ", slot, name, e->idx);
 	print_cstr(h + 0x10, 32);
 	printf(" total 0x%x crc 0x%08x OK\n", total, crc);
+	found_ab = mark_ab(h + 0x10);
 	rc = 0;
 out:
 	free(buf);
@@ -368,6 +388,7 @@ int main(int argc, char **argv)
 {
 	const char *pos[2] = { 0 }, *proc_mtd = NULL, *dev_dir = NULL;
 	const char *save_dir = NULL, *inject = NULL;
+	uint64_t cut = 0;
 	int npos = 0, do_write = 0, file_mode, rc = EX_FLASH;
 	struct procmtd pm;
 	const struct procmtd_ent *ef, *eb;
@@ -389,6 +410,9 @@ int main(int argc, char **argv)
 			save_dir = argv[++i];
 		else if (!strcmp(argv[i], "--test-inject-corrupt") && i + 1 < argc)
 			inject = argv[++i];
+		else if (!strcmp(argv[i], "--test-cut") && i + 1 < argc &&
+			 !parse_u64(argv[i + 1], &cut) && cut)
+			i++;
 		else if (argv[i][0] == '-' && argv[i][1] == '-') {
 			usage();
 			return EX_USAGE;
@@ -412,9 +436,11 @@ int main(int argc, char **argv)
 	int cmd_clr = !strcmp(pos[0], "clear-fail-count");
 	int cmd_tr = !strcmp(pos[0], "trial-slot1");
 	int cmd_v0 = !strcmp(pos[0], "mark-slot0-valid");
-	int needs_save = cmd_one || cmd_c1 || cmd_c0 || cmd_tr || cmd_v0;
+	int cmd_to = !strcmp(pos[0], "trial-other");
+	int cmd_fix = !strcmp(pos[0], "repair-slot0");
+	int needs_save = cmd_one || cmd_c1 || cmd_c0 || cmd_tr || cmd_v0 || cmd_to || cmd_fix;
 	if ((!cmd_show && !cmd_state && !cmd_one && !cmd_rest && !cmd_c1 && !cmd_c0 && !cmd_clr &&
-	     !cmd_tr && !cmd_v0) ||
+	     !cmd_tr && !cmd_v0 && !cmd_to && !cmd_fix) ||
 	    (cmd_rest ? npos != 2 : npos != 1)) {
 		usage();
 		return EX_USAGE;
@@ -424,7 +450,8 @@ int main(int argc, char **argv)
 		return EX_USAGE;
 	}
 	file_mode = proc_mtd != NULL;
-	if (inject && !file_mode) {
+	part_cut = cut;
+	if ((inject || cut) && !file_mode) {
 		fprintf(stderr, "refuse: test hooks require file mode\n");
 		return EX_USAGE;
 	}
@@ -438,7 +465,8 @@ int main(int argc, char **argv)
 	}
 	if (!needs_save && save_dir) {
 		fprintf(stderr, "refuse: --save-dir is only for oneshot-slot1, "
-			"trial-slot1, commit-slot0/1 and mark-slot0-valid\n");
+			"trial-slot1, trial-other, commit-slot0/1, repair-slot0 and "
+			"mark-slot0-valid\n");
 		return EX_USAGE;
 	}
 
@@ -609,6 +637,99 @@ int main(int argc, char **argv)
 		put_le32(nb, 0); put_le32(nb + 0x10, 0);
 		printf("change: w0 commit 1->0, w4 boot_fail_num %u->0 (next_active "
 		       "stays 1); all other bytes unchanged\n", le32(bf + 0x10));
+		print_record("new record", NULL, nf);
+	} else if (cmd_to) {
+		uint32_t w[6], o;
+		int ok = 1;
+
+		for (int i = 0; i < 6; i++)
+			w[i] = le32(bf + 4 * i);
+		print_record("flag (current)", &pf, bf);
+		if (!rec_same) {
+			fprintf(stderr, "precondition: flag and flagback records differ\n");
+			ok = 0;
+		}
+		for (int i = 0; i < 4; i++)
+			if (!word_known(i, w[i])) {
+				fprintf(stderr, "precondition: w%d %s = %u (expect 0/1)\n",
+					i, wname[i], w[i]);
+				ok = 0;
+			}
+		if (w[5] > 1 || w[0] != w[5] || w[1] != w[5]) {
+			fprintf(stderr, "precondition: w0 commit = %u, w1 next_active = %u, "
+				"w5 active = %u (the running slot has to be the default)\n",
+				w[0], w[1], w[5]);
+			ok = 0;
+		}
+		if (w[4] >= BOOT_FAIL_MAX) {
+			fprintf(stderr, "precondition: w4 boot_fail_num = %u > 8\n", w[4]);
+			ok = 0;
+		}
+		o = !w[5];
+		if (ok && (o ? check_slot1_image(&pm, dev_dir, file_mode) :
+			       check_slot0_image(&pm, dev_dir, file_mode)) < 0)
+			ok = 0;
+		if (ok && !o && !found_ab) {
+			fprintf(stderr, "precondition: the image in slot A cannot run from "
+				"there\n");
+			ok = 0;
+		}
+		if (!ok) {
+			fprintf(stderr, "refuse: preconditions not met, nothing changed\n");
+			rc = EX_REFUSE;
+			goto out;
+		}
+		memcpy(nf, bf, BLK);
+		memcpy(nb, bb, BLK);
+		{
+			uint32_t v = vset(w[2 + o]) ? w[2 + o] : vset_like(w[3 - o]);
+			uint8_t *b[2] = { nf, nb };
+
+			for (int i = 0; i < 2; i++) {
+				put_le32(b[i] + 0x04, o);
+				put_le32(b[i] + 0x08 + 4 * o, v);
+				put_le32(b[i] + 0x10, 0);
+			}
+			printf("change: w1 next_active %u->%u, w%u %s %u->%u, w4 "
+			       "boot_fail_num %u->0 (commit stays %u); all other bytes "
+			       "unchanged\n", w[1], o, 2 + o, wname[2 + o], w[2 + o], v,
+			       w[4], w[0]);
+		}
+		print_record("new record", NULL, nf);
+	} else if (cmd_fix) {
+		uint32_t v, v1 = 0;
+		int ok = 1, cnt;
+
+		print_record("flag (current)", &pf, bf);
+		for (int i = 0; i < 6; i++)
+			if (i != 4 && le32(bf + 4 * i) != ~0u) {
+				fprintf(stderr, "precondition: w%d %s = %u, the record is "
+					"not an erased one\n", i, wname[i], le32(bf + 4 * i));
+				ok = 0;
+			}
+		if (ok && check_slot0_image(&pm, dev_dir, file_mode) < 0)
+			ok = 0;
+		if (ok && !found_ab) {
+			fprintf(stderr, "precondition: slot A holds no OpenWrt for both "
+				"slots\n");
+			ok = 0;
+		}
+		if (!ok) {
+			fprintf(stderr, "refuse: preconditions not met, nothing changed\n");
+			rc = EX_REFUSE;
+			goto out;
+		}
+		/* units without "data" hold the other encoding (issue #67) */
+		procmtd_by_name(&pm, "data", &cnt);
+		v = cnt ? 1 : VALID_BE;
+		if (check_slot1_image(&pm, dev_dir, file_mode) == 0)
+			v1 = v;
+		memset(nf, 0xff, BLK);
+		put_le32(nf, 0); put_le32(nf + 4, 0);
+		put_le32(nf + 8, v); put_le32(nf + 0xc, v1);
+		put_le32(nf + 0x10, 0); put_le32(nf + 0x14, 0);
+		memcpy(nb, nf, BLK);
+		printf("change: a new record, slot A is the default and runs\n");
 		print_record("new record", NULL, nf);
 	} else if (cmd_v0) {
 		/*
@@ -845,6 +966,8 @@ int main(int argc, char **argv)
 		goto out;
 	}
 	printf("DONE: flag and flagback updated and verified\n");
+	if (cut)
+		printf("flash operations: %lu\n", part_ops);
 	rc = EX_OK;
 out:
 	part_close(&pf);

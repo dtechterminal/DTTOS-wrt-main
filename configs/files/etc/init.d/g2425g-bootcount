@@ -2,10 +2,11 @@
 # Nokia G-2425G: tell the bootloader this boot is healthy.
 #
 # The bootloader adds 1 to boot_fail_num on every boot and switches to the
-# other slot (stock, slot A) once it reaches 9. Like stock's
+# other slot once it reaches 9. Like stock's
 # clean_boot_fail_counter.sh, clear it once the system is up: here, when
 # SSH is running and the LAN has its address. A build that never gets that
-# far is reset by the watchdog until the bootloader falls back to stock.
+# far is reset by the watchdog until the bootloader falls back to what is
+# there: the stock firmware, or the version before (/usr/sbin/g2425g-slots).
 #
 # Healthy means SSH and the LAN are up SETTLE seconds (default 60) after
 # S99, not merely once: the wait is a survival window, so a userspace crash
@@ -18,13 +19,19 @@
 # The waiting times that openwrt-patches/0007 g2425g_check_slot tells the user
 # ("about two minutes", "10 minutes") follow from SETTLE and the 300 s below.
 #
-# After a sysupgrade the new system boots as a one-shot trial (commit = 0)
-# with /etc/g2425g-commit-pending restored from the upgrade's config; once
-# healthy it commits slot B again. Until then another sysupgrade is refused
-# (openwrt-patches/0007 g2425g_check_slot). Without that marker (e.g. a
-# trial boot started from stock) it only clears the counter. An unreadable
-# flag record never re-commits (/lib/g2425g/bootflag.sh); it only tries to
-# clear the counter, which bootflag itself refuses on a bad record.
+# After a sysupgrade the new system boots as a one-shot trial (commit is the
+# other slot) with /etc/g2425g-commit-pending restored from the upgrade's
+# config; once healthy it commits the slot it runs from. Until then another
+# sysupgrade is refused (openwrt-patches/0007 g2425g_check_slot). Without that
+# marker (e.g. a trial boot started from stock) it only clears the counter. An
+# unreadable flag record never commits (/lib/g2425g/bootflag.sh); it only
+# tries to clear the counter, which bootflag itself refuses on a bad record.
+#
+# A power cut in the middle of a write can leave the record erased. The
+# bootloader then starts slot A. When that is this OpenWrt and it is healthy,
+# "repair-slot0" makes a new record with slot A as the default.
+#
+# Last, g2425g-slots counts the update, by the words in the marker.
 #
 # Trial-state files (names spelled out in each user; the full list with
 # all readers is in /sbin/g2425g-deadman):
@@ -36,8 +43,8 @@
 #                               slower polling) and sysupgrade's image check
 #   /tmp/g2425g-bootcount.pid   written here; read by g2425g-slot.uc: the check
 #                               runs as long as this process does. Never
-#                               removed: a process that is gone with commit
-#                               still 0 means that nobody will commit any more
+#                               removed: a process that is gone without a
+#                               commit means that nobody will commit any more
 #   /tmp/deadman.pid            read here to stop the trial's dead-man
 
 START=99
@@ -58,20 +65,40 @@ start_service() {
 		while [ $n -lt 30 ]; do
 			if pidof dropbear >/dev/null &&
 			   ip -4 addr show dev br-lan 2>/dev/null | grep -q "inet "; then
-				if [ -e /etc/g2425g-commit-pending ] &&
-				   g2425g_bf_load 2>/dev/null &&
-				   [ "$(g2425g_bf_get commit)" = 0 ] &&
-				   [ "$(g2425g_bf_get active)" = 1 ]; then
-					save=/tmp/bootcount-save.$$
+				slot=B i=1 mark=
+				[ "$(g2425g_running 2>/dev/null)" = A ] && slot=A i=0
+				g2425g_bf_load 2>/dev/null
+				commit=$(g2425g_bf_get commit 2>/dev/null)
+				active=$(g2425g_bf_get active 2>/dev/null)
+				save=/tmp/bootcount-save.$$
+				# the power went after the commit, before the marker was gone
+				if [ -e /etc/g2425g-commit-pending ] && g2425g_kept 2>/dev/null; then
+					mark=$(cat /etc/g2425g-commit-pending)
+					rm -f /etc/g2425g-commit-pending
+				fi
+				if [ $slot = A ] && [ "$commit$active" = 42949672954294967295 ]; then
 					mkdir -p $save
-					if $bf commit-slot1 --write --save-dir $save >/tmp/bootcount.log 2>&1; then
+					if $bf repair-slot0 --write --save-dir $save >/tmp/bootcount.log 2>&1; then
+						logger -t bootcount "the boot record was erased: made again, slot A is the default"
+						[ -f /tmp/deadman.pid ] && kill $(cat /tmp/deadman.pid) 2>/dev/null
+						mark=$(cat /etc/g2425g-commit-pending 2>/dev/null)
 						rm -f /etc/g2425g-commit-pending
 						touch /tmp/g2425g-boot-healthy
-						logger -t bootcount "upgrade healthy, slot B committed again: $(tail -n 1 /tmp/bootcount.log)"
+					else
+						logger -t bootcount "the boot record is erased and cannot be made again, see /tmp/bootcount.log"
+					fi
+				elif [ -e /etc/g2425g-commit-pending ] &&
+				   [ "$commit" = $((1 - i)) ] && [ "$active" = $i ]; then
+					mkdir -p $save
+					if $bf commit-slot$i --write --save-dir $save >/tmp/bootcount.log 2>&1; then
+						mark=$(cat /etc/g2425g-commit-pending)
+						rm -f /etc/g2425g-commit-pending
+						touch /tmp/g2425g-boot-healthy
+						logger -t bootcount "upgrade healthy, slot $slot committed: $(tail -n 1 /tmp/bootcount.log)"
 						# the trial boot armed the test deadman; no longer needed
 						[ -f /tmp/deadman.pid ] && kill $(cat /tmp/deadman.pid) 2>/dev/null
 					else
-						logger -t bootcount "committing slot B FAILED, see /tmp/bootcount.log; next boot is stock"
+						logger -t bootcount "committing slot $slot FAILED, see /tmp/bootcount.log; the next boot is the other slot"
 					fi
 				elif $bf clear-fail-count --write >/tmp/bootcount.log 2>&1; then
 					# services that must not risk the boot wait for this
@@ -81,6 +108,7 @@ start_service() {
 				else
 					logger -t bootcount "clearing boot_fail_num FAILED, see /tmp/bootcount.log"
 				fi
+				[ ! -x /usr/sbin/g2425g-slots ] || /usr/sbin/g2425g-slots started "$mark"
 				exit 0
 			fi
 			n=$((n + 1))

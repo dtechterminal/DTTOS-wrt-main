@@ -16,7 +16,7 @@ username[:=] *'?webphone	web phone SIP user: voice.WEBPHONE_USER
 /tmp/cortex/isp	ISP lookup cache files: voice.ISP_CACHE / isp_cache_files()	
 cortex-update\.main	the release repo lives in cortex-update.settings.repo	
 releases/download	release download URL: voice-addon.sh release_url()	g2425g-voice/files/voice-addon.sh|installer/test.sh
-/etc/g2425g-release	release stamp reader: voice-addon.sh addon_release()	g2425g-voice/files/voice-addon.sh
+/etc/g2425g-release	release stamp reader: voice-addon.sh addon_release(); the image itself, which may have no voice add-on: g2425g-slots release_here()	g2425g-voice/files/voice-addon.sh|configs/files/usr/sbin/g2425g-slots
 test-\?\*	tags that can have a voice add-on: voice-addon.sh published()	g2425g-voice/files/voice-addon.sh
 ADDON_KB=	voice add-on size budget: voice-paths.sh ADDON_KB	g2425g-voice/files/voice-paths.sh
 "state":"%s","detail"	state JSON writer: voice-paths.sh write_state()	g2425g-voice/files/voice-paths.sh
