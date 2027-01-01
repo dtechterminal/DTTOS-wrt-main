@@ -24,6 +24,11 @@ repository (`ci/children.tsv`) with its `device/` directory and `parent.lock`.
   call it at `main`, so a mistake in it stops every router's releases.
 - `gh workflow run image.yml --ref <branch>` builds the Nokia image from a
   branch and publishes nothing. Do it before merging a kernel or OpenWrt bump.
+- Cortex (luci-cortex without its kernel module) has releases of its own,
+  which install without a restart: `.github/workflows/build-cortex.yml`, notes
+  in `notes/release-pipeline.md`. A new pin or patch of it alone builds no
+  firmware. A change that gives Cortex something new to use (a ucode module, an
+  rpcd object, a package) raises `LEVEL` in `configs/files/lib/cortex/base`.
 - `ci/children.sh affects` decides what counts as a firmware change. A new
   top-level directory that is not firmware must be added to its skip list.
 - Nothing is released from this repository, and it gets no `v*` tags. The
@@ -59,6 +64,8 @@ there. Do not type it out a second time.
 | Release: repo slug, tag format, asset names, notes heading, tools list | `ci/build.sh` and `voice-addon.sh` (on the router: `cortex-update.settings.repo`) | checked by `ci/ssot.d/release.*` and `ci/build.sh lint` |
 | SSH key exchange the image's dropbear must offer (post-quantum ML-KEM768 and sntrup761 hybrids, Curve25519 and DH group14 fallbacks) | `ci/build.sh` `SSH_KEX` | `configs/g2425g-test.diffconfig` selects each `CONFIG_DROPBEAR_*` symbol. `ci/build.sh` checks it in lint (diffconfig), prepare (`.config` after defconfig) and the image check (strings of the built `/usr/sbin/dropbear`). Guard: `ci/ssot.d/ssh.tsv` |
 | Host tools of the tests (ucode, fwtool, OpenSSL versions) | OpenWrt's own Makefiles at `ci/build.sh` `OPENWRT_BASE` | `.github/actions/host-tools` reads and builds them, for the CI here and in luci-cortex |
+| Cortex updates (web UI and services, no restart): version, which packages, bundle and manifest, first firmware that has what they need | `ci/cortex.sh`. What the firmware offers: `LEVEL` in `configs/files/lib/cortex/base`; what Cortex uses: luci-cortex `packages/cortex-update/needs.tsv` | On the router: `cortex.bundle` (luci-cortex), `/lib/cortex/*`. Guard: `ci/ssot.d/cortex.tsv` |
+| The way back of a Cortex update that failed or lost power | `configs/files/lib/cortex/undo` | `cortex-update` calls it; `/etc/init.d/cortex-recover` at every start. Test: `tools/test/cortex-install` |
 | Release signature: format v1 header, size limit, algorithms (Ed25519 + ML-DSA-65), owner key directory, the luci-cortex keys path, the OpenSSL 3.5 container | `tools/release/lib.sh` (asset name `SIG_ASSET` in `ci/build.sh`) | `tools/release/*.sh` source it; `ci/build.sh lint` checks it against luci-cortex `update.uc` and `cortex-sigverify.c`; guarded by `ci/ssot.d/release.*` |
 
 The guard rules are the complete index: about 100 rules in `ci/ssot.d/*.tsv`.

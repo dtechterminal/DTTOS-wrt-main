@@ -1,0 +1,3 @@
+rm -rf /lib/cortex/undo.d
+shipped=$(cat /lib/cortex/version)
+curl -O $base/cortex.json

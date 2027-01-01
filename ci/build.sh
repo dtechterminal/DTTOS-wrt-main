@@ -20,6 +20,9 @@
 #   readme   (only when named) put this release's one-liners in README.md
 #   tckey    (only when named) print the host-tools/toolchain cache key
 #   base     (only when named) print the pinned OpenWrt base commit
+#   cortex   (only when named, after prepare and toolchain) build the Cortex
+#            packages alone, without a kernel or an image, and bundle them in
+#            DIST for routers to install without a restart (ci/cortex.sh)
 #   facts    (only when named) print the release facts tools/release reads
 #            (name=value lines: repo, asset names, the cortex feed's URL
 #            and pin)
@@ -60,6 +63,8 @@
 #                the README for the readme stage are next to device/
 #   CHANGES_FROM commit of this repository the last release was built from:
 #                the changelog starts there (default: the previous v* tag)
+#   CORTEX_REV   build this commit of luci-cortex, not the one configs/feeds.conf
+#                pins (the cortex stage's releases)
 #   RELEASE      release name (default: the tag, else dev-<commit>)
 #   REPO         owner/name on GitHub (default: GITHUB_REPOSITORY or
 #                dtechterminal/g2425g-openwrt), for the download URLs
@@ -268,12 +273,12 @@ feed_patches() {
 }
 
 prepare_feeds() {
-	cp "$TOP/configs/feeds.conf" "$OPENWRT_DIR/feeds.conf"
+	sed "/^src-git-full cortex /s/\\^.*/^${CORTEX_REV:-$(cortex_pin <"$TOP/configs/feeds.conf")}/" "$TOP/configs/feeds.conf" > "$OPENWRT_DIR/feeds.conf"
 	local stale=0 name url rev
 	while read -r _ name url; do
 		rev=${url#*^}
 		[ "$(git -C "$OPENWRT_DIR/feeds/$name" rev-parse HEAD 2>/dev/null)" = "$rev" ] || stale=1
-	done < <(grep -E '^src-git(-full)? ' "$TOP/configs/feeds.conf")
+	done < <(grep -E '^src-git(-full)? ' "$OPENWRT_DIR/feeds.conf")
 	if [ "$stale" = 1 ]; then
 		log "feeds: update (pinned)"
 		feed_patches undo
@@ -461,6 +466,9 @@ stage_prepare() {
 	check_release_tag
 	prepare_files
 	prepare_config
+	# what the firmware says about the Cortex in it, for updates without a restart
+	"$TOP/ci/cortex.sh" stamp "$OPENWRT_DIR/feeds/cortex" "$OPENWRT_DIR/.config" "$OPENWRT_DIR/files"
+	"$TOP/ci/cortex.sh" needs "$OPENWRT_DIR/feeds/cortex" >/dev/null
 }
 
 # Cache key for staging_dir/host + toolchain: only what the host tools and
@@ -494,6 +502,34 @@ stage_image() {
 }
 
 # the G-2425G's slot tools, for the image and the installer
+# The Cortex packages and what their compiled ones link to, nothing else:
+# libraries with everything they need, the packages themselves with NO_DEPS, as
+# a kernel module they depend on would build the kernel. Its feed and version
+# are the prepare stage's.
+stage_cortex() {
+	local feed=$OPENWRT_DIR/feeds/cortex names n d src='' libs=''
+	[ -f "$OPENWRT_DIR/.config" ] || die "run the prepare stage first"
+	names=$("$TOP/ci/cortex.sh" names "$feed" "$OPENWRT_DIR/.config")
+	# the source of each library a compiled package (no PKGARCH all) names
+	for n in $names; do
+		d=$feed/packages/$n/Makefile
+		! grep -q 'PKGARCH:=all' "$d" || continue
+		for n in $(grep -oE '\+lib[a-z0-9-]+' "$d" | tr -d +); do
+			src=$(awk -v p="$n" '/^Source-Makefile: / { m = $2 } $0 == "Package: " p { sub(/\/Makefile$/, "", m); print m; exit }' "$OPENWRT_DIR/tmp/.packageinfo")
+			[ -n "$src" ] || die "no source for $n"
+			libs="$libs $src/compile"
+		done
+	done
+	log "Cortex packages"
+	# shellcheck disable=SC2086
+	[ -z "$libs" ] || owmake -j"$JOBS" $libs || owmake -j1 V=s $libs
+	n=$(printf ' package/feeds/cortex/%s/compile' $names)
+	# shellcheck disable=SC2086
+	owmake -j"$JOBS" $n NO_DEPS=1 || owmake -j1 V=s $n NO_DEPS=1
+	mkdir -p "$DIST"
+	"$TOP/ci/cortex.sh" bundle "$feed" "$OPENWRT_DIR" "$DIST"
+}
+
 image_flash_tools() {
 	log "flash tools (static mipsel)"
 	make -C "$TOP/tools/flash" clean >/dev/null
@@ -527,7 +563,7 @@ check_rootfs() {
 	"$OPENWRT_DIR/staging_dir/host/bin/unsquashfs4" -no-progress -d "$tmp/r" "$tmp/root" \
 		etc/dropbear etc/uci-defaults etc/g2425g-release lib/preinit lib/g2425g etc/rc.button etc/rc.wps etc/init.d/g2425g-reset etc/rc.d/S99g2425g-reset sbin/firstboot usr/share/rpcd usr/libexec/g2425g-voice sbin/g2425g-deadman sbin/mtd usr/sbin \
 		etc/apk/repositories.d lib/libustream-ssl.so usr/lib/libssl.so.3 usr/lib/libcrypto.so.3 'usr/lib/libcurl.so*' \
-		lib/apk/db/installed >/dev/null
+		lib/apk/db/installed lib/cortex usr/share/cortex etc/init.d/cortex-recover etc/rc.d/S11cortex-recover >/dev/null
 	if [ "$FLAVOUR" = release ]; then
 		[ ! -e "$tmp/r/etc/dropbear/authorized_keys" ] || [ ! -s "$tmp/r/etc/dropbear/authorized_keys" ] ||
 			die "release image contains etc/dropbear/authorized_keys"
@@ -539,7 +575,9 @@ check_rootfs() {
 		die "the image's /etc/g2425g-release is not $RELEASE ($FLAVOUR)"
 	want="etc/uci-defaults/93-g2425g-apk-feeds usr/sbin/ubiattach usr/sbin/ubidetach sbin/mtd
 		usr/sbin/g2425g-reset etc/rc.button/reset etc/uci-defaults/00-g2425g-new-settings etc/init.d/g2425g-reset
-		usr/share/rpcd/ucode/g2425g-reset.uc usr/share/rpcd/acl.d/g2425g-reset.json"
+		usr/share/rpcd/ucode/g2425g-reset.uc usr/share/rpcd/acl.d/g2425g-reset.json
+		lib/cortex/undo lib/cortex/base lib/cortex/version lib/cortex/packages lib/cortex/own-files usr/share/cortex/version
+		etc/init.d/cortex-recover etc/rc.d/S11cortex-recover"
 	if [ -z "$DEVICE_DIR" ]; then
 		want="$want etc/uci-defaults/99-g2425g-slotb-test lib/preinit/15_early_ssh sbin/g2425g-deadman
 			usr/sbin/g2425g-bootflag usr/share/rpcd/ucode/g2425g-slot.uc usr/share/rpcd/acl.d/g2425g-slot.json
@@ -554,6 +592,9 @@ check_rootfs() {
 	done
 	# base-files has one of its own, which would erase without its checks
 	grep -q /usr/sbin/g2425g-reset "$tmp/r/sbin/firstboot" || die "the image's /sbin/firstboot is not g2425g-reset's"
+	while read -r f; do
+		grep -qx "P:$f" "$tmp/r/lib/apk/db/installed" || die "the image does not have the Cortex package $f"
+	done < "$tmp/r/lib/cortex/packages"
 	# apk on the box reads this list; a feed downloads.openwrt.org does not
 	# have is a 404 on every "apk update" (own_feeds; the target feed line is
 	# commented out on the box by uci-defaults/93-g2425g-apk-feeds)
@@ -648,6 +689,9 @@ check_trx() {
 	echo "$profile: .trx $size bytes (slot $TRX_MAX)"
 }
 
+# the Cortex version (web UI and services) in this build's image
+cortex_version() { cat "$OPENWRT_DIR/files/lib/cortex/version"; }
+
 # The install.sh of a device without a one-line installer. The signature of a
 # release covers SHA256SUMS, which names no release; cortex-update reads the
 # tag from the RELEASE= line of the install.sh listed there (update.uc
@@ -656,8 +700,9 @@ name_release() {
 	cat <<EOF
 #!/bin/sh
 # Names the release its signed $SUMS_ASSET belongs to: the updater on the router
-# reads the next line. It installs nothing.
+# reads the next lines. It installs nothing.
 RELEASE='$RELEASE'
+CORTEX='$(cortex_version)'
 echo "\$RELEASE: this router has no one-line installer. See https://github.com/$REPO#readme" >&2
 exit 1
 EOF
@@ -736,7 +781,7 @@ stage_bundle() {
 	file "$DIST/slotcompose" 2>/dev/null | grep -q 'MIPS.*statically linked' ||
 		{ command -v file >/dev/null && die "slotcompose is not a static MIPS binary"; }
 	# shellcheck disable=SC2086
-	ISHA=$(python3 "$TOP/ci/stamp.py" "$DIST" "$RELEASE" "$BASE_URL" "$fac" "$fac415" $TOOLS)
+	ISHA=$(CORTEX=$(cortex_version) python3 "$TOP/ci/stamp.py" "$DIST" "$RELEASE" "$BASE_URL" "$fac" "$fac415" $TOOLS)
 	# shellcheck disable=SC2086
 	(cd "$DIST" && sha256sum install.sh install-from-pc.sh install-from-pc.ps1 $TOOLS "$fac" "$sup" "$fac415" "$sup415" $addon > SHA256SUMS)
 	# the pins inside install.sh must be the published hashes
@@ -1395,6 +1440,7 @@ for s in "${stages[@]}"; do
 	tckey) stage_tckey ;;
 	base) echo "$OPENWRT_BASE" ;;
 	facts) stage_facts ;;
+	cortex) stage_cortex ;;
 	lint) stage_lint ;;
 	*) die "unknown stage $s" ;;
 	esac

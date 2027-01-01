@@ -1,0 +1,20 @@
+#!/bin/sh
+# curl for the cortex-install test: GitHub is /srv, the router's own login page
+# works as long as the theme's sign-in template is whole.
+out= url=
+while [ $# -gt 0 ]; do
+	case $1 in
+	-o|-D|-H|-A|--max-time|--connect-timeout|--max-filesize|--max-redirs|--proto|--proto-redir|--cacert)
+		[ "$1" = -o ] && out=$2; [ "$1" = -D ] && hdr=$2; shift ;;
+	http*) url=$1 ;;
+	esac
+	shift
+done
+case $url in
+https://127.0.0.1/*)
+	[ ! -e /tmp/fake/login-broken ] && [ -s /usr/share/ucode/luci/template/themes/cortex/sysauth.ut ] && echo '<input name="luci_password">'; exit 0 ;;
+https://api.github.com/repos/dtechterminal/luci-cortex/releases/latest)
+	printf 'HTTP/2 200\r\netag: "x"\r\n\r\n' > "$hdr"; cp /srv/release.json "$out" ;;
+https://github.com/dtechterminal/luci-cortex/releases/download/*) cp "/srv/${url##*/}" "$out" ;;
+*) echo "curl: (6) Could not resolve host" >&2; exit 6 ;;
+esac

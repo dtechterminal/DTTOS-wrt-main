@@ -1,0 +1,271 @@
+#!/bin/sh
+# The way back of a Cortex update (web UI and its services, installed by
+# cortex-update without a restart). It belongs to the firmware and not to a
+# Cortex package, so an update that stops half-way can't damage it.
+#
+#   save NAMES FILES FROM TO CHANGED   before the update: NAMES lists its
+#                 packages, FILES their files (one a line, no leading slash),
+#                 CHANGED those that are not the same on the router already.
+#                 From the moment this is done until "keep", a start goes back
+#   after         the update is written: note the settings as it left them
+#   own           put back the files of the router's own overlay
+#   keep          the update works: forget the way back
+#   back WHY      undo the update. WHY: health, failed, cut (power)
+#   boot          /etc/init.d/cortex-recover, before rpcd and uhttpd
+#
+# The undo is a folder that counts from the moment "ready" is in it until
+# that is gone (renaming a folder can be a slow copy on an overlay). It holds
+#   names files had   the packages, all files of old and new, those there before
+#   stay              files the update has too, the same: no copy of them is kept
+#   old.tgz           the old files that differ from the image (the others come
+#                     from /rom)
+#   db.gz world       apk's database and wish list
+#   apk.tgz           its packages' scripts and triggers
+#   conf.tgz after    the settings, and their sums once the update was written
+#   room              freed first, so that a full flash can still go back
+# Everything can be done twice: a power cut while going back starts over.
+#
+# $LAST says how the last one ended: result (ok, back, image), from, to, why, and
+# cuts: how often in a row the power went during the update to "to".
+
+R=${CORTEX_ROOT:-}
+L=$R/lib/cortex
+U=$L/undo.d
+LAST=$L/last
+ROM=$R/rom
+DB=lib/apk/db/installed
+WORLD=etc/apk/world
+SCRIPTS="lib/apk/db/scripts.tar.gz lib/apk/db/triggers"
+# the version is on both sides: /usr can be a partition of its own
+# (/usr/sbin/g2425g-apps) that gets lost while apk's database stays
+VERSION=lib/cortex/version
+TWIN=usr/share/cortex/version
+# the names of the Cortex packages, of the image or of the last update
+PACKAGES=lib/cortex/packages
+TMP=$R/tmp/cortex-undo
+
+say() { logger -t cortex-update "$*"; }
+field() { sed -n "s/^$1=//p" "$2" 2>/dev/null | head -n 1; }
+
+# stanzas in|out NAMES DB: the records of these packages, or all others
+stanzas() {
+	awk -v how="$1" -v names="$2" '
+		BEGIN { while ((getline n < names) > 0) want[n] = 1; RS = ""; FS = "\n" }
+		{ p = ""; for (i = 1; i <= NF; i++) if (substr($i, 1, 2) == "P:") { p = substr($i, 3); break }
+		  if ((p in want) == (how == "in")) printf "%s\n\n", $0 }' "$3"
+}
+# the files apk's database DB has for the packages in NAMES
+files_of() {
+	stanzas in "$1" "$2" | awk '/^F:/ { d = substr($0, 3) } /^R:/ { print d "/" substr($0, 3) }'
+}
+# lines of file A that are not in file B
+minus() { awk -v b="$2" 'BEGIN { while ((getline l < b) > 0) no[l] = 1 } !($0 in no)' "$1"; }
+
+same() {
+	if [ -L "$1" ] || [ -L "$2" ]; then
+		[ "$(readlink "$1")" = "$(readlink "$2")" ]
+	else
+		cmp -s "$1" "$2"
+	fi
+}
+# the files in LIST that are the same in the image and now, with one program
+# for all of them: hundreds of cmp take a router many seconds
+alike() {
+	while read -r f; do
+		if [ -f "$ROM/$f" ] && [ ! -L "$ROM/$f" ] && [ -f "$R/$f" ] && [ ! -L "$R/$f" ]; then echo "$f"; fi
+	done < "$1" > "$1.both"
+	if [ -s "$1.both" ]; then
+		(cd "$ROM/" && xargs sha256sum < "$1.both") > "$1.rom"
+		(cd "$R/" && xargs sha256sum < "$1.both") | grep -xFf "$1.rom" | sed 's/^[0-9a-f]* [ *]//'
+	fi
+	rm -f "$1.both" "$1.rom"
+}
+ready() { [ -e "$U/ready" ]; }
+there() { [ -e "$1" ] || [ -L "$1" ]; }
+# put FILE of the image in its place, in one step
+from_rom() {
+	same "$ROM/$1" "$R/$1" && return 0
+	mkdir -p "$R/${1%/*}"
+	cp -a "$ROM/$1" "$R/$1.cortex-new" && mv -f "$R/$1.cortex-new" "$R/$1"
+}
+# the start links of the services in the list FILES
+links() {
+	sed -n 's|^etc/init\.d/||p' "$1" | while read -r s; do
+		for l in "$R"/etc/rc.d/[SK][0-9][0-9]"$s"; do
+			[ ! -L "$l" ] || echo "${l#"$R/"}"
+		done
+	done
+}
+# settings: every config file and root's crontab
+conf() { (cd "$R/" && ls -d etc/config/* etc/crontabs/root 2>/dev/null | grep -v '\.apk-new$'); }
+is_conf() { case $1 in etc/config/*|etc/crontabs/root) return 0 ;; esac; return 1; }
+
+save() {
+	local n=$U f
+
+	! ready || { echo "another update is not finished" >&2; return 1; }
+	rm -rf "$n"
+	mkdir -p "$n" || return 1
+	printf 'from=%s\nto=%s\n' "$3" "$4" > "$n/info"
+	sort -u "$1" > "$n/names"
+	{ cat "$2"; files_of "$n/names" "$R/$DB"; echo $VERSION; echo $TWIN; echo $PACKAGES; } | sort -u > "$n/files"
+	while read -r f; do there "$R/$f" && echo "$f"; done < "$n/files" > "$n/had"
+	links "$n/files" >> "$n/had"
+	alike "$n/had" > "$n/rom"
+	minus "$n/had" "$n/rom" | while read -r f; do is_conf "$f" || echo "$f"; done > "$n/all"
+	minus "$2" "$5" > "$n/same"
+	# never empty: tar refuses that
+	{ minus "$n/all" "$n/same"; echo $VERSION; } | sort -u > "$n/old"
+	minus "$n/all" "$n/old" > "$n/stay"
+	rm "$n/all" "$n/same" "$n/rom"
+	conf > "$n/conf"
+	head -c 524288 /dev/urandom > "$n/room" &&
+		tar -czf "$n/old.tgz" -C "$R/" -T "$n/old" &&
+		tar -czf "$n/conf.tgz" -C "$R/" -T "$n/conf" &&
+		gzip -c "$R/$DB" > "$n/db.gz" &&
+		cp "$R/$WORLD" "$n/world" &&
+		tar -czf "$n/apk.tgz" -C "$R/" $SCRIPTS &&
+		gzip -t "$n/apk.tgz" && gzip -t "$n/old.tgz" && gzip -t "$n/conf.tgz" && gzip -t "$n/db.gz" &&
+		[ "$(wc -c < "$n/room")" = 524288 ] || { rm -rf "$n"; echo "the way back does not fit on the flash" >&2; return 1; }
+	sync
+	: > "$n/ready" && sync
+}
+
+after() { ready && (cd "$R/" && conf | xargs sha256sum) > "$U/after"; }
+
+own() {
+	local f
+
+	ready && [ -f "$L/own-files" ] || return 0
+	while read -r f; do
+		grep -qxF -- "$f" "$U/files" && there "$ROM/$f" && ! is_conf "$f" && from_rom "$f"
+	done < "$L/own-files"
+	return 0
+}
+
+forget() { rm -f "$U/ready" && sync && rm -rf "$U"; sync; }
+
+keep() {
+	ready || return 0
+	note ok "" 0
+	forget
+}
+
+note() { # result why cuts
+	printf 'result=%s\nfrom=%s\nto=%s\nwhy=%s\ncuts=%s\n' "$1" "$(field from "$U/info")" "$(field to "$U/info")" "$2" "$3" > "$LAST.new"
+	sync
+	mv "$LAST.new" "$LAST"
+}
+
+# write FILE from stdin, all of it: a full flash would leave half
+whole() { cat > "$TMP/whole" && cat "$TMP/whole" > "$1" && cmp -s "$TMP/whole" "$1"; }
+
+# apk's database as it was for our packages; the others stay as they are now.
+# A database the power cut broke is taken whole from before.
+back_db() {
+	local cur=$R/$DB
+
+	gzip -dc "$U/db.gz" > "$TMP/db" || return 1
+	if grep -q '^P:base-files$' "$cur" 2>/dev/null && [ -z "$(tail -n 1 "$cur")" ] && tr -d '\000' < "$cur" | cmp -s - "$cur"; then
+		{ stanzas out "$U/names" "$cur"; stanzas in "$U/names" "$TMP/db"; } | whole "$cur.new"
+	else
+		whole "$cur.new" < "$TMP/db"
+	fi || return 1
+	if [ -s "$R/$WORLD" ]; then
+		{ minus "$R/$WORLD" "$U/names"; grep -xFf "$U/names" "$U/world"; } | sort -u | whole "$R/$WORLD.new"
+	else
+		whole "$R/$WORLD.new" < "$U/world"
+	fi || return 1
+	sync
+	mv "$cur.new" "$cur" && mv "$R/$WORLD.new" "$R/$WORLD" && tar -xzf "$U/apk.tgz" -C "$R/"
+}
+
+# is settings file FILE as the update left it?
+untouched() { [ ! -f "$U/after" ] || (cd "$R/" && sha256sum "$1" 2>/dev/null) | grep -qxFf - "$U/after"; }
+
+# the settings of before the update, except those changed by hand since
+back_conf() {
+	local f
+
+	[ -f "$U/conf.tgz" ] || return 0
+	mkdir -p "$TMP/c" && tar -xzf "$U/conf.tgz" -C "$TMP/c" || return 1
+	while read -r f; do
+		same "$TMP/c/$f" "$R/$f" && continue
+		untouched "$f" || { say "$f was changed meanwhile and stays"; continue; }
+		cp -a "$TMP/c/$f" "$R/$f.cortex-new" && mv -f "$R/$f.cortex-new" "$R/$f"
+	done < "$U/conf"
+	# files the update made
+	[ -s "$U/conf" ] || return 1
+	conf > "$TMP/conf"
+	minus "$TMP/conf" "$U/conf" | while read -r f; do if untouched "$f"; then rm -f "$R/$f"; fi; done
+}
+
+back() {
+	local f cuts=0 bad=
+
+	ready || return 0
+	rm -f "$U/room"
+	rm -rf "$TMP"; mkdir -p "$TMP"
+	# what the update brought, and apk's half-written files
+	{ cat "$U/files"; links "$U/files"; } | sort -u > "$TMP/files"
+	sed 's|/[^/]*$||' "$TMP/files" | sort -u | while read -r f; do
+		rm -f "$R/$f"/.apk.* "$R/$f"/*.cortex-new
+	done
+	rm -f "$R/${DB%/*}"/*.tmp.* "$R/${WORLD%/*}"/*.tmp.*
+	minus "$TMP/files" "$U/had" | while read -r f; do rm -f "$R/$f"; done
+	tar -xzf "$U/old.tgz" -C "$R/" || bad=1
+	minus "$U/had" "$U/old" > "$TMP/rest"
+	minus "$TMP/rest" "$U/stay" > "$TMP/image"
+	alike "$TMP/image" > "$TMP/fine"
+	minus "$TMP/image" "$TMP/fine" > "$TMP/rom"
+	while read -r f; do there "$R/$f" || { say "/$f is gone"; bad=1; }; done < "$U/stay"
+	while read -r f; do
+		is_conf "$f" || from_rom "$f" || { say "/$f cannot be put back"; bad=1; }
+	done < "$TMP/rom"
+	back_conf || bad=1
+	back_db || bad=1
+	rm -rf "$R"/tmp/luci-indexcache* "$R"/tmp/luci-modulecache
+	sync
+	[ -z "$bad" ] || { say "could not go back to Cortex $(field from "$U/info") completely"; rm -rf "$TMP"; return 1; }
+	if [ "$1" = cut ]; then
+		[ "$(field to "$LAST")" != "$(field to "$U/info")" ] || cuts=$(field cuts "$LAST")
+		cuts=$((${cuts:-0} + 1))
+	fi
+	note "${2:-back}" "$1" "$cuts"
+	say "went back from Cortex $(field to "$U/info") to $(field from "$U/info") ($1)"
+	forget
+	rm -rf "$TMP"
+}
+
+# /usr and /www are the image's again while the rest is of an update: take the
+# rest back to the image's as well
+image() {
+	rm -rf "$U"; mkdir -p "$U" || return 1
+	printf 'from=%s\nto=%s\n' "$(cat "$ROM/$VERSION")" "$(cat "$R/$VERSION" 2>/dev/null)" > "$U/info"
+	sort -u "$R/$PACKAGES" "$ROM/$PACKAGES" > "$U/names"
+	{ files_of "$U/names" "$R/$DB"; files_of "$U/names" "$ROM/$DB"; echo $VERSION; echo $TWIN; echo $PACKAGES; } | sort -u > "$U/files"
+	while read -r f; do there "$ROM/$f" && ! is_conf "$f" && echo "$f"; done < "$U/files" | grep -v '^etc/uci-defaults/' > "$U/had"
+	links "$U/had" >> "$U/had"
+	{ links "$U/had"; echo etc/apk/arch; } | sort -u > "$U/old"
+	: > "$U/stay"
+	tar -czf "$U/old.tgz" -C "$R/" -T "$U/old" && gzip -c "$ROM/$DB" > "$U/db.gz" && cp "$ROM/$WORLD" "$U/world" && tar -czf "$U/apk.tgz" -C "$R/" $SCRIPTS || return 1
+	# settings belong to people: they stay
+	conf >> "$U/had"
+	sync
+	: > "$U/ready" && sync && back lost image
+}
+
+boot() {
+	if ready; then back cut; return; fi
+	rm -rf "$U"
+	if [ -f "$ROM/$VERSION" ] && [ "$(cat "$R/$VERSION" 2>/dev/null)" != "$(cat "$R/$TWIN" 2>/dev/null)" ]; then
+		image
+	fi
+}
+
+case "$1" in
+	save) save "$2" "$3" "$4" "$5" "$6" ;;
+	after|own|keep|boot) "$1" ;;
+	back) back "$2" ;;
+	*) echo "usage: undo save NAMES FILES FROM TO CHANGED|after|own|keep|back WHY|boot" >&2; exit 1 ;;
+esac

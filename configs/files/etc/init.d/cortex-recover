@@ -1,0 +1,8 @@
+#!/bin/sh /etc/rc.common
+# A Cortex update (cortex-update) that a power cut stopped half-way is undone
+# here, before rpcd (S12) and uhttpd (S50) read its files: see /lib/cortex/undo.
+# After S01g2425g-apps, which can lay a partition of its own over /usr and /www.
+START=11
+
+boot() { /lib/cortex/undo boot; }
+start() { :; }

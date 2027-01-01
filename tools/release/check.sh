@@ -2,7 +2,7 @@
 # tools/release/check.sh - before a release is marked latest: its
 # signature exists and verifies under every set of keys that matters.
 #
-#   tools/release/check.sh TAG [--keys DIR]
+#   tools/release/check.sh [--cortex] TAG [--keys DIR]
 #
 # Downloads the release's checksum file and its signature with gh (names
 # and repository from ci/build.sh facts of this checkout). The signature
@@ -20,6 +20,9 @@
 # with git and not copied into this repository. A child repository's tag has
 # parent.lock instead of feeds.conf: that names the commit of this repository
 # to read it from. TAGS_DIR is the checkout with the tags (default: this one).
+# --cortex: a release of Cortex (luci-cortex). Its keys are luci-cortex's own at
+# TAG, at the latest Cortex release, and those of the firmware each router is
+# offered now (ci/children.tsv): all of them check it.
 # --keys DIR checks against
 # DIR alone instead (a check by hand).
 # verify.sh runs with the host openssl when it has ML-DSA, else in lib.sh
@@ -33,10 +36,11 @@ TAGS_DIR=${TAGS_DIR:-$TOP}
 . "$HERE/lib.sh"
 
 die() { echo "check: $*" >&2; exit 1; }
-usage() { echo "usage: check.sh TAG [--keys DIR]" >&2; exit 2; }
-tag='' keys=''
+usage() { echo "usage: check.sh [--cortex] TAG [--keys DIR]" >&2; exit 2; }
+tag='' keys='' cortex=''
 while [ $# -gt 0 ]; do
 	case $1 in
+	--cortex) cortex=1 ;;
 	--keys) [ $# -ge 2 ] || usage; keys=$2; shift ;;
 	-*) usage ;;
 	*) [ -z "$tag" ] || usage; tag=$1 ;;
@@ -53,6 +57,10 @@ is_tag "$tag" || die "not a release tag: $tag"
 facts=$(RELEASE=$tag bash "$TOP/ci/build.sh" facts) || die "ci/build.sh facts failed"
 fact() { printf '%s\n' "$facts" | sed -n "s/^$1=//p"; }
 repo=$(fact repo) sums=$(fact sums) sig=$(fact sig)
+if [ -n "$cortex" ]; then
+	facts=$(bash "$TOP/ci/cortex.sh" facts) || die "ci/cortex.sh facts failed"
+	repo=$(fact repo)
+fi
 [ -n "$repo" ] && [ -n "$sums" ] && [ -n "$sig" ] || die "ci/build.sh facts is incomplete"
 
 w=$(mktemp -d "${TMPDIR:-/tmp}/g2425g-check.XXXXXX")
@@ -82,6 +90,17 @@ verify() {
 	fi
 }
 
+# keys_of URL REF DIR: luci-cortex's keys at REF; 3 when it has none
+keys_of() {
+	rm -rf "$w/feed" "$w/tree"
+	git init -q "$w/feed"
+	git -C "$w/feed" fetch -q --depth 1 "$1" "$2" || die "cannot fetch luci-cortex $2 from $1"
+	git -C "$w/feed" archive FETCH_HEAD "$FEED_KEYS" >"$w/keys.tar" 2>/dev/null || return 3
+	mkdir -p "$w/tree" "$3" && tar -xf "$w/keys.tar" -C "$w/tree"
+	cp "$w/tree/$FEED_KEYS"/*.pem "$3/" 2>/dev/null || true
+	ls "$3"/*.pem >/dev/null 2>&1 || die "luci-cortex $2 has $FEED_KEYS but no *.pem in it"
+}
+
 # feed_keys TAG DIR: the keys the firmware at TAG trusts, into DIR; returns
 # 3 when that firmware has none (a cortex pin from before signatures)
 feed_keys() {
@@ -104,13 +123,7 @@ feed_keys() {
 	pin=$(printf '%s\n' "$f" | sed -n 's/^cortex_pin=//p')
 	case $pin in *[!0-9a-f]* | '') die "$t: no cortex pin in configs/feeds.conf" ;; esac
 	[ -n "$url" ] || die "$t: no cortex feed URL in configs/feeds.conf"
-	rm -rf "$w/feed" "$w/tree"
-	git init -q "$w/feed"
-	git -C "$w/feed" fetch -q --depth 1 "$url" "$pin" || die "cannot fetch luci-cortex $pin from $url"
-	git -C "$w/feed" archive FETCH_HEAD "$FEED_KEYS" >"$w/keys.tar" 2>/dev/null || return 3
-	mkdir -p "$w/tree" "$d" && tar -xf "$w/keys.tar" -C "$w/tree"
-	cp "$w/tree/$FEED_KEYS"/*.pem "$d/" 2>/dev/null || true
-	ls "$d"/*.pem >/dev/null 2>&1 || die "$t: luci-cortex $pin has $FEED_KEYS but no *.pem in it"
+	keys_of "$url" "$pin" "$d" || return 3
 	echo "check: $t trusts the keys at luci-cortex $pin"
 }
 
@@ -120,6 +133,29 @@ if [ -n "$keys" ]; then
 	ls "$keys"/*.pem >/dev/null 2>&1 || die "no trusted public keys (*.pem) in $keys"
 	verify "$keys" "$keys"
 	echo "check: $tag is signed (keys in $keys only)"
+	exit 0
+fi
+
+if [ -n "$cortex" ]; then
+	url=https://github.com/$repo.git
+	keys_of "${CHECK_CORTEX_URL:-$url}" "refs/tags/$tag" "$w/keys-tag" || die "$tag has no $FEED_KEYS"
+	verify "$w/keys-tag" "the keys of Cortex $tag"
+	latest=$(gh api "repos/$repo/releases/latest" --jq .tag_name 2>/dev/null) || latest=
+	if is_tag "$latest" && [ "$latest" != "$tag" ]; then
+		keys_of "${CHECK_CORTEX_URL:-$url}" "refs/tags/$latest" "$w/keys-latest" || die "$latest has no $FEED_KEYS"
+		verify "$w/keys-latest" "the keys of Cortex $latest (latest now)"
+	fi
+	for child in $(awk -F'\t' '!/^#/ && NF { print $1 }' "$TOP/ci/children.tsv"); do
+		t=$(gh api "repos/$child/releases/latest" --jq .tag_name 2>/dev/null) && is_tag "$t" ||
+			{ echo "check: note: $child has no latest release: no routers to check for"; continue; }
+		lock=$(gh api "repos/$child/contents/parent.lock?ref=$t" -H 'Accept: application/vnd.github.raw' 2>/dev/null) &&
+			printf '%s\n' "$lock" | grep -Eqx '[0-9a-f]{40}' || die "$child $t has no parent.lock"
+		pin=$(git -C "$TOP" show "$lock:configs/feeds.conf" 2>/dev/null | sed -n 's|^src-git-full cortex [^^]*\^\([0-9a-f]*\).*|\1|p')
+		[ -n "$pin" ] || die "$child $t: no cortex pin at its parent $lock"
+		keys_of "${CHECK_CORTEX_URL:-$url}" "$pin" "$w/keys-${child#*/}" || die "$child $t has no release keys"
+		verify "$w/keys-${child#*/}" "the keys of $child $t"
+	done
+	echo "check: Cortex $tag is signed"
 	exit 0
 fi
 

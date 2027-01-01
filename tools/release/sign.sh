@@ -2,7 +2,7 @@
 # tools/release/sign.sh - sign a release's checksum file on the owner's PC
 # and upload the signature next to it.
 #
-#   tools/release/sign.sh TAG [--dry-run] [--clobber]
+#   tools/release/sign.sh [--cortex] TAG [--dry-run] [--clobber]
 #
 # CI publishes a tag as a pre-release (build-child.yml). This downloads the
 # release's checksum file with gh (repository and asset names from
@@ -17,6 +17,7 @@
 # TAG trusts and the keys the boxes on the current latest release trust
 # (check.sh) before it marks the release latest.
 #
+#   --cortex   a release of Cortex (luci-cortex, ci/cortex.sh), not of a firmware
 #   --dry-run  sign and check, print the signature, upload nothing
 #   --clobber  replace a signature the release already has
 set -eu
@@ -25,10 +26,11 @@ TOP=$(cd "$HERE/../.." && pwd)
 . "$HERE/lib.sh"
 
 die() { echo "sign: $*" >&2; exit 1; }
-usage() { echo "usage: sign.sh TAG [--dry-run] [--clobber]" >&2; exit 2; }
-tag='' dry='' clobber=''
+usage() { echo "usage: sign.sh [--cortex] TAG [--dry-run] [--clobber]" >&2; exit 2; }
+tag='' dry='' clobber='' cortex=''
 for a in "$@"; do
 	case $a in
+	--cortex) cortex=1 ;;
 	--dry-run) dry=1 ;;
 	--clobber) clobber=1 ;;
 	-*) usage ;;
@@ -45,6 +47,10 @@ facts=$(RELEASE=$tag bash "$TOP/ci/build.sh" facts) || die "ci/build.sh facts fa
 fact() { printf '%s\n' "$facts" | sed -n "s/^$1=//p"; }
 repo=$(fact repo) sums=$(fact sums) sig=$(fact sig)
 sups=$(fact sysupgrade)
+if [ -n "$cortex" ]; then
+	facts=$(bash "$TOP/ci/cortex.sh" facts) || die "ci/cortex.sh facts failed"
+	repo=$(fact repo) sups=$(fact manifest)
+fi
 [ -n "$repo" ] && [ -n "$sums" ] && [ -n "$sig" ] && [ -n "$sups" ] || die "ci/build.sh facts is incomplete"
 
 w=$(mktemp -d "${TMPDIR:-/tmp}/g2425g-sign.XXXXXX")
@@ -115,4 +121,4 @@ gh release download "$tag" --repo "$repo" --pattern "$sums" --pattern "$sig" --d
 cmp -s "$w/out/$sig" "$w/back/$sig" || die "the uploaded $sig differs from the one signed here"
 sh "$HERE/verify.sh" "$w/pub" "$w/back/$sig" "$w/back/$sums" >&2 || die "the uploaded $sig does not verify"
 echo "sign: $tag signed ($(cut -d' ' -f1,2 "$w/pairs" | tr '\n' ',' | sed 's/,$//; s/,/, /g')). Promote it with:"
-echo "  gh workflow run release.yml --repo $repo -f promote=$tag"
+echo "  gh workflow run $([ -z "$cortex" ] && echo release.yml || echo cortex.yml) --repo $repo -f promote=$tag"

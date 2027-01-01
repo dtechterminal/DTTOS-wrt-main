@@ -35,12 +35,29 @@ done
 is "affects: nothing changed" "$(sh "$G/ci/children.sh" affects "$base" "$base" && echo yes || echo no)" no
 is "affects: an unknown old commit" "$(sh "$G/ci/children.sh" affects 1111111111111111111111111111111111111111 "$base" && echo yes || echo no)" yes
 
+# Cortex without its kernel module has releases of its own: a pin or a patch
+# of it alone builds no firmware
+C=$W/cortex; mkdir -p "$C/packages/ui" "$C/packages/speed"; c() { git -C "$C" -c user.name=t -c user.email=t@example.net "$@"; }
+c init -q; echo 'define KernelPackage/x' > "$C/packages/speed/Makefile"; echo a > "$C/packages/ui/a.js"; c add -A; c commit -qm 1; c1=$(c rev-parse HEAD)
+echo b > "$C/packages/ui/a.js"; c commit -qam 2; c2=$(c rev-parse HEAD); echo '#' >> "$C/packages/speed/Makefile"; c commit -qam 3; c3=$(c rev-parse HEAD)
+pin() { g checkout -q --detach "$base"; mkdir -p "$G/configs/feed-patches/cortex"; printf 'src-git luci https://e.net/l.git^%s\nsrc-git-full cortex https://e.net/c.git^%s\n' "$2" "$1" > "$G/configs/feeds.conf"; [ -z "${3:-}" ] || printf -- '--- a/packages/%s/x\n+++ b/packages/%s/x\n' "$3" "$3" > "$G/configs/feed-patches/cortex/1.patch"; g add -A; g commit -qm p; g rev-parse HEAD; }
+p1=$(pin "$c1" aa)
+cx() { if CORTEX_GIT=$C sh "$G/ci/children.sh" affects "$p1" "$1"; then echo yes; else echo no; fi; }
+is "affects: only the Cortex pin" "$(cx "$(pin "$c2" aa)")" no
+is "affects: the pin, and its kernel module changed" "$(cx "$(pin "$c3" aa)")" yes
+is "affects: the pin and another feed" "$(cx "$(pin "$c2" bb)")" yes
+is "affects: a patch of the web UI" "$(cx "$(pin "$c1" aa ui)")" no
+is "affects: a patch of the kernel module" "$(cx "$(pin "$c1" aa speed)")" yes
+is "affects: a pin that cannot be looked up" "$(cx "$(pin 1111111111111111111111111111111111111111 aa)")" yes
+
 # the install.sh that names a child's release for the updater: cortex-update's
 # installer_release() takes one RELEASE= line and no second one
 eval "$(sed -n '/^name_release() {/,/^}/p' "$TOP/ci/build.sh")"
 SUMS_ASSET=SHA256SUMS REPO=me/one RELEASE=v2027.1.2
+cortex_version() { echo 1.431.17; }
 name_release > "$W/install.sh"
 is "release name: one line the updater takes" "$(grep -Ex "RELEASE='[A-Za-z0-9._+-]{1,64}'" "$W/install.sh")" "RELEASE='v2027.1.2'"
+is "release name: the Cortex in it" "$(grep '^CORTEX=' "$W/install.sh")" "CORTEX='1.431.17'"
 is "release name: run by hand it installs nothing" "$(sh "$W/install.sh" 2>&1 || echo "exit $?")" "v2027.1.2: this router has no one-line installer. See https://github.com/me/one#readme
 exit 1"
 [ "$fails" = 0 ] || { echo "$fails failed"; exit 1; }

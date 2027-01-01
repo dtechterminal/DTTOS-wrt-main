@@ -47,6 +47,9 @@ LIST=$R/etc/g2425g-apps.list
 SAVED=$R/etc/g2425g-apps.saved
 STATE=$R/tmp/g2425g-apps.state
 VOICE_LIST=$R/lib/g2425g/voice-addon-packages	# written by voice-addon.sh
+# the web UI's packages have updates of their own, with their own way back
+# (/lib/cortex/undo): never apps, and no feed has them
+CORTEX_LIST=$R/lib/cortex/packages
 PART=data
 VOL=datas
 DIRS="usr www opt"
@@ -117,10 +120,10 @@ mount_store() {
 # names and versions of an apk database, "name=version" by line
 packages() { awk '/^P:/ { p = substr($0, 3) } /^V:/ { print p "=" substr($0, 3) }' "$1" 2>/dev/null | sort; }
 
-# added to the firmware by hand; without the voice add-on's with "apps"
+# added to the firmware by hand, without the web UI's packages; without the voice add-on's with "apps"
 added() {
 	{
-		sed 's/^/- /' "$ROM/etc/apk/world"
+		sed 's/^/- /' "$ROM/etc/apk/world" "$CORTEX_LIST"
 		[ "$1" = apps ] && sed 's/^/- /' "$VOICE_LIST"
 		sed 's/^/+ /' "$R/etc/apk/world"
 	} 2>/dev/null | awk '{ sub(/[=<>~@].*/, "", $2) } $1 == "-" { no[$2] = 1; next } !no[$2]++ { print $2 }'
@@ -168,8 +171,9 @@ forget_lost() {
 	# shellcheck disable=SC2086
 	[ -z "$gone" ] || apk del $LOCK --no-network $gone >/dev/null 2>&1 || say 'some lost apps are still listed as installed'
 	# the firmware's own packages that were updated by hand: their files are the image's again
+	[ -e "$CORTEX_LIST" ] || CORTEX_LIST=/dev/null
 	packages "$ROM/lib/apk/db/installed" > "$R/tmp/g2425g-apps.rom"
-	fw=$(packages "$R/lib/apk/db/installed" | grep -vxFf "$R/tmp/g2425g-apps.rom" | sed 's/=.*//')
+	fw=$(packages "$R/lib/apk/db/installed" | grep -vxFf "$R/tmp/g2425g-apps.rom" | sed 's/=.*//' | grep -vxFf "$CORTEX_LIST")
 	rm -f "$R/tmp/g2425g-apps.rom"
 	printf '%s\n' $fw | replace "$OVL/.g2425g-apps-fix"
 	rm -f "$OVL/.g2425g-apps-lost"
