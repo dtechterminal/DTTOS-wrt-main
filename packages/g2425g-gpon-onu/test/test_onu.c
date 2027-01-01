@@ -1172,7 +1172,9 @@ static void t_log_hold(void)
 	CHECK(C.standby && onu_ctl_log_hold(&C) && onu_ctl_hurry(&C));
 	run(2000, true, 0);
 	rx_uo();
-	CHECK(C.pp.state == ONU_O3 && onu_ctl_log_hold(&C));
+	CHECK(C.pp.state == ONU_O3 && onu_ctl_log_hold(&C) && onu_ctl_hurry(&C));
+	run(300, true, 0);
+	CHECK(C.pp.state == ONU_O3 && onu_ctl_log_hold(&C) && !onu_ctl_hurry(&C));
 	rx_assign(ONU_ID, SN);
 	CHECK(C.pp.state == ONU_O4 && onu_ctl_log_hold(&C) && onu_ctl_hurry(&C));
 	rx_ranging(ONU_ID, 12345);

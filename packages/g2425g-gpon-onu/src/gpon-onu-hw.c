@@ -189,7 +189,7 @@
 #define ONU_OPTICS_FAIL_MAX		3
 /* standby_ms unless given, and how soon after O5 an OLT that identifies first deactivates */
 #define ONU_STANDBY_MS			7000
-#define ONU_STANDBY_EARLY_MS		3000
+#define ONU_STANDBY_EARLY_MS		10000
 
 /* --- module parameters (read-only at runtime) --- */
 static bool arm_at_load;
@@ -212,7 +212,7 @@ module_param(dark_tx_uw, uint, 0444);
 MODULE_PARM_DESC(dark_tx_uw, "TX power (uW) above which the laser counts as emitting while it must be dark (default 50)");
 static int standby_ms = -1;
 module_param(standby_ms, int, 0444);
-MODULE_PARM_DESC(standby_ms, "after a Deactivate_ONU-ID in O5 keep the laser path ready (nothing sent) this long for a fast return, 0..10000 ms; 0 = laser off and disarm (default: 7000, on the G-2425G only for a Deactivate within 3 s of O5)");
+MODULE_PARM_DESC(standby_ms, "after a Deactivate_ONU-ID in O5 keep the laser path ready (nothing sent) this long for a fast return, 0..10000 ms; 0 = laser off and disarm (default: 7000, on the G-2425G only for a Deactivate within 10 s of O5)");
 static uint tx_power_max_uw = 5000;
 module_param(tx_power_max_uw, uint, 0444);
 MODULE_PARM_DESC(tx_power_max_uw, "TX power (uW) above which the ONU halts (default 5000, about +7 dBm)");
@@ -2339,8 +2339,8 @@ static void onu_drain_ploam(struct gpon_onu *o)
 }
 
 /*
- * A jiffy is 10 ms. In standby, O3 and O4 the OLT's next message needs its
- * answer sooner (issue #129), so read the FIFO about every 1 ms until the next
+ * A jiffy is 10 ms. In standby and right after it, and in O4, the OLT's next
+ * message needs its answer sooner (issue #129), so read the FIFO about every 1 ms until the next
  * poll. Only the messages: the checks in onu_ctl_tick() count polls.
  */
 static void onu_drain_fast(struct gpon_onu *o)
