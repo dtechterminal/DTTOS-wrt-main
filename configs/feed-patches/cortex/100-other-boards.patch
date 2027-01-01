@@ -1,21 +1,21 @@
 diff --git a/packages/cortex-update/Makefile b/packages/cortex-update/Makefile
-index cf0276a..a3ce37b 100644
+index 4dea97d..1414dc6 100644
 --- a/packages/cortex-update/Makefile
 +++ b/packages/cortex-update/Makefile
-@@ -18,7 +18,7 @@ include $(TOPDIR)/rules.mk
+@@ -22,7 +22,7 @@ include $(TOPDIR)/rules.mk
  
  PKG_NAME:=cortex-update
  PKG_VERSION:=1.0
--PKG_RELEASE:=7
-+PKG_RELEASE:=9
+-PKG_RELEASE:=8
++PKG_RELEASE:=10
  PKG_LICENSE:=GPL-2.0-only
  PKG_MAINTAINER:=Ankur Pandey <ankurpandeyvns@gmail.com>
  
 diff --git a/packages/cortex-update/files/cortex-update.uc b/packages/cortex-update/files/cortex-update.uc
-index 827b061..255dded 100644
+index fe01b07..b380bac 100644
 --- a/packages/cortex-update/files/cortex-update.uc
 +++ b/packages/cortex-update/files/cortex-update.uc
-@@ -237,7 +237,7 @@ function cmd_check(o) {
+@@ -248,7 +248,7 @@ function cmd_check(o) {
  		st.error = null;
  	}
  	else if (h.status == 200) {
@@ -24,7 +24,7 @@ index 827b061..255dded 100644
  
  		if (rel.error) {
  			st.error = rel.error;
-@@ -351,7 +351,7 @@ function cmd_download(o) {
+@@ -362,7 +362,7 @@ function cmd_download(o) {
  	/* state.json names the URLs: only the configured repo's release assets */
  	const s = settings(), repo = s.repo;
  
@@ -34,7 +34,7 @@ index 827b061..255dded 100644
  	    (rel.sig_url != null && !up.release_url_ok(rel.sig_url, repo, rel.tag, up.SIG, !!O['allow-http'])) ||
  	    (rel.installer_url != null && !up.release_url_ok(rel.installer_url, repo, rel.tag, up.INSTALLER, !!O['allow-http'])))
 diff --git a/packages/cortex-update/files/lib/cortex/update.uc b/packages/cortex-update/files/lib/cortex/update.uc
-index 031c00b..bf3c1d7 100644
+index 83bb06d..51e3edc 100644
 --- a/packages/cortex-update/files/lib/cortex/update.uc
 +++ b/packages/cortex-update/files/lib/cortex/update.uc
 @@ -33,6 +33,9 @@ import * as common from 'cortex.common';
@@ -78,7 +78,7 @@ index 031c00b..bf3c1d7 100644
  	if (!out.sums_url)
  		return { error: `release ${out.tag} has no ${SUMS}` };
  
-@@ -419,6 +424,24 @@ export function board(path) {
+@@ -430,6 +435,24 @@ export function board(path) {
  	return trim(fs.readfile(path ?? BOARD_FILE) ?? '') || BOARD;
  }
  
@@ -104,7 +104,7 @@ index 031c00b..bf3c1d7 100644
  export function cron_entry(s, seed, cmd) {
  	s = check_settings(s);
 diff --git a/packages/cortex-update/tests/test.uc b/packages/cortex-update/tests/test.uc
-index 1648974..9a44e7c 100644
+index 4afc9d3..f68c794 100644
 --- a/packages/cortex-update/tests/test.uc
 +++ b/packages/cortex-update/tests/test.uc
 @@ -147,6 +147,17 @@ eq(up.parse_release(sprintf('%J', { ...REL, assets: [ { ...REL.assets[1], browse
@@ -126,15 +126,15 @@ index 1648974..9a44e7c 100644
  eq(up.parse_sums(`${uc(H)} *${up.ASSET}\n`, up.ASSET), H, 'sums binary mode, upper case');
  eq(up.parse_sums(`${H}  other.bin\n`, up.ASSET), null, 'sums missing');
 diff --git a/packages/luci-app-cortex/Makefile b/packages/luci-app-cortex/Makefile
-index da791b0..9adcd16 100644
+index 1298a09..337ef66 100644
 --- a/packages/luci-app-cortex/Makefile
 +++ b/packages/luci-app-cortex/Makefile
 @@ -9,7 +9,7 @@ include $(TOPDIR)/rules.mk
  PKG_NAME:=luci-app-cortex
  LUCI_NAME:=luci-app-cortex
  PKG_VERSION:=1.0.0
--PKG_RELEASE:=50
-+PKG_RELEASE:=54
+-PKG_RELEASE:=51
++PKG_RELEASE:=55
  
  LUCI_TITLE:=Cortex network views
  LUCI_DESCRIPTION:=Dashboard, devices, client list with actions, ports, \
