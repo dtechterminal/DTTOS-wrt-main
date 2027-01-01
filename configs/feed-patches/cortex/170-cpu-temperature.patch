@@ -71,13 +71,13 @@ index 90febdd..fcb68fb 100644
  
  	load() {
  		return Promise.all([ set.useStyles(), set.loadOpt([ 'system', 'luci', 'dropbear' ]), set.timezones(), slot.status(), data.deviceIcons(), upd.status(),
--			null, set.countries(), null, data.info(), data.board(), voice.status(),
-+			null, set.countries(), hw.cpuTemp(), data.info(), data.board(), voice.status(),
+-			null, country.load(), null, data.info(), data.board(), voice.status(),
++			null, country.load(), hw.cpuTemp(), data.info(), data.board(), voice.status(),
  			data.isp({}), report.available(), L.resolveDefault(callMounts(), []), reset.status() ]);
  	},
  
--	render([ , , zones, st, devIcons, us, , cl, , info, board, vs, isp, canReport, mounts, canReset ]) {
-+	render([ , , zones, st, devIcons, us, , cl, temp, info, board, vs, isp, canReport, mounts, canReset ]) {
+-	render([ , , zones, st, devIcons, us, , , , info, board, vs, isp, canReport, mounts, canReset ]) {
++	render([ , , zones, st, devIcons, us, , , temp, info, board, vs, isp, canReport, mounts, canReset ]) {
  		/* System › Firmware moved to Updates; a trial boot or a check keeps it here */
  		if (location.hash == '#firmware' && us && !slot.isOpen(st)) {
  			location.replace(L.url('admin/settings/updates'));

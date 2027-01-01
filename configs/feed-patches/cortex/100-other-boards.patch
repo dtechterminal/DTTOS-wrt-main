@@ -133,8 +133,8 @@ index da791b0..9adcd16 100644
  PKG_NAME:=luci-app-cortex
  LUCI_NAME:=luci-app-cortex
  PKG_VERSION:=1.0.0
--PKG_RELEASE:=49
-+PKG_RELEASE:=53
+-PKG_RELEASE:=50
++PKG_RELEASE:=54
  
  LUCI_TITLE:=Cortex network views
  LUCI_DESCRIPTION:=Dashboard, devices, client list with actions, ports, \
