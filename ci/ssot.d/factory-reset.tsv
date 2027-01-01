@@ -1,0 +1,4 @@
+# topic factory-reset: erasing the settings. /usr/sbin/g2425g-reset is the one way:
+# it looks whether they are really gone, and waits while a restart would start the
+# other firmware.
+(^|[;&|[:space:]/"'])(factoryreset|jffs2reset|jffs2mark)([[:space:]]|$)	g2425g-reset run|button|erase (ubus g2425g.reset run)	configs/files/usr/sbin/g2425g-reset|configs/files/sbin/firstboot	configs/files/*,packages/*	factoryreset -y

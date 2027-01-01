@@ -1,0 +1,5 @@
+#!/bin/sh
+# The settings are new: first installed, or erased. Before the scripts that set
+# g2425g_defaults. For "g2425g-reset check", later in this start.
+[ "$(uci -q get system.@system[0].g2425g_defaults)" = 1 ] || : >/tmp/g2425g-new-settings
+exit 0

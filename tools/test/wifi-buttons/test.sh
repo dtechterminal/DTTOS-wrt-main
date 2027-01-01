@@ -28,7 +28,7 @@ esac
 EOF
 echo '#!/bin/sh
 echo "$*" >>"$LOG"' >"$T/bin/logger"
-for c in wifi reboot factoryreset sync; do
+for c in wifi reboot g2425g-reset sync; do
 	printf '#!/bin/sh\necho "%s $*" >>"$CALLS"\n' $c >"$T/bin/$c"
 done
 cat >"$T/bin/ubus" <<'EOF'
@@ -146,12 +146,13 @@ wifi_allow_wps; eq "no WPS for guests" $? 1
 
 # RESET button
 printf 'x /overlay ubifs\n' >"$T/mounts"; mkdir -p "$T/lib"; : >"$T/lib/functions.sh"; echo 'set_state() { echo "led $1" >>"$CALLS"; }' >"$T/diag.sh"
-sed "s|/proc/mounts|$T/mounts|; s|/lib/functions.sh|$T/lib/functions.sh|; s|/etc/diag.sh|$T/diag.sh|; s|/dev/console|/dev/null|" "$F/etc/rc.button/reset" >"$T/reset"
+sed "s|/proc/mounts|$T/mounts|; s|/lib/functions.sh|$T/lib/functions.sh|; s|/etc/diag.sh|$T/diag.sh|; s|/dev/kmsg|$T/kmsg|; s|/usr/sbin/g2425g-reset|g2425g-reset|" "$F/etc/rc.button/reset" >"$T/reset"
 rst() { : >"$CALLS"; ACTION=$1 SEEN=${2:-} sh "$T/reset"; r=$?; /bin/sleep 0.2; return $r; }
 rst pressed; eq "reset: asks for the 5 second mark" $? 5
 rst timeout 5; eq "reset: LED at 5 seconds" "$(cat "$CALLS")" "led failsafe"
-for n in 0 1 4; do rst released $n; eq "reset after $n s: restart only" "$(has '^reboot' "$CALLS")-$(has factoryreset "$CALLS")" 1-0; done
-rst released 5; eq "reset after 5 s: erase, then restart" "$(tr '\n' ,  <"$CALLS")" "factoryreset -y,reboot ,"
+for n in 0 1 4; do rst released $n; eq "reset after $n s: restart only" "$(has '^reboot' "$CALLS")-$(has g2425g-reset "$CALLS")" 1-0; done
+eq "  and the log says how long it was held" "$(cat "$T/kmsg")" "reset button: held for 4 s, restarting only (5 s erase the settings)"
+rst released 5; eq "reset after 5 s: the factory reset (tools/test/factory-reset)" "$(tr '\n' ,  <"$CALLS")" "g2425g-reset button,"
 : >"$T/mounts"; rst released 9; eq "reset without an overlay erases nothing" "$(cat "$CALLS")" ""
 
 echo "$PASS passed, $FAIL failed"

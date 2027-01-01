@@ -1,0 +1,15 @@
+{
+	"g2425g-reset": {
+		"description": "Erase all settings of this router and restart it",
+		"read": {
+			"ubus": {
+				"g2425g.reset": [ "status" ]
+			}
+		},
+		"write": {
+			"ubus": {
+				"g2425g.reset": [ "run" ]
+			}
+		}
+	}
+}
