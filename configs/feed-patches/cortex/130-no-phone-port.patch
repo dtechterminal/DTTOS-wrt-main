@@ -8,6 +8,6 @@ diff --git a/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/s
 -			when: () => !!this.vs,
 +			/* not on a router without a phone port */
 +			when: () => !!this.vs && this.vs.phone_port !== false,
- 			/* the router's default region (status catalog.tone_default; TONE_OLD
- 			   on a router that does not send it) */
- 			defaults: () => ({ service: c.phone, region: c.region || regionOf(this.val('region')?.country || c.country, voice.regions(this.vs)) ||
+ 			defaults: () => ({ service: c.phone, region: tones.start(this.vs, this.val('region')?.country).val }),
+ 			build: (f, d) => {
+ 				if (missing.length)
