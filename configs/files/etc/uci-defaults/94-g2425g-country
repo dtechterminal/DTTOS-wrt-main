@@ -1,31 +1,45 @@
 #!/bin/sh
-# Keep every radio's regulatory country in sync with the one country the user
-# picks at setup. That country is the single source of truth: g2425g.voice
-# COUNTRY_UCI (packages/g2425g-voice voice.uc), mirrored for shell as
-# COUNTRY_UCI in /usr/share/g2425g-voice/paths.sh. The radios' wireless.*.country
-# and the phone tone region are copies applied from it; the web UI writes
-# them when you finish setup, and this re-applies the radio copy on each image
-# (a sysupgrade that regenerates /etc/config/wireless would otherwise drop it,
-# leaving the 5 GHz radio at the world domain's ~3 dBm).
+# The router's country, kept over upgrades, on every router. Its one home is
+# cortex.setup.country: every page of the web UI that offers it writes it there
+# and to each radio (cortex/country.js), and the phone's tones follow it
+# (g2425g.voice, COUNTRY_UCI). This puts it back on radios that lost it, for
+# example when an upgrade makes a new /etc/config/wireless. Without a country
+# 5 GHz stays off or at the world domain's few dBm.
 #
-# uci-defaults run in /etc/init.d/boot, before the radios come up, so a commit
-# here is in force when WiFi starts; no wifi reload is needed. Idempotent, and
-# a no-op when the country is unset or already on every radio. Runs again on
-# the first boot of each image (uci-defaults are re-shipped by every image).
-. /usr/share/g2425g-voice/paths.sh 2>/dev/null || exit 0
+# The other way round: LuCI's own wireless page, and Settings > System until
+# 2027-01, change the radios only. So when all radios agree on a country that
+# is not the image's own (/etc/board.json), that is somebody's newer choice,
+# and the home is changed instead. 00 (world) and no country are no choice.
+# A country that is the image's own cannot be told from a choice.
+#
+# Runs at the first start of every image, before the radios come up.
+home=cortex.setup.country
 
-cc=$(uci -q get "$COUNTRY_UCI") || exit 0
-case "$cc" in
-[A-Za-z][A-Za-z]) ;;
-*) exit 0 ;;
+code() { printf '%s' "$1" | tr 'a-z' 'A-Z' | grep -x '[A-Z][A-Z]'; }
+
+want=$(code "$(uci -q get "$home")")
+image=$(code "$(jsonfilter -i /etc/board.json -e '@.wlan.defaults.country' 2>/dev/null)")
+radios=$(uci -q show wireless 2>/dev/null | sed -n 's/^wireless\.\([^.=]*\)=wifi-device$/\1/p')
+[ -n "$radios" ] || exit 0
+
+all=$(for r in $radios; do code "$(uci -q get "wireless.$r.country")" || echo none; done | sort -u)
+case $all in
+"$want" | "$image") ;;
+[A-Z][A-Z])
+	[ -e /etc/config/cortex ] || touch /etc/config/cortex
+	[ -n "$(uci -q get "${home%.*}")" ] || uci set "${home%.*}=setup"
+	uci set "$home=$all"
+	uci commit cortex
+	exit 0
+	;;
 esac
-cc=$(printf '%s' "$cc" | tr 'a-z' 'A-Z')
+[ -n "$want" ] || exit 0
 
-changed=0
-for dev in $(uci -q show wireless 2>/dev/null | sed -n 's/^wireless\.\([^.=]*\)=wifi-device$/\1/p'); do
-	[ "$(uci -q get wireless."$dev".country)" = "$cc" ] && continue
-	uci set wireless."$dev".country="$cc"
+changed=
+for r in $radios; do
+	[ "$(uci -q get "wireless.$r.country")" = "$want" ] && continue
+	uci set "wireless.$r.country=$want"
 	changed=1
 done
-[ "$changed" = 1 ] && uci commit wireless
+[ -z "$changed" ] || uci commit wireless
 exit 0

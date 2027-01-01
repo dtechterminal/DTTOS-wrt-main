@@ -245,6 +245,7 @@ for (let dm in [ 'igd', 'device' ]) {
 	ok(set(P.codec, 'G.722,G.711ALaw') == null && join(',', st.db.accounts.sip0.codec) == 'g722,alaw', `${dm}: codecs`);
 	ok(set(P.codec, 'G.723') == '9007', `${dm}: unknown codec`);
 	ok(set(P.region, 'GB') == null && st.db.main.region == 'uk', `${dm}: region`);
+	ok(st.db.main.region_own == '1', `${dm}: a region the provider sets does not follow the country`);
 	ok(set(P.region, 'XX') == '9007', `${dm}: bad region`);
 	ok(get(P.status).values[0][1] == 'Up', `${dm}: status from registration`);
 

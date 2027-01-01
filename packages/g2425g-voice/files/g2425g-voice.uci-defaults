@@ -12,5 +12,12 @@ for s in $(uci -q show g2425g-voice | sed -n 's/^g2425g-voice\.\([a-z0-9_]*\)=ac
 		;;
 	esac
 done
+# The tone region follows the router's country. Setup used to store it: one
+# that is the country's own, and was not picked on purpose (region_own), goes.
+. /usr/share/g2425g-voice/paths.sh
+own="$(ucode -e 'import { region_from_iso } from "g2425g.voice"; print(region_from_iso(ARGV[0]) ?? "");' "$(uci -q get "$COUNTRY_UCI")")"
+if [ -n "$own" ] && [ "$(uci -q get g2425g-voice.main.region)" = "$own" ] && [ -z "$(uci -q get g2425g-voice.main.region_own)" ]; then
+	uci -q delete g2425g-voice.main.region
+fi
 uci -q commit g2425g-voice
 exit 0

@@ -234,11 +234,13 @@ function status() {
 	out.voice.installed = c.load(VCONF) ? true : false;
 
 	if (out.voice.installed) {
-		let m = voice.validate_main(c.get_all(VCONF, 'main') ?? {}).value;
+		let m = voice.validate_main(c.get_all(VCONF, 'main') ?? {}, c.get(...split(voice.COUNTRY_UCI, '.'))).value;
 
 		out.voice.enabled = m.enabled == '1';
 		out.voice.config_source = m.config_source;
+		/* in force, and the one that is set ('': it follows the country) */
 		out.voice.region = m.region;
+		out.voice.region_set = c.get(VCONF, 'main', 'region') ?? '';
 		out.voice.sip_port = m.sip_port;
 		out.voice.rtp_start = m.rtp_start;
 		out.voice.rtp_end = m.rtp_end;
@@ -970,6 +972,12 @@ function set_voice(req) {
 
 	for (let k, val in values)
 		values[k] = v.value[k];
+	/* '': follow the router's country. Else it was picked on purpose: the
+	 * uci-defaults leave it alone */
+	if (a.region != null) {
+		values.region = lc(to_str(a.region));
+		values.region_own = values.region != '' ? '1' : '';
+	}
 
 	return run_calls(req, [ ...section_calls(VCONF, 'main', 'voice', c.get(VCONF, 'main') != null, values), ...commit_calls(req, VCONF) ]);
 }

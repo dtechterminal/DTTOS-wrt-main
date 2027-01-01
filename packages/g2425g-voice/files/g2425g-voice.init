@@ -296,6 +296,8 @@ service_triggers() {
 	local lan wan
 
 	procd_add_reload_trigger g2425g-voice
+	# the router's country, which the tone region follows (COUNTRY_UCI)
+	procd_add_reload_trigger "${COUNTRY_UCI%%.*}"
 	# IMS handoff: a g2425g-ims change re-renders the config (a generator
 	# reload; the FXS stack and the PPE are never reloaded for it)
 	procd_add_reload_trigger g2425g-ims

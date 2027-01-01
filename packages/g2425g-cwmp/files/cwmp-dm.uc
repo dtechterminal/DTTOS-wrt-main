@@ -181,6 +181,7 @@ const store = {
 		dirty.voice = true;
 	},
 	voice_main: () => sect(VCONF, 'main') ?? {},
+	country: () => uci.get(...split(voice.COUNTRY_UCI, '.')),
 	set_voice_main: function(field, value) {
 		if (uci.get(VCONF, 'main') == null)
 			uci.set(VCONF, 'main', 'voice');
