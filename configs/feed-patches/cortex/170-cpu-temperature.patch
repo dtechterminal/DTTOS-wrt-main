@@ -56,7 +56,7 @@ index 18ae0c1..39352c8 100644
  	 * Wi-Fi throughput per SSID interface (collectd interface plugin, in RAM),
  	 * shown only for interfaces with recorded data; kept across refreshes.
 diff --git a/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/set/management.js b/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/set/management.js
-index da4e32b..466772e 100644
+index 90febdd..fcb68fb 100644
 --- a/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/set/management.js
 +++ b/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/set/management.js
 @@ -10,6 +10,7 @@
@@ -66,22 +66,22 @@ index da4e32b..466772e 100644
 +'require cortex.hw as hw';
  'require cortex.voice as voice';
  'require cortex.report as report';
- 'require cortex.ui as cui';
-@@ -42,11 +43,11 @@ return view.extend({
+ 'require cortex.reset as reset';
+@@ -44,11 +45,11 @@ return view.extend({
  
  	load() {
  		return Promise.all([ set.useStyles(), set.loadOpt([ 'system', 'luci', 'dropbear' ]), set.timezones(), slot.status(), data.deviceIcons(), upd.status(),
 -			null, set.countries(), null, data.info(), data.board(), voice.status(),
 +			null, set.countries(), hw.cpuTemp(), data.info(), data.board(), voice.status(),
- 			data.isp({}), report.available(), L.resolveDefault(callMounts(), []) ]);
+ 			data.isp({}), report.available(), L.resolveDefault(callMounts(), []), reset.status() ]);
  	},
  
--	render([ , , zones, st, devIcons, us, , cl, , info, board, vs, isp, canReport, mounts ]) {
-+	render([ , , zones, st, devIcons, us, , cl, temp, info, board, vs, isp, canReport, mounts ]) {
+-	render([ , , zones, st, devIcons, us, , cl, , info, board, vs, isp, canReport, mounts, canReset ]) {
++	render([ , , zones, st, devIcons, us, , cl, temp, info, board, vs, isp, canReport, mounts, canReset ]) {
  		/* System › Firmware moved to Updates; a trial boot or a check keeps it here */
  		if (location.hash == '#firmware' && us && !slot.isOpen(st)) {
  			location.replace(L.url('admin/settings/updates'));
-@@ -59,6 +60,7 @@ return view.extend({
+@@ -62,6 +63,7 @@ return view.extend({
  		this.ispOn = isp?.enabled !== false;
  		this.slot = st;
  		this.info = info || {};
@@ -89,7 +89,7 @@ index da4e32b..466772e 100644
  		this.apps = appRoom(mounts);
  		this.board = board || {};
  		this.voice = vs;
-@@ -144,6 +146,9 @@ return view.extend({
+@@ -147,6 +149,9 @@ return view.extend({
  		if (this.apps)
  			store(_('Storage for Apps'), this.apps.size, this.apps.avail ?? this.apps.free);
  
