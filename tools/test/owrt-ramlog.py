@@ -10,7 +10,7 @@ usage: owrt-ramlog.py <System.map of the image that ran> <out.txt>
 env:   NOKIA_HOST (default 192.168.1.254), NOKIA_USER, NOKIA_PASS
 """
 import os, struct, sys
-import paramiko
+from nokia import connect
 
 PAGE = 4096
 INFO_SZ, DESC_SZ = 88, 12  # struct printk_info / prb_desc on 32-bit, 6.18
@@ -21,14 +21,6 @@ def syms(path):
         a, _, n = line.split()
         s[n] = int(a, 16)
     return s
-
-def connect():
-    t = paramiko.Transport((os.environ.get("NOKIA_HOST", "192.168.1.254"), 22))
-    so = t.get_security_options()
-    so.kex = tuple(so.kex) + ("diffie-hellman-group1-sha1",)
-    so.key_types = tuple(so.key_types) + ("ssh-rsa",)
-    t.connect(username=os.environ["NOKIA_USER"], password=os.environ["NOKIA_PASS"])
-    return t
 
 def read_phys(t, phys, size):
     first = phys // PAGE

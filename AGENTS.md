@@ -58,6 +58,7 @@ there. Do not type it out a second time.
 | Factory reset: what is erased, when it must wait, the address, DHCP and WiFi afterwards, and the check at the next start | `configs/files/usr/sbin/g2425g-reset` (the address itself: `CONFIG_TARGET_PREINIT_IP`) | `rc.button/reset`, `/sbin/firstboot` (LuCI's page, TR-069) and ubus `g2425g.reset` run it. The web UI asks `g2425g.reset status`. Test: `tools/test/factory-reset`. Guard: `ci/ssot.d/factory-reset.tsv` |
 | Release: repo slug, tag format, asset names, notes heading, tools list | `ci/build.sh` and `voice-addon.sh` (on the router: `cortex-update.settings.repo`) | checked by `ci/ssot.d/release.*` and `ci/build.sh lint` |
 | SSH key exchange the image's dropbear must offer (post-quantum ML-KEM768 and sntrup761 hybrids, Curve25519 and DH group14 fallbacks) | `ci/build.sh` `SSH_KEX` | `configs/g2425g-test.diffconfig` selects each `CONFIG_DROPBEAR_*` symbol. `ci/build.sh` checks it in lint (diffconfig), prepare (`.config` after defconfig) and the image check (strings of the built `/usr/sbin/dropbear`). Guard: `ci/ssot.d/ssh.tsv` |
+| Host tools of the tests (ucode, fwtool, OpenSSL versions) | OpenWrt's own Makefiles at `ci/build.sh` `OPENWRT_BASE` | `.github/actions/host-tools` reads and builds them, for the CI here and in luci-cortex |
 | Release signature: format v1 header, size limit, algorithms (Ed25519 + ML-DSA-65), owner key directory, the luci-cortex keys path, the OpenSSL 3.5 container | `tools/release/lib.sh` (asset name `SIG_ASSET` in `ci/build.sh`) | `tools/release/*.sh` source it; `ci/build.sh lint` checks it against luci-cortex `update.uc` and `cortex-sigverify.c`; guarded by `ci/ssot.d/release.*` |
 
 The guard rules are the complete index: about 100 rules in `ci/ssot.d/*.tsv`.
@@ -82,7 +83,7 @@ constant.
   1. the pattern (ERE)
   2. where the fact lives
   3. the files allowed to hold it (path suffixes, `|` or `,`)
-  4. an optional scope (path globs)
+  4. an optional scope (path globs, `,` or `|`)
   5. an optional sample copy
 
   An empty column followed by a filled one is written `-`.
@@ -93,6 +94,11 @@ constant.
   exits non-zero on drift.
 - Run `sh ci/ssot.sh` before every commit. CI runs it on every push and
   pull request (`.github/workflows/test.yml`) and before release builds.
+- It is the guard of every DTTOS repository: `sh ci/ssot.sh <checkout>` looks
+  at another one. A child is checked with the rules every child shares
+  (`ci/ssot.d/child`) and its own `ci/ssot.d`. Its CI runs them from `main`
+  here (`.github/actions/child-test`), so a change to them or to `ci/ssot.sh`
+  reaches every router: run it on each child's checkout first.
 
 ### Copies that are still duplicated on purpose
 
