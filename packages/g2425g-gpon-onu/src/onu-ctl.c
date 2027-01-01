@@ -18,6 +18,7 @@
 #define ONU_STANDBY_MAX			3
 #define ONU_STANDBY_GOOD_MS		60000
 #define ONU_LOG_HOLD_O5_MS		3000
+#define ONU_HURRY_O3_MS			200
 
 #define ctl_eventf(c, crit, ...) do {						\
 	onu_snprintf((c)->last_event, sizeof((c)->last_event), __VA_ARGS__);	\
@@ -999,8 +1000,11 @@ void onu_ctl_tick(struct onu_ctl *c, const struct onu_readings *r)
 /* The OLT's next message takes the ONU a step further: do not keep it waiting. */
 bool onu_ctl_hurry(const struct onu_ctl *c)
 {
-	return !c->halted &&
-	       (c->standby || c->pp.state == ONU_O3 || c->pp.state == ONU_O4);
+	if (c->halted)
+		return false;
+	if (c->pp.state == ONU_O3)	/* the OLT knows us only after standby */
+		return c->now - c->to1_start < ONU_HURRY_O3_MS;
+	return c->standby || c->pp.state == ONU_O4;
 }
 
 /*
@@ -1012,7 +1016,7 @@ bool onu_ctl_log_hold(const struct onu_ctl *c)
 {
 	if (c->halted)
 		return false;
-	if (onu_ctl_hurry(c))
+	if (c->standby || c->pp.state == ONU_O3 || c->pp.state == ONU_O4)
 		return true;
 	return c->pp.state == ONU_O5 && c->now - c->o5_at < ONU_LOG_HOLD_O5_MS;
 }

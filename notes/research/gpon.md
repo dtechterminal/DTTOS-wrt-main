@@ -1300,10 +1300,13 @@ prints one per poll when `onu_ctl_log_hold()` allows it: not in O3, O4 or standb
 3 s of O5. A line printed late ends in `[at <dmesg time>]`, the time it was written. No register value,
 state or laser check changed. A crash loses the lines still in the queue.
 
-The poll itself also came only every 10-20 ms (HZ is 100). In standby, O3 and O4 it now reads the
-PLOAM FIFO about every 1 ms (`onu_drain_fast()`); the checks still run once per poll.
+The poll itself also came only every 10-20 ms (HZ is 100). In standby, the first 200 ms of O3
+and O4 it now reads the PLOAM FIFO about every 1 ms (`onu_drain_fast()`); the checks still run once per poll.
 
 One affected unit's log (7 of 7 quick returns failed, `test-fibre-1`): O4 was logged 12 ms after the
 standby line, and the Deactivate 46-66 ms after that. The slow path took 84-104 ms from O4 to O5 there.
 
-Suspected, not proven to be the cause. Untested on a router.
+Result on that unit (`test-fibre-2`, 6 restarts of the fibre service): every quick return in the log
+reached O5, 32-36 ms after the ONU-ID, and 4 of 6 restarts had just the one Deactivate this OLT always
+sends. In one restart that Deactivate came 3.9 s after O5 instead of 0.8 s, so the 3 s limit of
+`standby_early_ms` sent it the slow way. The limit is 10 s now.
