@@ -1,0 +1,7 @@
+# The rules every router's child repository shares. ci/ssot.sh TREE uses them
+# when TREE has a parent.lock; what is true of one router only goes into that
+# child's own ci/ssot.d. Each child's CI runs them from main here
+# (.github/actions/child-test), so a change is for every router at once.
+#
+# build.sh.txt: the part of build.sh that is the same in every child
+# (child.sh compares it)

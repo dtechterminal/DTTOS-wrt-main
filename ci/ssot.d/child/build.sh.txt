@@ -1,0 +1,13 @@
+set -euo pipefail
+cd "$(dirname "$0")"
+TOP=$PWD
+pin=$(grep -Eo '^[0-9a-f]{40}$' parent.lock)
+if [ -z "${PARENT_DIR:-}" ]; then
+	PARENT_DIR=$TOP/parent
+	[ -d "$PARENT_DIR/.git" ] || git clone "${PARENT_URL:-https://github.com/dtechterminal/DTTOS-wrt-main.git}" "$PARENT_DIR"
+	git -C "$PARENT_DIR" cat-file -e "$pin^{commit}" 2>/dev/null || git -C "$PARENT_DIR" fetch origin
+	git -C "$PARENT_DIR" checkout -q --detach "$pin"
+elif [ "$(git -C "$PARENT_DIR" rev-parse HEAD)" != "$pin" ]; then
+	echo "note: $PARENT_DIR is not at parent.lock ($pin)" >&2
+fi
+export DEVICE_DIR=$TOP/device OPENWRT_DIR=${OPENWRT_DIR:-$TOP/openwrt} DIST=${DIST:-$TOP/dist}

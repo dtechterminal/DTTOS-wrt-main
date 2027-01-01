@@ -1,0 +1,3 @@
+# What a release is built from: parent.lock names the parent commit, and that
+# commit the rest. A commit id typed out in a text is old after the next bump.
+(^|[^0-9a-f])[0-9a-f]{40}([^0-9a-f]|$)	the source commits: parent.lock, and at that commit ci/build.sh OPENWRT_BASE and configs/feeds.conf	-	README.md,device/release.md	- [OpenWrt](https://github.com/openwrt/openwrt) at `0123456789abcdef0123456789abcdef01234567`,
