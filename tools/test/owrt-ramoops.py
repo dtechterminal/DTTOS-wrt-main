@@ -15,19 +15,11 @@ usage: owrt-ramoops.py <out-dir>
 env:   NOKIA_HOST (default 192.168.1.254), NOKIA_USER, NOKIA_PASS
 """
 import os, struct, sys
-import paramiko
+from nokia import connect
 
 BASE, SIZE = 0x0ff00000, 0x100000
 SIG = 0x43474244  # "DBGC", struct persistent_ram_buffer
 HERE = os.path.dirname(os.path.abspath(__file__))
-
-def connect():
-    t = paramiko.Transport((os.environ.get("NOKIA_HOST", "192.168.1.254"), 22))
-    so = t.get_security_options()
-    so.kex = tuple(so.kex) + ("diffie-hellman-group1-sha1",)
-    so.key_types = tuple(so.key_types) + ("ssh-rsa",)
-    t.connect(username=os.environ["NOKIA_USER"], password=os.environ["NOKIA_PASS"])
-    return t
 
 def run(t, cmd, data=None):
     ch = t.open_session()

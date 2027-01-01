@@ -9,9 +9,9 @@ with only what is different on it.
 | Router | Repository | State |
 |---|---|---|
 | Nokia G-2425G | [g2425g-openwrt](https://github.com/dtechterminal/g2425g-openwrt) | released |
-| DASAN H660GM-A | dttos-h660gm-a (private) | builds from here; not tested on a router |
-| Richerlink RH821GWV-DG (Hathway) | [dttos-rh821gwv-dg](https://github.com/dtechterminal/dttos-rh821gwv-dg) | runs on one router, fibre included; nothing released yet |
-| GX Group MT41P (Airoha EN7523) | [dttos-mt41p](https://github.com/dtechterminal/dttos-mt41p) | runs on one router, without fibre and phone; experimental |
+| DASAN H660GM-A | [dttos-h660gm-a](https://github.com/dtechterminal/dttos-h660gm-a) | released, without fibre and phone |
+| Richerlink RH821GWV-DG (Hathway) | [dttos-rh821gwv-dg](https://github.com/dtechterminal/dttos-rh821gwv-dg) | released; runs on one router, fibre included; experimental |
+| GX Group MT41P (Airoha EN7523) | [dttos-mt41p](https://github.com/dtechterminal/dttos-mt41p) | released; runs on one router, without fibre and phone; experimental |
 
 **No firmware is published here.** Get it from your router's repository.
 
