@@ -15,6 +15,7 @@
 # GitHub's ubuntu-24.04 runners have OpenSSL 3.0, so test.yml also runs
 # this in an Alpine container (lib.sh OPENSSL_IMAGE). BUSYBOX=path also
 # runs verify.sh with busybox applets only (as in that container).
+. "$(dirname "$0")/../apart.sh"
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 TOP=$(cd "$HERE/../../.." && pwd)

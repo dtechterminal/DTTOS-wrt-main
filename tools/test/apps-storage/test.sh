@@ -6,6 +6,7 @@
 #   tools/test/apps-storage/test.sh
 #
 # With BUSYBOX=/path/to/busybox the script runs in its ash with its applets.
+. "$(dirname "$0")/../apart.sh"
 set -u
 export LC_ALL=C	# the order of sort, as on the router
 HERE=$(cd "$(dirname "$0")" && pwd)

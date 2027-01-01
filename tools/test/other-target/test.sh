@@ -3,6 +3,7 @@
 # the OpenWrt target, the image files and its own image check, and its
 # diffconfig wins over the shared one. The other routers get what they always
 # got. Uses the real functions on made-up files; no build, no network.
+. "$(dirname "$0")/../apart.sh"
 set -eu
 export LC_ALL=C
 TOP=$(cd "$(dirname "$0")/../../.." && pwd)

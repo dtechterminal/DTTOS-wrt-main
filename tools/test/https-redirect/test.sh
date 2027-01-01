@@ -9,6 +9,7 @@
 # Also checks the reason the redirect is safe for slot-B trial boots: none
 # of the files that decide or read "boot healthy" fetches the web interface,
 # so a 307 on :80 cannot make a good boot look bad.
+. "$(dirname "$0")/../apart.sh"
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 TOP=$(cd "$HERE/../../.." && pwd)

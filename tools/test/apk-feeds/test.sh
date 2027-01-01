@@ -4,6 +4,7 @@
 # package feeds stay, and a second run changes nothing. The script runs
 # against a scratch root (IPKG_INSTROOT), never a router.
 #   tools/test/apk-feeds/test.sh
+. "$(dirname "$0")/../apart.sh"
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 TOP=$(cd "$HERE/../../.." && pwd)

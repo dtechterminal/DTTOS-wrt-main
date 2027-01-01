@@ -509,5 +509,11 @@ else
 	echo "skip check-stage fixtures (mksquashfs/unsquashfs not installed)"
 fi
 
+# a test that is stopped halfway must not reach this computer's reboot
+for f in "$TOP"/tools/test/*/test.sh "$TOP"/tools/test/*/offline.sh "$TOP"/packages/*/tests/run.sh "$TOP"/tools/flash/test*.sh "$TOP"/installer/test.sh; do
+	grep -qE '^\s*\. "\$\(dirname "\$0"\)/[./a-z]*apart\.sh"$' "$f" || echo "${f#"$TOP"/}"
+done >"$tmp/out"
+if [ -s "$tmp/out" ]; then bad "tests that do not start with tools/test/apart.sh"; else ok "every test starts with tools/test/apart.sh"; fi
+
 echo "$pass passed, $fail failed"
 [ "$fail" = 0 ]

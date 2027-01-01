@@ -1,6 +1,7 @@
 #!/bin/sh
 # Host test of ci/children.sh: the child list, "does this change the
 # firmware" and the next release tag.
+. "$(dirname "$0")/../apart.sh"
 set -eu
 TOP=$(cd "$(dirname "$0")/../../.." && pwd)
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT

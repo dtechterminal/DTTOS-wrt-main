@@ -18,6 +18,7 @@
 #
 # Each comparison is skipped when its base is not in the local clone (CI
 # checks out one commit); be67.py always runs.
+. "$(dirname "$0")/../apart.sh"
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 TOP=$(cd "$HERE/../../.." && pwd)

@@ -1,6 +1,7 @@
 #!/bin/sh
 # Host tests for g2425g-cwmp (policy matrix and data model). Needs the
 # OpenWrt tree's host ucode (openwrt/staging_dir/hostpkg).
+. "$(dirname "$0")/../../../tools/test/apart.sh"
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../../.." && pwd)

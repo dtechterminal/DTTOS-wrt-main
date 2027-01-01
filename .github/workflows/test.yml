@@ -48,7 +48,7 @@ jobs:
       - name: Release signature tools (OpenSSL 3.5 container)
         run: |
           img=$(. tools/release/lib.sh && echo "$OPENSSL_IMAGE")
-          docker run --rm -v "$PWD:/w:ro" "$img" sh -c '
+          docker run --rm -e GITHUB_ACTIONS -v "$PWD:/w:ro" "$img" sh -c '
             apk add -q --no-cache openssl bash git coreutils >/dev/null &&
             cd /w && TMPDIR=/tmp BUSYBOX=/bin/busybox sh tools/test/release-sign/test.sh'
 

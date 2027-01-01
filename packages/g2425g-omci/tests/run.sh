@@ -9,6 +9,7 @@
 #   4. the UCI apply script against the g2425g-cwmp planner, and the
 #      voice-VLAN uci-defaults against a fake uci (host ucode of the
 #      OpenWrt tree, openwrt/staging_dir/hostpkg)
+. "$(dirname "$0")/../../../tools/test/apart.sh"
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 pkg=$(cd "$here/.." && pwd)

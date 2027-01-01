@@ -6,6 +6,7 @@
 #   tools/test/kept-logs/test.sh
 #
 # With BUSYBOX=/path/to/busybox the script runs in its ash with its applets.
+. "$(dirname "$0")/../apart.sh"
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 TOP=$(cd "$HERE/../../.." && pwd)

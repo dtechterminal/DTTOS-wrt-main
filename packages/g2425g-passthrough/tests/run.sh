@@ -6,6 +6,7 @@
 #   bench.sh              the real command in network namespaces (skipped
 #                         where unprivileged ones are not allowed)
 #   pd*.sh                the IPv6 prefix server's
+. "$(dirname "$0")/../../../tools/test/apart.sh"
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../../.." && pwd)

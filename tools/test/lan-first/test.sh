@@ -5,6 +5,7 @@
 # computer's network is touched. Skipped where namespaces are not allowed.
 #   tools/test/lan-first/test.sh
 # jsonfilter is a stand-in (python3) for the few forms the script uses.
+. "$(dirname "$0")/../apart.sh"
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 TOP=$(cd "$HERE/../../.." && pwd)
