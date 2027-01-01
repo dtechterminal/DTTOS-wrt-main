@@ -1118,6 +1118,54 @@ static void test_ani_only_vlan(struct omci_ctx *ctx)
 	}
 }
 
+/*
+ * g2425g-openwrt#191, a second Airtel line: no rule names a VLAN, the default
+ * rules pass everything, and VLANs 100 and 660 each have a GEM port whose VLAN
+ * filter lists them. The default rule has the first port; the other VLAN needs
+ * a rule for its own.
+ */
+static void test_ani_vlan_transparent(struct omci_ctx *ctx)
+{
+	static const char r100[] = "{\"router_vid\":100,\"double_tagged\":false,\"action\":\"transparent\",\"network_vid\":100,"
+		"\"pcp\":\"copy\",\"gem_by_pcp\":[185,185,185,185,185,185,185,185]}";
+	static const char r660[] = "{\"router_vid\":660,\"double_tagged\":false,\"action\":\"transparent\",\"network_vid\":660,"
+		"\"pcp\":\"copy\",\"gem_by_pcp\":[186,186,186,186,186,186,186,186]}";
+	static const char any[] = "{\"router_vid\":\"any\",\"double_tagged\":false,\"action\":\"transparent\",\"network_vid\":4096,"
+		"\"pcp\":\"copy\",\"gem_by_pcp\":[%d,%d,%d,%d,%d,%d,%d,%d]}";
+	uint8_t rule[16];
+	char want[256], *json;
+
+	for (int k = 0; k < 4; k++) {
+		/* 0: as reported, 1: the voice port first, 2: another forward
+		 * operation on it, 3: voice port on a bridge of its own */
+		int g = k == 1 ? 186 : 185;
+
+		setup(ctx, 1);
+		req(ctx, MT_SET, true, 262, 0x8001, (uint8_t[]){ 0x80, 0, 0x02, 0x06 }, 4);
+		req(ctx, MT_CREATE, true, 45, 1, (uint8_t[]){ 0, 0, 0, 0x80, 0, 0x14, 0, 2, 0, 0x0f }, 10);
+		req(ctx, MT_CREATE, true, 45, 2, (uint8_t[]){ 0, 0, 0, 0x80, 0, 0x14, 0, 2, 0, 0x0f }, 10);
+		req(ctx, MT_CREATE, true, 47, 0x0101, (uint8_t[]){ 0, 1, 1, 1, 1, 1, 0, 0, 0, 1 }, 10);
+		req(ctx, MT_CREATE, true, 171, 0x0101, (uint8_t[]){ 2, 1, 1 }, 3);
+		ev_rule(rule, 15, 4096, 15, 4096, 0, 15, 0, 15, 0, 0);
+		set_rule_on(ctx, 0x0101, rule);
+		ev_rule(rule, 15, 4096, 14, 4096, 0, 15, 0, 15, 0, 0);
+		set_rule_on(ctx, 0x0101, rule);
+		if (k == 1)
+			ani_port(ctx, 1, 3, 186, 660, 0x10);
+		ani_port(ctx, 1, 2, 185, 100, 0x10);
+		if (k != 1)
+			ani_port(ctx, k == 3 ? 2 : 1, 3, 186, 660, k == 2 ? 0x05 : 0x10);
+		json = dp_text(ctx);
+		snprintf(want, sizeof(want), any, g, g, g, g, g, g, g, g);
+		OK(strstr(json, want) != NULL, "#191: the default rule keeps the first GEM port (case %d)", k);
+		OK((strstr(json, r660) != NULL) == (k == 0 || k == 3), "#191: VLAN 660 past a default pass rule (case %d)", k);
+		OK((strstr(json, r100) != NULL) == (k == 1), "#191: VLAN 100 past a default pass rule (case %d)", k);
+		OK(strstr(json, "{\"name\":\"internet\",\"vid\":null,\"device\":\"pon0\"") != NULL,
+		   "#191: these VLANs don't decide the Internet connection (case %d)", k);
+		free(json);
+	}
+}
+
 /* system() is wrapped; the identity test needs a real mkdir -p */
 int __real_system(const char *c);
 int __real_system_helper(const char *c)
@@ -1273,6 +1321,7 @@ int main(int argc, char **argv)
 	test_provisioning(&ctx, tmp);
 	test_veip_service(&ctx);
 	test_ani_only_vlan(&ctx);
+	test_ani_vlan_transparent(&ctx);
 	omci_free(&ctx);
 	test_rh821gwv_mib();
 	test_identity(&ctx, tmp);
