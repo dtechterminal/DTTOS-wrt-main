@@ -1,10 +1,14 @@
 #!/bin/sh
 # The RESET button: under 5 seconds restarts the router, 5 seconds or more
-# erases all settings. The power LED blinks from 5 seconds on. OpenWrt's own
-# script does nothing between 1 and 5 seconds.
+# erases all settings (/usr/sbin/g2425g-reset). The power LED blinks from 5
+# seconds on. OpenWrt's own script does nothing between 1 and 5 seconds.
 . /lib/functions.sh
 
 OVERLAY="$(grep ' /overlay ' /proc/mounts)"
+
+# into the kernel's log: the next start still has it, and can tell a press that
+# was too short from a reset that did not work
+say() { echo "reset button: $*" > /dev/kmsg; }
 
 case "$ACTION" in
 pressed)
@@ -17,12 +21,14 @@ timeout)
 	;;
 released)
 	if [ "${SEEN:-0}" -lt 5 ]; then
-		echo "REBOOT" > /dev/console
+		say "held for ${SEEN:-0} s, restarting only (5 s erase the settings)"
 		sync
 		reboot
 	elif [ -n "$OVERLAY" ]; then
-		echo "FACTORY RESET" > /dev/console
-		factoryreset -y && reboot &
+		say "held for $SEEN s, erasing the settings"
+		/usr/sbin/g2425g-reset button &
+	else
+		say "held for $SEEN s, but no settings are in use"
 	fi
 	;;
 esac

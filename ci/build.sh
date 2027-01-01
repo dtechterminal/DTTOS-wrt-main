@@ -525,7 +525,7 @@ check_rootfs() {
 	tmp=$(mktemp -d)
 	tar -xOf "$sup" "sysupgrade-$profile/root" > "$tmp/root"
 	"$OPENWRT_DIR/staging_dir/host/bin/unsquashfs4" -no-progress -d "$tmp/r" "$tmp/root" \
-		etc/dropbear etc/uci-defaults etc/g2425g-release lib/preinit lib/g2425g etc/rc.button etc/rc.wps usr/share/rpcd usr/libexec/g2425g-voice sbin/g2425g-deadman sbin/mtd usr/sbin \
+		etc/dropbear etc/uci-defaults etc/g2425g-release lib/preinit lib/g2425g etc/rc.button etc/rc.wps etc/init.d/g2425g-reset etc/rc.d/S99g2425g-reset sbin/firstboot usr/share/rpcd usr/libexec/g2425g-voice sbin/g2425g-deadman sbin/mtd usr/sbin \
 		etc/apk/repositories.d lib/libustream-ssl.so usr/lib/libssl.so.3 usr/lib/libcrypto.so.3 'usr/lib/libcurl.so*' \
 		lib/apk/db/installed >/dev/null
 	if [ "$FLAVOUR" = release ]; then
@@ -537,12 +537,14 @@ check_rootfs() {
 	fi
 	grep -qx "RELEASE=$RELEASE" "$tmp/r/etc/g2425g-release" && grep -qx "FLAVOUR=$FLAVOUR" "$tmp/r/etc/g2425g-release" ||
 		die "the image's /etc/g2425g-release is not $RELEASE ($FLAVOUR)"
-	want="etc/uci-defaults/93-g2425g-apk-feeds usr/sbin/ubiattach usr/sbin/ubidetach sbin/mtd"
+	want="etc/uci-defaults/93-g2425g-apk-feeds usr/sbin/ubiattach usr/sbin/ubidetach sbin/mtd
+		usr/sbin/g2425g-reset etc/rc.button/reset etc/uci-defaults/00-g2425g-new-settings etc/init.d/g2425g-reset
+		usr/share/rpcd/ucode/g2425g-reset.uc usr/share/rpcd/acl.d/g2425g-reset.json"
 	if [ -z "$DEVICE_DIR" ]; then
 		want="$want etc/uci-defaults/99-g2425g-slotb-test lib/preinit/15_early_ssh sbin/g2425g-deadman
 			usr/sbin/g2425g-bootflag usr/share/rpcd/ucode/g2425g-slot.uc usr/share/rpcd/acl.d/g2425g-slot.json
 			lib/preinit/82_g2425g_wifi_cal lib/g2425g/wifi-cal.sh usr/libexec/g2425g-voice/run
-			lib/g2425g/wifi.sh etc/rc.button/rfkill etc/rc.button/reset etc/rc.button/lights_toggle
+			lib/g2425g/wifi.sh etc/rc.button/rfkill etc/rc.button/lights_toggle
 			etc/rc.button/wps etc/rc.wps/40-wps_ap"
 	else
 		check_device_rootfs "$tmp/root"
@@ -550,6 +552,8 @@ check_rootfs() {
 	for f in $want; do
 		[ -s "$tmp/r/$f" ] || die "image is missing /$f"
 	done
+	# base-files has one of its own, which would erase without its checks
+	grep -q /usr/sbin/g2425g-reset "$tmp/r/sbin/firstboot" || die "the image's /sbin/firstboot is not g2425g-reset's"
 	# apk on the box reads this list; a feed downloads.openwrt.org does not
 	# have is a 404 on every "apk update" (own_feeds; the target feed line is
 	# commented out on the box by uci-defaults/93-g2425g-apk-feeds)

@@ -1,0 +1,213 @@
+#!/bin/sh
+# Factory reset: the one way to erase the settings of this router. The RESET
+# button, the web UI (rpcd g2425g-reset.uc), LuCI's own page and the provider's
+# TR-069 server (/sbin/firstboot) all come here.
+#
+#   g2425g-reset status     what a reset does, as key=value lines:
+#       possible   1: there are settings on the flash that can be erased
+#       wait       1: not now. The router still checks its firmware, and a
+#                  restart would start the other one
+#       address    the LAN address afterwards
+#       dhcp       1: it hands out addresses afterwards
+#       wifi       1: WiFi is on afterwards, 0: off until the setup page
+#       failed     why the last try erased nothing, when it did not
+#   g2425g-reset run WHO    erase, then restart. Nothing restarts when something
+#                           could not be erased
+#   g2425g-reset button     the same, but first waits for the end of that check
+#   g2425g-reset erase WHO  erase only
+#   g2425g-reset check      at the start (init.d/g2425g-reset): are the settings
+#                           new after a reset, and does DHCP run on them?
+#
+# What happens is in the system log and in the kernel's, which the next start
+# still has (/sys/fs/pstore) where the router keeps it in RAM.
+
+R=${RESET_ROOT:-}
+OVERLAY=$R/overlay
+FAILED=$R/tmp/g2425g-reset.failed
+# made by uci-defaults/00-g2425g-new-settings
+NEW=$R/tmp/g2425g-new-settings
+MARK="g2425g-reset: all settings erased"
+# seconds: for the check of the firmware (boot-guard, g2425g-bootcount), and for
+# DHCP at the start
+WAIT_MAX=${RESET_WAIT_MAX:-180}
+DHCP_MAX=${RESET_DHCP_MAX:-120}
+STEP=${RESET_STEP:-5}
+
+say() {
+	logger -t g2425g-reset "$*"
+	echo "g2425g-reset: $*" >"$R/dev/kmsg"
+}
+
+mounted() { grep -q " /overlay [^ ]* rw[, ]" "$R/proc/mounts"; }
+
+# The next start is not this firmware: it is still being checked, or on trial.
+# Routers without a second firmware have no such object
+other_next() {
+	local s
+
+	s=$(ubus -t 10 call g2425g.slot status 2>/dev/null) || return 1
+	[ "$(printf %s "$s" | jsonfilter -e '@.available')" = true ] || return 1
+	case "$(printf %s "$s" | jsonfilter -e '@.record.active')$(printf %s "$s" | jsonfilter -e '@.next_slot')" in
+	0B | 1A) return 0 ;;
+	esac
+	return 1
+}
+
+# the image with the author's SSH key: no DHCP server and no WiFi, on purpose
+is_dev() {
+	[ -e "$R/rom/etc/uci-defaults/99-g2425g-slotb-test" ] || return 1
+	. "$R/lib/g2425g/flavour.sh"
+	[ "$(g2425g_flavour)" = dev ]
+}
+
+# a name and a password for WiFi come with the image (board.d), or from the
+# label's serial number (wifi.sh)
+wifi_on() {
+	[ -z "$(jsonfilter -i "$R/etc/board.json" -e '@.wlan.defaults.ssids.*.key' 2>/dev/null)" ] || return 0
+	[ -e "$R/rom/etc/uci-defaults/99-g2425g-slotb-test" ] && ! is_dev || return 1
+	. "$R/lib/g2425g/wifi.sh"
+	[ -n "$(wifi_label_serial)" ]
+}
+
+status() {
+	local pi_ip=
+
+	# CONFIG_TARGET_PREINIT_IP: every router's first-start settings use it
+	. "$R/lib/preinit/00_preinit.conf"
+	mounted && echo possible=1 || echo possible=0
+	other_next && echo wait=1 || echo wait=0
+	echo "address=$pi_ip"
+	is_dev && echo dhcp=0 || echo dhcp=1
+	wifi_on && echo wifi=1 || echo wifi=0
+	[ ! -s "$FAILED" ] || echo "failed=$(head -n 1 "$FAILED")"
+}
+
+fail() {
+	echo "$1" >"$FAILED"
+	say "NOT erased: $1"
+	return 1
+}
+
+# factoryreset says 0 whatever happened, and leaves folders with a dot in front
+# (/root/.ssh), so look at what is left
+erase() {
+	local left
+
+	rm -f "$FAILED"
+	mounted || { fail "the settings are not on a flash that can be written"; return 1; }
+	say "factory reset ($1)"
+	factoryreset -y
+	rm -rf "$OVERLAY/upper"
+	left=$(find "$OVERLAY/upper" ! -type d 2>/dev/null | wc -l)
+	[ "$left" = 0 ] || { fail "$left files could not be deleted"; return 1; }
+	sync
+	say "${MARK#*: }"
+}
+
+run() {
+	erase "$1" || return 1
+	# the network and the services stop first, unlike with "factoryreset -r"
+	reboot
+	sleep 60
+	reboot -f
+}
+
+button() {
+	local n=0
+
+	# the first two minutes after the power came back are when people press it
+	while other_next && [ "$n" -lt "$WAIT_MAX" ]; do
+		[ "$n" != 0 ] || say "the button: the firmware is still being checked, erasing after that"
+		sleep "$STEP"
+		n=$((n + STEP))
+	done
+	run "the button"
+}
+
+# The LAN's DHCP server: an address range for it is configured, and something
+# listens on port 67
+dhcp_runs() {
+	cat "$R"/var/etc/dnsmasq.conf.* 2>/dev/null | grep -q '^dhcp-range=.*set:lan,' &&
+		grep -qi '^ *[0-9]*: [0-9A-F]*:0043 ' "$R/proc/net/udp"
+}
+
+# dnsmasq asked, and somebody else answered (/etc/init.d/dnsmasq)
+other_server() { [ "$(cat "$R/var/run/dnsmasq.dhcp-probe/br-lan.dhcp" 2>/dev/null)" = 1 ]; }
+
+dhcp_why() {
+	if ! pidof dnsmasq >/dev/null; then
+		echo "dnsmasq does not run"
+	elif [ "$(ubus call network.interface.lan status 2>/dev/null | jsonfilter -e '@.up')" != true ]; then
+		echo "the LAN is not up"
+	else
+		echo "no address range for the LAN"
+	fi
+}
+
+dhcp_wait() {
+	local n=0
+
+	while ! dhcp_runs; do
+		[ "$n" -lt "$DHCP_MAX" ] || return 1
+		sleep "$STEP"
+		n=$((n + STEP))
+	done
+}
+
+# DHCP comes up to two minutes after the link. A computer may have given up
+# asking by then: take the link away for a moment, so that it asks again. Not
+# when somebody is there with an address, from us or set by hand
+ask_again() {
+	local d p ports=
+
+	[ ! -s "$R/tmp/dhcp.leases" ] || return 0
+	ip -4 neigh show dev br-lan 2>/dev/null | grep -q REACHABLE && return 0
+	for d in "$R"/sys/class/net/br-lan/brif/*; do
+		p=${d##*/}
+		[ ! -e "$R/sys/class/net/$p/phy80211" ] && [ "$(cat "$R/sys/class/net/$p/carrier" 2>/dev/null)" = 1 ] || continue
+		ports="$ports $p"
+	done
+	[ -n "$ports" ] || return 0
+	say "DHCP runs, but nobody has an address yet: link off and on at$ports"
+	for p in $ports; do ip link set "$p" down; done
+	sleep 8
+	for p in $ports; do ip link set "$p" up; done
+}
+
+check() {
+	local asked=
+
+	# not -a: a kernel log that was cut off can hold any bytes
+	cat "$R"/sys/fs/pstore/*ramoops* 2>/dev/null | tr -d '\000' | grep -qF "$MARK" && asked=1
+	if [ ! -e "$NEW" ]; then
+		[ -z "$asked" ] || say "ERROR: the old settings are still there after the factory reset"
+		return
+	fi
+	[ -z "$asked" ] || say "the settings are new after the factory reset"
+	if [ "$(uci -q get dhcp.lan.ignore)" = 1 ]; then
+		say "DHCP on the LAN is off in this image"
+		return
+	fi
+	if ! dhcp_wait; then
+		if other_server; then
+			say "no addresses from this router: another DHCP server answers on the LAN"
+			return
+		fi
+		say "ERROR: no DHCP on the LAN: $(dhcp_why). Starting it again"
+		"$R/etc/init.d/dnsmasq" restart
+		dhcp_wait || { say "ERROR: still no DHCP on the LAN: $(dhcp_why)"; return; }
+	fi
+	say "DHCP runs on the LAN"
+	# time for a computer that still asks
+	sleep "${RESET_LEASE_WAIT:-20}"
+	ask_again
+}
+
+case $1 in
+status) status ;;
+run) run "${2:-the command line}" ;;
+button) button ;;
+erase) erase "${2:-the command line}" ;;
+check) check ;;
+*) echo "usage: g2425g-reset status|run|erase" >&2; exit 1 ;;
+esac

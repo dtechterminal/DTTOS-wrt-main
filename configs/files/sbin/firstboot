@@ -1,0 +1,13 @@
+#!/bin/sh
+# In place of OpenWrt's: a factory reset is done by g2425g-reset, also from
+# LuCI's own page ("firstboot -r -y") and TR-069 ("firstboot -y").
+case " $* " in
+*" -k "*) ;;
+*" -y "*)
+	case " $* " in
+	*" -r "*) exec /usr/sbin/g2425g-reset run "LuCI or the command line" ;;
+	*) exec /usr/sbin/g2425g-reset erase "TR-069 or the command line" ;;
+	esac
+	;;
+esac
+exec /sbin/factoryreset "$@"
