@@ -1,0 +1,75 @@
+#!/bin/sh
+# The Internet side can come with the same addresses as the LAN: behind another
+# router both are often 192.168.1.0/24. The kernel then has two routes to that
+# network and uses the older one, so after a change on either side the router
+# and the computers on its LAN can no longer reach each other.
+#
+# The LAN always comes first: the other side's route to the network gets a worse
+# metric, and only its gateway and DNS servers get routes of their own. So the
+# Internet works too, and the web UI (which tells about the two networks and can
+# change the LAN's) stays within reach. Not solved: the other router has the very
+# address of this one.
+# Test hook: LAN_FIRST_DUMP is a file in place of netifd's answer.
+case $ACTION in ifup | ifupdate) ;; *) exit 0 ;; esac
+
+METRIC=4096
+
+ip2int() {
+	local IFS=.
+
+	set -- $1
+	echo $((($1 << 24) + ($2 << 16) + ($3 << 8) + $4))
+}
+
+# same_net IP1 LEN1 IP2 LEN2
+same_net() {
+	local len=$2
+
+	[ "$len" -le "$4" ] || len=$4
+	[ "$len" -gt 0 ] || return 1
+	[ $(($(ip2int "$1") >> (32 - len))) = $(($(ip2int "$3") >> (32 - len))) ]
+}
+
+dump=$(cat "${LAN_FIRST_DUMP:-/dev/null}")
+[ -n "$dump" ] || dump=$(ubus -t 10 call network.interface dump) || exit 0
+get() { printf %s "$dump" | jsonfilter -e "$1" 2>/dev/null; }
+
+landev=$(get '@.interface[@.interface="lan"].l3_device')
+lanip=$(get '@.interface[@.interface="lan"]["ipv4-address"][0].address')
+lanlen=$(get '@.interface[@.interface="lan"]["ipv4-address"][0].mask')
+[ -n "$landev" ] && [ -n "$lanip" ] && [ -n "$lanlen" ] || exit 0
+
+for net in $(get '@.interface[@.up=true].interface'); do
+	i="@.interface[@.interface=\"$net\"]"
+	dev=$(get "$i.l3_device")
+	[ "$net" != lan ] && [ -n "$dev" ] && [ "$dev" != "$landev" ] && [ "$dev" != lo ] || continue
+	ip=$(get "$i['ipv4-address'][0].address")
+	len=$(get "$i['ipv4-address'][0].mask")
+	[ -n "$ip" ] && [ -n "$len" ] && [ "$len" -lt 32 ] && same_net "$ip" "$len" "$lanip" "$lanlen" || continue
+
+	# its own routing table: not in the way
+	route=$(ip -4 route show table main dev "$dev" | sed -n '/ via /d; s#^\([0-9.]*/[0-9]*\) .*#\1#p')
+	moved=
+	for r in $route; do
+		same_net "${r%/*}" "${r#*/}" "$lanip" "$lanlen" || continue
+		ip -4 route show table main dev "$dev" | grep "^$r " | grep -q "metric $METRIC" && continue
+		# the new one first: never without a route to the gateway
+		ip -4 route add "$r" dev "$dev" src "$ip" metric "$METRIC" 2>/dev/null
+		m=$(ip -4 route show table main dev "$dev" | grep "^$r " | grep -v "metric $METRIC" | sed -n 's/.* metric \([0-9]*\).*/\1/p')
+		ip -4 route del "$r" dev "$dev" metric "${m:-0}"
+		moved=1
+	done
+	[ -n "$route" ] || continue
+
+	for h in $(get "$i.route[*].nexthop") $(get "$i['dns-server'][*]"); do
+		case $h in 0.0.0.0 | *:*) continue ;; esac
+		same_net "$h" "$len" "$ip" "$len" || continue
+		if [ "$h" = "$lanip" ]; then
+			logger -t lan-first "$net: the router there has the address of this one, $h: no Internet until the LAN gets another network"
+			continue
+		fi
+		ip -4 route replace "$h/32" dev "$dev" src "$ip"
+	done
+	[ -z "$moved" ] || logger -t lan-first "$net ($dev) has the same network as the LAN, $lanip/$lanlen: the LAN comes first"
+done
+exit 0
