@@ -1,21 +1,21 @@
 diff --git a/packages/cortex-update/Makefile b/packages/cortex-update/Makefile
-index 4dea97d..1414dc6 100644
+index 1414dc6..5237d99 100644
 --- a/packages/cortex-update/Makefile
 +++ b/packages/cortex-update/Makefile
 @@ -22,7 +22,7 @@ include $(TOPDIR)/rules.mk
  
  PKG_NAME:=cortex-update
  PKG_VERSION:=1.0
--PKG_RELEASE:=9
-+PKG_RELEASE:=11
+-PKG_RELEASE:=10
++PKG_RELEASE:=12
  PKG_LICENSE:=GPL-2.0-only
  PKG_MAINTAINER:=Ankur Pandey <ankurpandeyvns@gmail.com>
  
 diff --git a/packages/cortex-update/files/cortex-update.uc b/packages/cortex-update/files/cortex-update.uc
-index fe01b07..b380bac 100644
+index b115583..8e06f21 100644
 --- a/packages/cortex-update/files/cortex-update.uc
 +++ b/packages/cortex-update/files/cortex-update.uc
-@@ -248,7 +248,7 @@ function cmd_check(o) {
+@@ -255,7 +255,7 @@ function cmd_check(o) {
  		st.error = null;
  	}
  	else if (h.status == 200) {
@@ -24,7 +24,7 @@ index fe01b07..b380bac 100644
  
  		if (rel.error) {
  			st.error = rel.error;
-@@ -362,7 +362,7 @@ function cmd_download(o) {
+@@ -370,7 +370,7 @@ function cmd_download(o) {
  	/* state.json names the URLs: only the configured repo's release assets */
  	const s = settings(), repo = s.repo;
  
@@ -34,7 +34,7 @@ index fe01b07..b380bac 100644
  	    (rel.sig_url != null && !up.release_url_ok(rel.sig_url, repo, rel.tag, up.SIG, !!O['allow-http'])) ||
  	    (rel.installer_url != null && !up.release_url_ok(rel.installer_url, repo, rel.tag, up.INSTALLER, !!O['allow-http'])))
 diff --git a/packages/cortex-update/files/lib/cortex/update.uc b/packages/cortex-update/files/lib/cortex/update.uc
-index 83bb06d..51e3edc 100644
+index a597ec4..4f7dcab 100644
 --- a/packages/cortex-update/files/lib/cortex/update.uc
 +++ b/packages/cortex-update/files/lib/cortex/update.uc
 @@ -33,6 +33,9 @@ import * as common from 'cortex.common';
@@ -47,7 +47,7 @@ index 83bb06d..51e3edc 100644
  export const ASSET = 'openwrt-econet-en7528-nokia_g-2425g-squashfs-sysupgrade.bin';
  export const SUMS = 'SHA256SUMS';
  /* the release signature over SHA256SUMS (release signature format v1, made
-@@ -223,9 +226,11 @@ function clip(s, n) {
+@@ -227,9 +230,11 @@ function clip(s, n) {
   * one without INSTALLER. allow_http is for the host tests' fake server
   * only.
   */
@@ -60,7 +60,7 @@ index 83bb06d..51e3edc 100644
  	try { r = json(text ?? ''); } catch (e) { r = null; }
  
  	if (type(r) != 'object')
-@@ -250,7 +255,7 @@ export function parse_release(text, allow_http) {
+@@ -254,7 +259,7 @@ export function parse_release(text, allow_http) {
  	for (let a in (type(r.assets) == 'array' ? r.assets : [])) {
  		if (type(a) != 'object') continue;
  
@@ -69,7 +69,7 @@ index 83bb06d..51e3edc 100644
  			out.asset = { name: a.name, url: https_or(a.browser_download_url, allow_http), size: +a.size };
  		else if (a.name == SUMS)
  			out.sums_url = https_or(a.browser_download_url, allow_http);
-@@ -265,7 +270,7 @@ export function parse_release(text, allow_http) {
+@@ -269,7 +274,7 @@ export function parse_release(text, allow_http) {
  	}
  
  	if (!out.asset?.url)
@@ -78,7 +78,7 @@ index 83bb06d..51e3edc 100644
  	if (!out.sums_url)
  		return { error: `release ${out.tag} has no ${SUMS}` };
  
-@@ -430,6 +435,24 @@ export function board(path) {
+@@ -434,6 +439,24 @@ export function board(path) {
  	return trim(fs.readfile(path ?? BOARD_FILE) ?? '') || BOARD;
  }
  
@@ -126,23 +126,23 @@ index 4afc9d3..f68c794 100644
  eq(up.parse_sums(`${uc(H)} *${up.ASSET}\n`, up.ASSET), H, 'sums binary mode, upper case');
  eq(up.parse_sums(`${H}  other.bin\n`, up.ASSET), null, 'sums missing');
 diff --git a/packages/luci-app-cortex/Makefile b/packages/luci-app-cortex/Makefile
-index 1298a09..337ef66 100644
+index b693427..ccb615a 100644
 --- a/packages/luci-app-cortex/Makefile
 +++ b/packages/luci-app-cortex/Makefile
 @@ -9,7 +9,7 @@ include $(TOPDIR)/rules.mk
  PKG_NAME:=luci-app-cortex
  LUCI_NAME:=luci-app-cortex
  PKG_VERSION:=1.0.0
--PKG_RELEASE:=54
-+PKG_RELEASE:=56
+-PKG_RELEASE:=56
++PKG_RELEASE:=60
  
  LUCI_TITLE:=Cortex network views
  LUCI_DESCRIPTION:=Dashboard, devices, client list with actions, ports, \
 diff --git a/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/set/internet.js b/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/set/internet.js
-index 48c6862..5546bec 100644
+index 20e2d4e..8db26ec 100644
 --- a/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/set/internet.js
 +++ b/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/set/internet.js
-@@ -674,7 +674,9 @@ return view.extend({
+@@ -697,7 +697,9 @@ return view.extend({
  				E('span', {}, [ up ? _('A fibre (PON) driver is loaded. Fibre WAN is experimental: it is tested on one provider.')
  					: _('This firmware has no fibre driver installed. Connect the router to the Internet through a modem or ONT on an Ethernet port (Connections tab), or through the LAN gateway.') ])
  			]),
