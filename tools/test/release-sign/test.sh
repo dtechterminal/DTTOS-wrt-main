@@ -412,6 +412,39 @@ rm "$T/rel/$SIG"
 f "check: a release without $SIG is refused" "has no $SIG" sh "$R/check.sh" "$TAG" --keys "$T/trust"
 f "check refuses a name that is not a v-tag" "not a release tag" sh "$R/check.sh" main
 
+# ---- a Cortex release (--cortex): luci-cortex's own, for every router ----
+CT=v1.500.20 CO=v1.499.20 CREPO=$(bash "$TOP/ci/cortex.sh" facts | sed -n 's/^repo=//p')
+mkdir "$T/crel" "$T/cbin"
+{ for n in cortex.json cortex-mipsel_24kc.tar; do printf '%s  %s\n' "$(hash "$n")" "$n"; done; } >"$T/crel/$SUMS"
+# "gh api" for luci-cortex and the routers' repositories; the rest is the stub above
+cat >"$T/cbin/gh" <<EOF
+#!/bin/sh
+[ "\$1" = api ] || exec "$T/bin/gh" "\$@"
+case \$2 in
+repos/$CREPO/releases/latest) echo "$CO" ;;
+repos/*/releases/latest) [ "\$2" != "\$GH_NEW_ROUTER" ] || exit 1; echo "$TAG" ;;
+repos/*/contents/parent.lock*) cat "$T/lock" ;;
+*) exit 9 ;;
+esac
+EOF
+chmod 755 "$T/cbin/gh"
+cg "$PA" rev-parse HEAD >"$T/lock"
+cp "$TOP/configs/feeds.conf" "$PA/configs/"	# names the repository; the keys come from the commit in the lock
+git -C "$T/feed" tag "$CO" "$pin_old"; git -C "$T/feed" tag "$CT" "$pin_both"
+c() { x=$1; shift; env PATH="$T/cbin:$PATH" GH_REL="$T/crel" GH_TAG=$CT GH_REPO="$CREPO" CHECK_CORTEX_URL="file://$T/feed" sh "$PA/tools/release/$x.sh" --cortex "$CT" "$@"; }
+t "cortex: signed and uploaded" c sign
+t "cortex: the next step is its own workflow" grep -q "cortex.yml --repo $CREPO" "$T/last.out"
+t "cortex: signed with every pair: passes" c check
+cp "$T/last.out" "$T/check.out"
+t "cortex: the keys of the last Cortex were checked" grep -q "Cortex $CO" "$T/last.out"
+t "cortex: and those of every router" test "$(grep -c "the keys of dtechterminal/.* $TAG: trusted" "$T/check.out")" = "$(grep -c '^dtechterminal/' "$TOP/ci/children.tsv")"
+t "cortex: a router without a release is noted" env GH_NEW_ROUTER="repos/$(grep -m1 -o '^dtechterminal/[^	]*' "$TOP/ci/children.tsv")/releases/latest" PATH="$T/cbin:$PATH" GH_REL="$T/crel" GH_TAG=$CT GH_REPO="$CREPO" CHECK_CORTEX_URL="file://$T/feed" sh "$PA/tools/release/check.sh" --cortex "$CT"
+t "cortex: the note says so" grep -q "no latest release" "$T/last.out"
+t "cortex: signed again with only the new pairs" env G2425G_RELEASE_KEYS="$T/kd-new" PATH="$T/cbin:$PATH" GH_REL="$T/crel" GH_TAG=$CT GH_REPO="$CREPO" sh "$PA/tools/release/sign.sh" --cortex "$CT" --clobber
+f "cortex: routers trust only the old keys: refused" "under the keys of" c check
+grep -v cortex.json "$T/crel/$SUMS" >"$T/x"; cp "$T/x" "$T/crel/$SUMS"
+f "cortex: no manifest in $SUMS: refused" "does not list cortex.json" c sign --dry-run
+
 # ---- multi-image router (DEVICE_DIR) ------------------------------------
 # a device with two sysupgrade images, like the H660GM-A
 H660_DIR=/home/ankur/orca/workspaces/h660gm-a-openwrt/parity-2026-12-65-h660/device

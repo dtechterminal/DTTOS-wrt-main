@@ -51,6 +51,8 @@ def main(dist, release, base_url, factory, factory_415m, *tools):
             sys.exit(f"stamp: {dist}/{f} missing")
     v = {
         "RELEASE": release,
+        # the Cortex version in the images (ci/build.sh cortex_version)
+        "CORTEX": os.environ.get("CORTEX", "unknown"),
         "BASE_URL": base_url.rstrip("/"),
         "FACTORY": factory,
         "SIZE_factory": str(os.path.getsize(os.path.join(dist, factory))),

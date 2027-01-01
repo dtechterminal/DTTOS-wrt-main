@@ -23,6 +23,34 @@ The owner was away when this was built (2026-12-01), so the choices are recorded
 | Keep / Return | `configs/files/usr/share/rpcd/ucode/g2425g-slot.uc` + ACL; `luci-app-cortex` `cortex/slot.js` | rpcd object `g2425g.slot` (status, keep, revert, keepalive), dry run unless `dry_run: false`; Firmware tab in Settings > System and a dashboard banner during a trial boot |
 | upgrade during a trial | `openwrt-patches/0007` `platform.sh` `g2425g_check_slot`; test `tools/test/upgrade-on-trial/test.sh` | sysupgrade's image check runs `g2425g-bootflag trial-slot1` without `--write` and refuses (not even `-F` forces it) when that refuses: slot B not committed yet, or a flag record it cannot work with. `sysupgrade -T`, LuCI, the web UI's updater and procd all go through this check |
 
+## Cortex releases (no restart)
+
+The web UI and its services (luci-cortex without its kernel module) also come
+as releases of their own, in the luci-cortex repository. Routers install them
+without a restart; the firmware still has them in the image.
+
+- **Where.** `ci/cortex.sh` (bundle, version, manifest) and
+  `.github/workflows/build-cortex.yml`, called by luci-cortex's `cortex.yml`.
+  They are not in the routers' repositories, because older firmware takes the
+  latest release there for a firmware.
+- **One bundle per processor** (`cortex-<arch>.tar`), not per router: the
+  packages are the same. Files of one router (`device/files`) that replace a
+  Cortex file are put back after an update (`/lib/cortex/own-files`).
+- **Version** `1.<commits of luci-cortex>.<commits of its patches here>`. It
+  goes up by itself, also in the firmware, so a router can tell which is newer.
+- **Needs firmware X or newer** is worked out. luci-cortex's
+  `packages/cortex-update/needs.tsv` names the level of everything its code
+  uses, and its `tools/needs.py` stops the build for a module, rpcd object or
+  package that is not listed. The firmware's level is `LEVEL` in
+  `configs/files/lib/cortex/base`. `ci/cortex.sh floors` finds each router's
+  first release with that level.
+- **Signing and promoting** are as for a firmware: `tools/release/sign.sh
+  --cortex TAG`, then luci-cortex's `cortex.yml` with `promote=TAG`. The check
+  asks for the keys of the last Cortex and of every router's latest firmware.
+- **On the router** `cortex-update` saves the old files first
+  (`/lib/cortex/undo`), and goes back when the new ones do not answer.
+  `/etc/init.d/cortex-recover` does the same after a power cut.
+
 ## Decisions
 
 - **Release signature (2026-12-10).** Before this, a firmware update was

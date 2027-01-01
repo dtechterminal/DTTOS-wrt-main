@@ -1,0 +1,239 @@
+# Cortex (the web UI and its services) as an update without a restart: build its
+# packages for every processor, publish them as a PRE-RELEASE of luci-cortex,
+# and, once one is signed, offer it to the routers. luci-cortex calls it:
+#
+#   jobs:
+#     cortex:
+#       uses: dtechterminal/DTTOS-wrt-main/.github/workflows/build-cortex.yml@main
+#       permissions: { contents: write }
+#       with: { promote: <tag, or empty to build> }
+#
+#   plan     the version (ci/cortex.sh version), and whether anything a router
+#            gets changed since the last Cortex release
+#   build    one job per processor, side by side; no kernel, no image
+#   publish  tag and pre-release: cortex.json, a tar per processor, SHA256SUMS
+#   promote  (promote=TAG) the signature verifies under the keys of every router
+#            in the field (tools/release/check.sh --cortex): mark it latest
+name: build-cortex
+
+on:
+  workflow_call:
+    inputs:
+      promote:
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+env:
+  PARENT: dtechterminal/DTTOS-wrt-main
+
+jobs:
+  promote:
+    if: inputs.promote != ''
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write   # gh release edit
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ inputs.promote }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.PARENT }}
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check the release signature
+        run: tools/release/check.sh --cortex "$TAG"
+      - name: Mark the release as the latest
+        run: gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease=false --latest
+
+  plan:
+    if: inputs.promote == ''
+    runs-on: ubuntu-24.04
+    outputs:
+      build: ${{ steps.plan.outputs.build }}
+      version: ${{ steps.plan.outputs.version }}
+      cortex: ${{ steps.plan.outputs.cortex }}
+      parent: ${{ steps.plan.outputs.parent }}
+      last: ${{ steps.plan.outputs.last }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: cortex
+          ref: main
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.PARENT }}
+          path: parent
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - id: plan
+        run: |
+          v=$(parent/ci/cortex.sh version cortex)
+          last=$(git -C cortex tag --list 'v1.*' --sort=-v:refname | head -1)
+          build=yes
+          # the same packages as the last release (docs, tests): nothing to do
+          if git -C cortex rev-parse -q --verify "refs/tags/v$v" >/dev/null; then build=no
+          elif [ -n "$last" ] && [ "${last##*.}" = "${v##*.}" ] &&
+            git -C cortex diff --quiet "$last" HEAD -- packages ':!packages/*/tests/**'; then build=no; fi
+          {
+            echo "build=$build"; echo "version=$v"; echo "last=$last"
+            echo "cortex=$(git -C cortex rev-parse HEAD)"; echo "parent=$(git -C parent rev-parse HEAD)"
+          } | tee -a "$GITHUB_OUTPUT"
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.build == 'yes'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      matrix:
+        # one router per processor; its packages are for all routers with it
+        include:
+          - { arch: mipsel_24kc, child: dtechterminal/g2425g-openwrt }
+          - { arch: arm_cortex-a7, child: dtechterminal/dttos-mt41p }
+    env:
+      OPENWRT_DIR: ${{ github.workspace }}/openwrt
+      DIST: ${{ github.workspace }}/dist
+      DEVICE_DIR: ${{ github.workspace }}/child/device
+      REPO: ${{ matrix.child }}
+      RELEASE: cortex-${{ needs.plan.outputs.version }}
+      CORTEX_REV: ${{ needs.plan.outputs.cortex }}
+      CCACHE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ matrix.child }}
+          path: child
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.PARENT }}
+          path: parent
+          ref: ${{ needs.plan.outputs.parent }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq build-essential clang flex bison g++ gawk gcc-multilib \
+            g++-multilib gettext git libncurses-dev libssl-dev python3-setuptools rsync swig \
+            unzip zlib1g-dev file wget
+      - name: Prepare OpenWrt
+        run: parent/ci/build.sh prepare
+      - id: keys
+        run: echo "tc=$(parent/ci/build.sh tckey)" >> "$GITHUB_OUTPUT"
+      - name: Restore host tools and toolchain
+        id: tc
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            openwrt/staging_dir/host
+            openwrt/staging_dir/toolchain-*
+          key: tc2-${{ steps.keys.outputs.tc }}
+      - name: Restore ccache
+        uses: actions/cache/restore@v4
+        with:
+          path: openwrt/.ccache
+          key: cortex-ccache-${{ steps.keys.outputs.tc }}-${{ github.run_id }}
+          restore-keys: cortex-ccache-${{ steps.keys.outputs.tc }}-
+      - name: Mark the restored toolchain as up to date
+        if: steps.tc.outputs.cache-hit == 'true'
+        run: |
+          find "$OPENWRT_DIR/staging_dir" -path '*/stamp/.*' -type f -exec touch {} +
+          touch "$OPENWRT_DIR"/staging_dir/host/.prereq-build 2>/dev/null || true
+      - name: Host tools and toolchain (from the cache, or about 40 minutes)
+        run: |
+          [ "${{ steps.tc.outputs.cache-hit }}" = true ] && make -C "$OPENWRT_DIR" -j"$(nproc)" tools/install toolchain/install ||
+            parent/ci/build.sh toolchain
+      - name: Save host tools and toolchain
+        if: steps.tc.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            openwrt/staging_dir/host
+            openwrt/staging_dir/toolchain-*
+          key: tc2-${{ steps.keys.outputs.tc }}
+      - name: Build and bundle the packages
+        env:
+          CORTEX_VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          parent/ci/build.sh cortex
+          [ -f "$DIST/cortex-${{ matrix.arch }}.tar" ] || { echo "::error::the bundle is not for ${{ matrix.arch }}"; ls "$DIST"; exit 1; }
+      - name: Every changed package has a new version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LAST: ${{ needs.plan.outputs.last }}
+          F: cortex-${{ matrix.arch }}.tar
+        run: |
+          [ -n "$LAST" ] || { echo "the first Cortex release"; exit 0; }
+          gh release download "$LAST" --repo "$GITHUB_REPOSITORY" --pattern "$F" --dir last
+          APK=$OPENWRT_DIR/staging_dir/host/bin/apk parent/ci/cortex.sh compare "last/$F" "$DIST/$F"
+      - name: Save ccache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: openwrt/.ccache
+          key: cortex-ccache-${{ steps.keys.outputs.tc }}-${{ github.run_id }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cortex-${{ matrix.arch }}
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    needs: [plan, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write   # the tag and the release
+    env:
+      GH_TOKEN: ${{ github.token }}
+      V: ${{ needs.plan.outputs.version }}
+      LAST: ${{ needs.plan.outputs.last }}
+      REV: ${{ needs.plan.outputs.cortex }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: cortex
+          ref: ${{ needs.plan.outputs.cortex }}
+          fetch-depth: 0
+          fetch-tags: true
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.PARENT }}
+          path: parent
+          ref: ${{ needs.plan.outputs.parent }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: cortex-*
+          path: dist
+          merge-multiple: true
+      - name: Manifest and checksums
+        run: |
+          mkdir children
+          for r in $(awk -F'\t' '!/^#/ && NF { print $1 }' parent/ci/children.tsv); do
+            git clone -q --bare --filter=blob:none "https://github.com/$r.git" "children/${r#*/}"
+          done
+          parent/ci/cortex.sh floors "$(parent/ci/cortex.sh needs cortex)" children | tee floors.json
+          parent/ci/cortex.sh finish dist "$V" floors.json
+      - name: Publish the pre-release
+        run: |
+          {
+            echo "## What's new"; echo
+            git -C cortex log --no-merges --format='- %s' ${LAST:+"$LAST.."}HEAD -n 50 -- packages | sed 's/[<>]/\\&/g'
+            echo; echo "Installs under Settings › Updates without a restart."
+          } > notes.md
+          git -C cortex tag "v$V" "$REV"
+          git -C cortex push origin "refs/tags/v$V"
+          cd dist
+          gh release create "v$V" --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --latest=false \
+            --title "Cortex $V" --notes-file ../notes.md -- cortex.json cortex-*.tar SHA256SUMS

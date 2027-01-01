@@ -66,6 +66,8 @@ umask 022
 
 # ---- pinned by ci/build.sh when a release is made ----------------------
 RELEASE='@RELEASE@'
+# the Cortex (web UI) version in it, read by the updater on the router
+CORTEX='@CORTEX@'
 BASE_URL='@BASE_URL@'
 FACTORY='@FACTORY@'
 SIZE_factory='@SIZE_factory@'

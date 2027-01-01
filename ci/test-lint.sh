@@ -394,6 +394,12 @@ if command -v mksquashfs >/dev/null && command -v unsquashfs >/dev/null; then
 			echo x >"$r/$f"
 		done
 		echo /usr/sbin/g2425g-reset >"$r/sbin/firstboot"
+		# what the firmware says about its Cortex, and the way back of an update
+		mkdir -p "$r/lib/cortex" "$r/usr/share/cortex" "$r/etc/init.d" "$r/etc/rc.d"
+		for f in lib/cortex/undo lib/cortex/base lib/cortex/own-files etc/init.d/cortex-recover; do echo x >"$r/$f"; done
+		echo 1.2.3 | tee "$r/lib/cortex/version" >"$r/usr/share/cortex/version"
+		echo cortex-update >"$r/lib/cortex/packages"
+		ln -s ../init.d/cortex-recover "$r/etc/rc.d/S11cortex-recover"
 		cp "$tmp/t/tools/flash/build/mipsel/bootflag" "$r/usr/sbin/g2425g-bootflag"
 		for k in $KEX; do [ "$k" = "$drop" ] || printf 'x\0%s\0' "$k"; done >"$r/usr/sbin/dropbear"
 		mkdir -p "$r/lib" "$r/usr/lib"
@@ -411,7 +417,7 @@ if command -v mksquashfs >/dev/null && command -v unsquashfs >/dev/null; then
 		printf 'NEEDED %s\n' "$dep" >"$r/usr/lib/libcurl.so.4.8.0"
 		ln -s libcurl.so.4.8.0 "$r/usr/lib/libcurl.so.4"
 		mkdir -p "$r/lib/apk/db"
-		printf 'P:g2425g-voice\no:package/g2425g-voice\n' >"$r/lib/apk/db/installed"
+		printf 'P:g2425g-voice\no:package/g2425g-voice\n\nP:cortex-update\n' >"$r/lib/apk/db/installed"
 		printf 'RELEASE=test\nFLAVOUR=%s\n' "$fl" >"$r/etc/g2425g-release"
 		[ "$key" = 0 ] || echo 'ssh-ed25519 AAAAtest test' >"$r/etc/dropbear/authorized_keys"
 		if [ "$feeds" != none ]; then
@@ -466,6 +472,10 @@ PYEOF
 	check_fail release "check: the 41.5 MiB image under the normal name" 'is marked OpenWrt-415M'
 	fixture release 0 0x400000 1; rm "$tmp/root/usr/libexec/g2425g-voice/run"; repack
 	check_fail release "check: image without the phone service" 'image is missing /usr/libexec/g2425g-voice/run'
+	fixture release 0 0x400000 1; rm "$tmp/root/lib/cortex/undo"; repack
+	check_fail release "check: image without the way back of a Cortex update" 'image is missing /lib/cortex/undo'
+	fixture release 0 0x400000 1; echo cortex-gone >>"$tmp/root/lib/cortex/packages"; repack
+	check_fail release "check: a Cortex package that is not in the image" 'does not have the Cortex package cortex-gone'
 	fixture release 1 0x400000 1; check_fail release "check: release image with a key" 'release image contains etc/dropbear/authorized_keys'
 	fixture dev 0 0x400000 1; check_fail dev "check: dev image without a key" 'dev image has no etc/dropbear/authorized_keys'
 	fixture dev 1 0x400000 1; check_pass dev "check: dev image with a key"

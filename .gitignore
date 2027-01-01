@@ -25,3 +25,8 @@ handoff/
 
 # owner-local branding (e.g. a vendor logo): trademarked, never in public builds
 configs/files/www/luci-static/cortex-custom/
+# what ci/cortex.sh stamp writes the same way
+configs/files/lib/cortex/version
+configs/files/lib/cortex/packages
+configs/files/lib/cortex/own-files
+configs/files/usr/share/cortex/version

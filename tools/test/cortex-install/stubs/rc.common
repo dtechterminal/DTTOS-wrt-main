@@ -1,0 +1,25 @@
+#!/bin/sh
+# rc.common for the cortex-install test: services are lines "name pid command"
+# in /tmp/fake/services; a start writes one with a new pid.
+. /lib/functions.sh 2>/dev/null
+initscript=$1; action=${2:-help}; shift 2
+S=/tmp/fake/services; name=${initscript##*/}
+new() { n=$(cat /tmp/fake/pid); echo $((n + 1)) > /tmp/fake/pid; echo "$n"; }
+enable() { ln -sf "../init.d/$name" "/etc/rc.d/S$START$name"; }
+disable() { rm -f /etc/rc.d/[SK][0-9][0-9]"$name"; }
+enabled() { ls /etc/rc.d/S[0-9][0-9]"$name" >/dev/null 2>&1; }
+procd_open_instance() { cmd=; }
+procd_set_param() { [ "$1" = command ] && { shift; cmd="$*"; }; :; }
+procd_append_param() { [ "$1" = command ] && { shift; cmd="$cmd $*"; }; :; }
+# as procd: a start of a service that runs with the same command leaves it alone
+procd_close_instance() { [ -z "$cmd" ] || [ -e "/tmp/fake/dead.$name" ] || grep -q "^$name [0-9]* $cmd\$" $S || echo "$name $(new) $cmd" >> $S; }
+procd_add_reload_trigger() { :; }; procd_add_jail() { :; }; procd_kill() { :; }; procd_add_interface_trigger() { :; }; procd_add_raw_trigger() { :; }; procd_open_trigger() { :; }; procd_close_trigger() { :; }; procd_add_validation() { :; }; procd_open_data() { :; }; procd_close_data() { :; }; json_add_object() { :; }; json_close_object() { :; }; json_add_string() { :; }
+stop() { grep -v "^$name " $S > $S.n; mv $S.n $S; }
+start() { start_service "$@"; }
+restart() { stop; start "$@"; }
+reload() { restart; }
+boot() { start "$@"; }
+running() { grep -q "^$name " $S; }
+. "$initscript"
+echo "$name $action" >> /tmp/fake/log
+"$action" "$@"

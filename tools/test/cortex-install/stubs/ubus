@@ -1,0 +1,14 @@
+#!/bin/sh
+# ubus for the cortex-install test: the objects of the rpcd plugins that were
+# there at rpcd's last (re)start, and the services of the rc.common stub.
+[ "$1" = -t ] && shift 2
+case "$*" in
+list) cat /tmp/fake/objects ;;
+"call service list")
+	awk 'BEGIN { printf "{" } { n = $1; p = $2; $1 = $2 = ""; split($0, a, " "); c = ""; for (i = 1; i in a; i++) { gsub(/["\\]/, "", a[i]); c = c (i > 1 ? "," : "") "\"" a[i] "\"" }
+		printf "%s\"%s\":{\"instances\":{\"i\":{\"running\":true,\"pid\":%s,\"command\":[%s]}}}", (NR > 1 ? "," : ""), n, p, c } END { print "}" }' /tmp/fake/services ;;
+"call session list")
+	printf '{\n\t"ubus_rpc_session": "0123456789abcdef0123456789abcdef",\n\t"timeout": 3600,\n\t"data": {\n\t\t"username": "root"\n\t}\n}\n{\n\t"ubus_rpc_session": "00000000000000000000000000000000",\n\t"data": {\n\t}\n}\n' ;;
+"call session grant "*) echo "$4" >> /tmp/fake/grants ;;
+*) exit 1 ;;
+esac

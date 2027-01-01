@@ -92,6 +92,8 @@ eq "and apk isn't asked" "$(cat "$R/apk")" ''
 eq "list: what was added" "$(g list | tr '\n' ' ')" 'nano htop '
 echo asterisk >> "$R/etc/apk/world"; echo asterisk > "$R/lib/g2425g/voice-addon-packages"
 eq "list: not the voice add-on" "$(g list | tr '\n' ' ')" 'nano htop '
+mkdir -p "$R/lib/cortex"; echo cortex-new >> "$R/etc/apk/world"; echo cortex-new > "$R/lib/cortex/packages"
+eq "list: not what a Cortex update brought" "$(g list | tr '\n' ' ')" 'nano htop '
 
 # ---- sysupgrade: the root is new, the settings come with the list
 init() { mkdir -p "$R/etc/init.d"; printf '#!/bin/sh\necho "%s $1" >> "$R/services"\n[ "$1" != enabled ] || [ -e "$R/on-%s" ]\n' "$1" "$1" > "$R/etc/init.d/$1"; chmod 755 "$R/etc/init.d/$1"; }
@@ -143,11 +145,13 @@ eq "and stay away" "$(cat "$R/apk")" ''
 
 # ---- the partition was emptied (stock formatted it): apk's database is put right first
 fresh lost; boot; g settle; printf 'nano\nasterisk\n' >> "$R/etc/apk/world"; echo asterisk > "$R/lib/g2425g/voice-addon-packages"
-printf 'P:busybox\nV:1\n\nP:luci\nV:2\n\nP:nano\nV:1\n' > "$R/lib/apk/db/installed"
+printf 'P:busybox\nV:1\n\nP:luci\nV:2\n\nP:cortex-new\nV:3\n\nP:nano\nV:1\n' > "$R/lib/apk/db/installed"
+mkdir -p "$R/lib/cortex"; echo cortex-new > "$R/lib/cortex/packages"
 rm -rf "$R/vol/openwrt"; again; boot; g settle
 eq "lost: out of the database" "$(grep '^del' "$R/apk")" 'del --no-network nano asterisk'
 eq "lost: the app is put back" "$(g list | tr '\n' ' ')" 'nano '
 yes "lost: a firmware package updated by hand too" grep -q '^fix --reinstall luci' "$R/apk"
+no "lost: nothing of a Cortex update is touched" grep -q cortex-new "$R/apk"
 again; boot; g settle; eq "lost: once" "$(cat "$R/apk")" ''
 
 # ---- a router that doesn't get healthy with the apps starts without them

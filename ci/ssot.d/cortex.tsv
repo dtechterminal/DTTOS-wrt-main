@@ -1,0 +1,4 @@
+# cortex: updates of Cortex (web UI and services) without a restart
+/lib/cortex/undo\.d	the way back of a Cortex update: /lib/cortex/undo (save, back, boot)	configs/files/lib/cortex/undo|tools/test/cortex-install/cases.py	-	ls /lib/cortex/undo.d
+lib/cortex/(version|last|own-files)	what the firmware says about its Cortex: ci/cortex.sh stamp writes it, /lib/cortex/undo and luci-cortex cortex.bundle read it	ci/cortex.sh|ci/build.sh|configs/files/lib/cortex/undo|.gitignore|tools/test/cortex-install/prep.sh|tools/test/cortex-install/cases.py|tools/test/cortex-install/run.py|tools/test/cortex-bundle/test.sh	-	v=$(cat /lib/cortex/version)
+cortex-[$][{(]?[a-z.]*arch[^ ]*\.tar|cortex\.json	names of a Cortex release's files: ci/cortex.sh	ci/cortex.sh|.github/workflows/build-cortex.yml|tools/test/cortex-bundle/test.sh|tools/test/cortex-install/sign.py|tools/test/cortex-install/run.py|AGENTS.md	-	F=cortex.json
