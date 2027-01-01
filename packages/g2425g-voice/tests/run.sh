@@ -1,6 +1,7 @@
 #!/bin/sh
 # Host tests for g2425g-voice. Needs the OpenWrt tree's host ucode
 # (openwrt/staging_dir/hostpkg). UPDATE=1 rewrites tests/expected/.
+. "$(dirname "$0")/../../../tools/test/apart.sh"
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../../.." && pwd)

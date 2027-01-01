@@ -3,6 +3,7 @@
 # configs/files/lib/g2425g/wifi.sh and the scripts that use it. A fake "uci"
 # over a flat file and a made-up factory record, never a router.
 #   tools/test/wifi-buttons/test.sh
+. "$(dirname "$0")/../apart.sh"
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 TOP=$(cd "$HERE/../../.." && pwd)

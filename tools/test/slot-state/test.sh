@@ -10,6 +10,7 @@
 # the real bootflag on fake partitions (tools/flash/mkfixture.py). Stand-ins: the
 # paths, procd, "ip", "pidof" and the waiting times. UCODE_HOST is OpenWrt's
 # staging_dir/hostpkg (or UCODE the program); without it the test is skipped.
+. "$(dirname "$0")/../apart.sh"
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 TOP=$(cd "$HERE/../../.." && pwd)

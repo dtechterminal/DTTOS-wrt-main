@@ -5,6 +5,7 @@
 # never a router or the settings of this computer.
 #   tools/test/factory-reset/test.sh
 # The plugin needs UCODE_HOST (OpenWrt's staging_dir/hostpkg) or UCODE.
+. "$(dirname "$0")/../apart.sh"
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 TOP=$(cd "$HERE/../../.." && pwd)
@@ -12,7 +13,7 @@ F=$TOP/configs/files
 T=$(mktemp -d "${TMPDIR:-/tmp}/factory-reset.XXXXXX")
 trap 'rm -rf "$T"' EXIT
 R=$T/r CALLS=$T/calls
-export T R CALLS RESET_ROOT="$R" RESET_STEP=1 RESET_WAIT_MAX=3 RESET_DHCP_MAX=1 RESET_LEASE_WAIT=0
+export T R CALLS RESET_ROOT="$R" RESET_REBOOT="$T/bin/reboot" RESET_STEP=1 RESET_WAIT_MAX=3 RESET_DHCP_MAX=1 RESET_LEASE_WAIT=0
 mkdir -p "$T/bin"
 PASS=0; FAIL=0
 eq() { if [ "$2" = "$3" ]; then PASS=$((PASS + 1)); echo "PASS $1"; else FAIL=$((FAIL + 1)); echo "FAIL $1 (got '$2', want '$3')"; fi; }

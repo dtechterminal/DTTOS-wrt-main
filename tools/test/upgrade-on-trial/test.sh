@@ -15,6 +15,7 @@
 # move that changes it, copy the new one.
 # BUSYBOX=/path/to/busybox (or busybox in PATH) runs platform.sh with the
 # router's kind of shell, else bash.
+. "$(dirname "$0")/../apart.sh"
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 TOP=$(cd "$HERE/../../.." && pwd)

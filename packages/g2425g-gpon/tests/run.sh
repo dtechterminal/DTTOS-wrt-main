@@ -3,6 +3,7 @@
 # drivers' own C against a fake chip (test_en7523.c), and the cortex.gpon
 # rpcd plugin against fake driver files (host ucode of the OpenWrt tree,
 # openwrt/staging_dir/hostpkg; skipped without it).
+. "$(dirname "$0")/../../../tools/test/apart.sh"
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../../.." && pwd)

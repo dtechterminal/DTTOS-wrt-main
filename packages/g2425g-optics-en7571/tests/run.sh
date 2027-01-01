@@ -2,6 +2,7 @@
 # Host tests for the EN7571 optics driver: the driver's own C against a fake
 # chip (test_en7571.c), once as it is built for a router and once with the
 # transmitter code, and a check that the normal build has no such code.
+. "$(dirname "$0")/../../../tools/test/apart.sh"
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 src=$here/../src

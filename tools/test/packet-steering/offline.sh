@@ -8,6 +8,7 @@
 # set at the preinit insmod, so the hook runs ethtool only when
 # network.@globals[0].rx_coal_usecs or rx_coal_frames is set; 0 usecs turns
 # moderation off with rx-frames 1.
+. "$(dirname "$0")/../apart.sh"
 here=$(cd "$(dirname "$0")" && pwd)
 HOOK=${1:-$here/../../../configs/files/usr/libexec/platform/packet-steering.sh}
 T=$(mktemp -d) || exit 1

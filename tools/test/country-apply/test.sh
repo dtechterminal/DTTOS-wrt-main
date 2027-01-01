@@ -5,6 +5,7 @@
 # becomes the one country; nothing chosen is a no-op; a second run commits
 # nothing. Runs against a fake "uci" over a flat file, never a router.
 #   tools/test/country-apply/test.sh
+. "$(dirname "$0")/../apart.sh"
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 TOP=$(cd "$HERE/../../.." && pwd)

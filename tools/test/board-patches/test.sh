@@ -3,6 +3,7 @@
 # openwrt-patches/ and then the patches of the child's device directory, and
 # an existing tree with anything else is refused. Uses a small repository in
 # place of OpenWrt; no network.
+. "$(dirname "$0")/../apart.sh"
 set -eu
 TOP=$(cd "$(dirname "$0")/../../.." && pwd)
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT

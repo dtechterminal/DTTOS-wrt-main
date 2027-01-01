@@ -164,7 +164,10 @@ for t in tools/test/*/test.sh; do sh "$t" || echo "FAIL $t"; done
 
 New shared modules need a host test. The tests stub `uci`, `ubus` and the
 filesystem (see `packages/g2425g-voice/tests/stubs`). Never let a test reach
-a real router.
+a real router, or the reboot of the PC it runs on: every test starts with
+`tools/test/apart.sh`, which runs it in namespaces of its own (`ci/test-lint.sh`
+checks that). A script that restarts the router takes the command from its test
+(`RESET_REBOOT` in `g2425g-reset`), and restarts nothing when the test gives none.
 
 ucode notes:
 - Use ES modules (`import { x } from 'mod'`).

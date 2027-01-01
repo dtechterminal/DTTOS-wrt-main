@@ -14,6 +14,7 @@
 # The voice check also runs without /lib/g2425g/bootflag.sh (older image).
 # UCODE defaults to the OpenWrt tree's host ucode; without it the rpcd
 # cases are skipped.
+. "$(dirname "$0")/../apart.sh"
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 TOP=$(cd "$HERE/../../.." && pwd)

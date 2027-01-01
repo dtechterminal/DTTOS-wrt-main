@@ -32,6 +32,9 @@ MARK="g2425g-reset: all settings erased"
 WAIT_MAX=${RESET_WAIT_MAX:-180}
 DHCP_MAX=${RESET_DHCP_MAX:-120}
 STEP=${RESET_STEP:-5}
+# a test says what restarts; one that does not restarts nothing
+REBOOT=${RESET_REBOOT:-reboot}
+[ -z "$R" ] || REBOOT=${RESET_REBOOT:-false}
 
 say() {
 	logger -t g2425g-reset "$*"
@@ -107,9 +110,9 @@ erase() {
 run() {
 	erase "$1" || return 1
 	# the network and the services stop first, unlike with "factoryreset -r"
-	reboot
+	$REBOOT
 	sleep 60
-	reboot -f
+	$REBOOT -f
 }
 
 button() {

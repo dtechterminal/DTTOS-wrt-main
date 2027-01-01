@@ -5,6 +5,7 @@
 #   FLASHTEST_DIR=/path/to/scratch ./test.sh
 #
 # Backup partitions are COPIED into $FLASHTEST_DIR/dev/; backups/ is only read.
+. "$(dirname "$0")/../test/apart.sh"
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 TOP=$(cd "$HERE/../.." && pwd)

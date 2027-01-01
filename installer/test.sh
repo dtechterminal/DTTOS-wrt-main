@@ -9,6 +9,7 @@
 # (tools/flash/mkfixture.py devset) and the host builds of the flash tools.
 # Use a busybox 1.16 build to mimic the stock firmware exactly; without
 # BUSYBOX, "busybox" from PATH is used, else /bin/sh (with a warning).
+. "$(dirname "$0")/../tools/test/apart.sh"
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 TOP=$(cd "$HERE/.." && pwd)

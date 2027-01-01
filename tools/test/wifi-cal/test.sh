@@ -6,6 +6,7 @@
 # Runs on regular files standing in for the MTD partitions (synthetic
 # EEPROMs, no real calibration data), never on a router.
 #   tools/test/wifi-cal/test.sh
+. "$(dirname "$0")/../apart.sh"
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 TOP=$(cd "$HERE/../../.." && pwd)

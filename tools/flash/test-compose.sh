@@ -8,6 +8,7 @@
 # implementations refuse the same inputs, and every accepted input must give
 # byte-identical output from both.
 if [ -z "${FLASHTEST_SOURCED:-}" ]; then
+	. "$(dirname "$0")/../test/apart.sh"
 	set -u
 	HERE=$(cd "$(dirname "$0")" && pwd)
 	TOP=$(cd "$HERE/../.." && pwd)
