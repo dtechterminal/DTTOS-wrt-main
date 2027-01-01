@@ -1313,3 +1313,9 @@ sends. In one restart that Deactivate came 3.9 s after O5 instead of 0.8 s, so t
 
 With that limit (`test-fibre-3`): 7 of 7 quick returns reached O5, one at boot and 6 after restarts of
 the fibre service, 32-35 ms after the ONU-ID. Not run on an OLT that does not do this.
+
+At boot that unit spent the first O3 (58 s, 19 SN responses) on the O5 preamble, then got its ONU-ID
+4 s after the switch to the O3/O4 one. With `o3_phy_oper=2` it was in O5 at 48 s of uptime in 2 of 2
+boots, instead of 118 s. Its OLT sends delimiter 0xab5983, options 0x20, lengths 70/25, like the others
+of this kind (13.4). So the automatic choice now starts with the O3/O4 preamble when the OLT sends that
+delimiter. Not tested on a router in this form.

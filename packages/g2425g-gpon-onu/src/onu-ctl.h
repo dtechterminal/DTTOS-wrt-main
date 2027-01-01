@@ -85,8 +85,9 @@
  */
 enum onu_o3_preamble {
 	/*
-	 * Start with the O5 length (unchanged on the OLTs that register),
-	 * and swap after an O3 window that ends at TO1 with serial number
+	 * Start with the O5 length (unchanged on the OLTs that register;
+	 * the O3/O4 length for the OLT type that does not answer it, known
+	 * by its delimiter), and swap after an O3 window that ends at TO1 with serial number
 	 * responses sent but no ONU-ID. The choice that last got an ONU-ID
 	 * stays (it is never swapped away from by a success).
 	 */

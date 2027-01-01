@@ -25,6 +25,12 @@
 	(c)->hw->event((c)->hw_priv, (crit), (c)->last_event);			\
 } while (0)
 
+/*
+ * OLTs with this Upstream_Overhead delimiter left the O5 preamble in O3
+ * unanswered (g2425g-openwrt#75, #77, #129; notes/research/gpon.md 13.9).
+ */
+static const u8 o3_preranged_delimiter[3] = { 0xab, 0x59, 0x83 };
+
 static const char *const id_src_names[] = {
 	[ONU_ID_SRC_NONE] = "none",
 	[ONU_ID_SRC_RI] = "ri",
@@ -226,6 +232,12 @@ static int cb_set_overhead(void *priv, const struct onu_burst_overhead *uo)
 	}
 	c->gate[0] = '\0';
 
+	/* a choice learned from a TO1 stays */
+	if (c->p.o3_preamble == ONU_O3_PRE_AUTO && !c->o3_preamble_switches &&
+	    !c->o3_preranged && !memcmp(uo->delimiter, o3_preranged_delimiter, 3)) {
+		c->o3_preranged = true;
+		ctl_eventf(c, false, "OLT delimiter ab5983: O3 starts with the O3/O4 preamble");
+	}
 	c->hw->set_o3_preamble(c->hw_priv, c->o3_preranged);
 	ret = c->hw->set_burst(c->hw_priv, uo);
 	if (ret) {
