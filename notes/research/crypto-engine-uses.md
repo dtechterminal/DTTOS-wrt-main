@@ -1,7 +1,7 @@
 # Where the EIP-93 crypto engine could help (2027-01-02)
 
 A choice for the owner. Nothing here is in a release. Two new modes, AES-CMAC and AES-GCM, are written as a draft
-(openwrt-patches/0093 and 0094, `hw-accel.md` §7.2d) and have not run on a router. Speeds are from `hw-accel.md` §7.3, `perf-round4.md` and
+(openwrt-patches/0093 and 0094) and were measured once on a DASAN H660GM-A (**[M]**). The other speeds are from `hw-accel.md` §7.3, `perf-round4.md` and
 `vpn-bench.md`, measured on a Nokia G-2425G with AES-128. **[V]** measured, **[I]** worked out from the
 source or from those numbers, not measured.
 
@@ -46,24 +46,24 @@ randomness from timing. The WiFi chips encrypt their own frames.
 
 ## Newer modes, with the work shared
 
-"Today" is what the kernel puts together by itself with our driver. One core does ~13 MB/s of AES.
+Each figure is from one run of 0.7 s, and the router was not quite idle: single ones may be off by a fifth.
 
-| Mode | Today | Own version | Expected on the router [I] |
-|---|---|---|---|
-| **AES-CMAC** | CPU only, ~13 MB/s at most | **written (0093)** | ~50-60 MB/s from 16 KiB on. At 12 MB/s, a full 100 Mbit/s port: a small part of a core, not all of it |
-| **AES-GCM** | engine, then GHASH on the CPU, through one large buffer: ~17 MB/s. CPU alone 8-9 | **written (0094)**, both at the same time | ~25-28 MB/s. GHASH is the limit. At 12 MB/s ~40 % of a core; CPU alone can't reach it with one |
-| AES-GCM for IPsec (rfc4106) | the same, 1,424 B | uses 0094 by itself | ~180 Mbit/s, CPU alone ~69. AES-CBC + SHA-256 is better here: 317 [V] |
-| AES-CBC or CTR with HMAC-SHA-256 | one pass in the engine | there already | 317 Mbit/s [V] for CBC |
-| AES-XTS | the kernel's `xts(ecb(aes-eip93))`, once CONFIG_CRYPTO_XTS is on | not worth it, 10-20 % more at best | ~45 MB/s, CPU ~12. 4 KB sectors only |
-| AES-CCM | engine for CTR, CPU for the tag | could share the code of 0093 | limited to ~13 MB/s today. Clients prefer GCM |
-| GMAC | CPU only | no gain, all of it is GHASH | |
+| Mode | CPU alone [M] | The kernel's way with the engine [M] | Own version [M] | Verdict |
+|---|---|---|---|---|
+| **AES-CMAC**, 64 KiB and more | 12 MB/s | none | **51-54 MB/s** (0093) | **take it**, 4x |
+| **AES-GCM**, 64 KiB and more | 5-6 MB/s | 10-12 MB/s | 14 MB/s (0094) | little: GHASH stays on the CPU, 18 MB/s alone |
+| AES-GCM for IPsec (rfc4106), 1,424 B | 6-7 MB/s | 11-13 MB/s (plain GCM) | 11-13 MB/s | no gain. AES-CBC + SHA-256 is far better |
+| AES-CBC with HMAC-SHA-256, 1,424 B | 5-6 MB/s | 44-45 MB/s, one pass | not needed | best for IPsec: ~350 Mbit/s |
+| AES-XTS, 4 KiB | 11-14 MB/s | 49-60 MB/s | not worth it, 10-20 % more at best [I] | the kernel's way, once CONFIG_CRYPTO_XTS is on |
+| AES-CCM | not measured | engine for CTR, CPU for the tag | could share the code of 0093 | clients prefer GCM |
+| GMAC | all of it is GHASH | none | no gain | no |
 
 ## The candidates
 
 | Use | Cipher, size of a job | Can the engine do it | What the user gets | Cost | Worth it |
 |---|---|---|---|---|---|
-| **Signed network share (SMB3)** | AES-CMAC, up to megabytes | all of it, with 0093 | Windows 11 (24H2 and later) asks for signing by default. Today the CPU signs every byte, which takes about a core at 100 Mbit/s [I]. Then that core is free for WiFi and the rest | ~6 KB of driver and up to ~6 KB of ksmbd, unpacked. No setting | **yes, first** |
-| **Encrypted network share (SMB3)** | AES-GCM, up to 4 MiB | the AES half, with 0094 | ~25 MB/s against 8-9 [I], for those who turn encryption on. Needs 0092: without it 1 MiB and more goes wrong | in the ~6 KB above | **yes, with it** |
+| **Signed network share (SMB3)** | AES-CMAC, up to megabytes | all of it, with 0093 | Windows 11 (24H2 and later) asks for signing by default. Today the CPU signs every byte. Over WiFi a file went to the router at 18.9 MB/s in place of 10.2, with half the CPU time [M] | ~6 KB of driver and up to ~6 KB of ksmbd, unpacked. No setting | **yes, first** |
+| **Encrypted network share (SMB3)** | AES-GCM, up to 4 MiB | the AES half, with 0094 | 0092 already gives ~14 MB/s against 7.8 without the engine [M]. 0094 on top: 15.2 against 12.6 in one run, the same CPU time [M] | in the ~6 KB above | **done with 0092**, 0094 is not needed |
 | **IKEv2/IPsec VPN** | AES-CBC + SHA-256, ~1,400 B, many at once | all of it | VPN without an app: iPhone, Android, Windows and Mac have it built in. About line rate of a 100 Mbit/s port, with less CPU than WireGuard [I] | kernel with XFRM (every router's firmware), strongSwan ~0.4 MB packed, some MB of memory while on | **yes, second** |
 | **Encrypted USB drive** (dm-crypt) | AES, 4 KB sectors, many at once | CBC all of it. XTS, the usual one: the AES part, the rest is light CPU work [I] | a lost or stolen drive can't be read. ~40-60 MB/s of AES instead of ~13, so a 100 Mbit/s port (12 MB/s) is full with CPU to spare [I] | kmod-dm, kmod-crypto-xts and cryptsetup. ~0.6 MB packed with its libraries, more if lvm2 comes along | **yes, third** |
 | OpenVPN | program: AES-GCM or ChaCha20, ~1,400 B | not from a program. In the kernel (DCO) only the AES half | little. WireGuard is there and faster | ~0.4 MB and more | no |
@@ -80,8 +80,9 @@ the same engine at 0x1fb70000, but no device tree node, and nobody has tried it.
 
 ## Recommendation
 
-1. **The network share, signed and encrypted.** The code is written, costs about 12 KB, needs no setting, and helps
-   everyone with a Windows 11 PC and a USB drive on the router. What is left is a measurement on a router.
+1. **The signed network share: take 0093.** The code is written, costs about 12 KB and needs no setting. A signed share is
+   nearly twice as fast with half the CPU time. It helps everyone with a Windows 11 PC and a USB drive on the router.
+   **Leave 0094 (AES-GCM) out:** it is a lot of security code for little gain. Encrypted shares have what matters from 0092.
 2. **IKEv2 VPN.** The engine does the whole job, at a size where it is 5-6x faster. People notice it: no
    app. It is the most work: kernel, package, UI, tests with phones. WireGuard stays the first choice for
    people who can install an app.
@@ -92,17 +93,12 @@ line-rate figure is worked out. AES-256, which Windows and Apple devices often a
 than the AES-128 above. Behind the provider's shared IPv4 address (CGNAT) a phone outside reaches the router
 only over IPv6, as with WireGuard.
 
-## Plan for the network share
+## Plan for the signed network share
 
-1. 0091 and 0092 go in first. They are repairs and do not wait for this.
-2. **Correctness on a router**, modules from memory: the kernel's self-tests, random data against the CPU
-   (`box/modes.txt`), up to 4 MiB at once (`big/`).
-3. **Speed and load** of each mode, CPU against engine: `box/modes.sh`, about a minute. **Go on only if** CMAC at 64 KiB is
-   at least twice as fast as the CPU, and GCM is faster than the kernel's own way.
-4. **A real share**: a 200 MB file to a share and back, signed and then encrypted, with the old and
-   the new modules. Same checksum each time; note MB/s and CPU load.
-5. If the numbers are good: a release, with the phone line, fibre and WiFi watched as usual. If not: keep the
-   repairs, drop the modes.
+1. Done: 0091 and 0092 are in `main`. Self-tests with random data, speed and load of each mode are measured.
+2. **Still to do on a router**, about two minutes: files through the changed ksmbd, signed, both ways, with the same
+   checksums; and the corrected test for large requests.
+3. Then a release, with the phone line, fibre and WiFi watched as usual.
 
 ## Plan for the IKEv2 VPN
 
