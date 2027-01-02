@@ -387,6 +387,33 @@ Not fixed, pre-existing upstream:
 - OpenWrt hack 926 (software fallback for AES requests ≤ 512 B) tests `AES_KEYSIZE_128 ? …` instead of
   the key length, so the 512 B threshold applies to every key size. That is harmless.
 
+### 7.2b Hash results at address 0 (2027-01-02, openwrt-patches/0091)
+
+**Every image since v2026.12.4 that loads the driver had this fault**: the Nokia G-2425G, DASAN H660GM-A
+and RH821GWV-DG (with RH802W). The JCOW407/414 device tree has the engine too, we publish no image for
+them. The MT41P (EN7523) leaves the driver out, and its RAM starts at 0x80000000, not at 0.
+
+- A hash request takes its digest from the state record. The driver left the destination of the descriptor
+  at 0, but it also sets COPY_DIGEST, so the engine writes the digest (16-32 bytes) there as well. On the
+  EN7528 RAM starts at physical 0 and the kernel gives that page away like any other.
+- The self-tests (patch 0037) run hashes at every start, so the first 32 bytes of memory were overwritten
+  at every start. What was there decides what the user sees. On an H660GM-A it was once the start of
+  libc.so: no program started any more (ELIBBAD). The first 16 bytes were the digest of the last vector of
+  `md5_tv_template`. [V] for the bytes, [I] for the address (from the missing destination).
+- The self-tests can't find it: every result is right. It is in mainline too (7.4-rc5), from the first
+  version of the driver. There it does not show on Airoha, where no RAM is at 0; MT7621 has RAM at 0.
+- 328 gives hash requests a page of the driver's own as destination. 329 repairs two error paths: a refused
+  request ended twice (ESP would free the packet twice; upstream took the same change on 2026-11-27 from
+  Gleb Pesin), and a failed `idr_alloc()` was ignored.
+
+`tools/test/eip93/test.sh` is the check that would have caught it. It builds the driver the firmware gets
+as a program, with a made-up engine that only may touch what the driver mapped for it, and compares all 32
+algorithms with OpenSSL. Without 0091 it says "the engine writes 16 bytes at address 0x0, which nobody gave
+it". It can't know what the chip does on its own (7.2, 1 and 4): that stays with `tm` on a router.
+
+Still open, and to be repaired before anything uses IPsec: with a full ring (512) the driver sleeps, also
+for callers that must not. Upstream wants the crypto_engine queue for that (Herbert Xu, 2026-01-30).
+
 ### 7.3 Speed (tcrypt, `sec=1`, AES-128, 8 requests in flight, MB/s, encrypt)
 
 | size | cbc(aes) CPU | cbc(aes-eip93) | cbc eip93 raw¹ | ctr eip93 raw¹ (CPU 9.5-13.9) | 3DES-CBC CPU | 3DES eip93 | authenc sha1+aes CPU | authenc eip93 | authenc sha256+aes CPU | authenc eip93 |
