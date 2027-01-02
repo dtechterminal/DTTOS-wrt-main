@@ -18,7 +18,7 @@ endif
 obj-$(if $(CONFIG_ARCH_AIROHA),m) += phy-airoha-xpon-en7523.o
 obj-m += gpon-rxmon.o
 
-bosa-rx-y := bosa-rx-core.o bosa-rx-semtech.o
+bosa-rx-y := bosa-rx-core.o bosa-rx-semtech.o bosa-rx-macom.o
 optical_frontend-y := optical-core.o optical-hwmon.o
 phy-airoha-xpon-y := phy-xpon-core.o
 phy-airoha-xpon-en7528-y := phy-xpon-en7528.o
