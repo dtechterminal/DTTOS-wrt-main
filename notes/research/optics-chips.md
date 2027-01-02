@@ -21,6 +21,21 @@ untested, here and in the status.**
 | MT41P | EN7570, EN7571; the board has an EN7571 | the chip's driver; its PON PHY has received nothing yet |
 | JCOW407/414 | EN7571 in its stock log (notes of another project) | the chip's driver; no router image yet |
 
+### Which of them a G-2425G can have
+
+Speeds from the makers' own product pages and selection guide (January 2027). The
+G-2425G's SoC receives 2.5G and sends 1.25G.
+
+| Chip | Maker | Receives / sends | On a G-2425G |
+|---|---|---|---|
+| UX3320 | Xiamen UX | GPON | yes, most units |
+| GN25L98 | Semtech | up to 3.1G / 3.1G, for GPON | yes, one unit seen (issue 224) |
+| M02180, M02181C | Mindspeed | GPON | maybe: the unit in issue 224 has a start script for Mindspeed chips |
+| GN28L95, GN28L97 | Semtech | 10G / 2.5G | not to be expected |
+| GN28L96, GN28L98 | Semtech | 10G / 10G | not to be expected |
+| UX3361 | Xiamen UX | 10G / 2.5G (press reports, no data sheet) | not to be expected |
+| HLC10P6 | HiLight | 10G / 10G | not to be expected |
+
 ## bosa-rx: one receive-only driver for the chips that are not a UX3320
 
 `g2425g-gpon load` loads `ux3320.ko` first, as always. Only when that finds no
@@ -95,7 +110,9 @@ bytes, CRC over the first 254, stored at 392. Stock reads it from a configuratio
 file, not from `bosa`, so on a real unit it may be missing there: then the APD is
 left alone. *Run* with 40 made-up records: no difference.
 
-No start script we have seen accepts this chip on a G-2425G.
+Its receiver is made for 10G and its transmitter for 2.5G. Nokia's driver sets it
+up in one way only. No start script we have seen accepts it on a G-2425G, so this
+part is here in case, and least likely to be used.
 
 ## GN28L96, GN28L97, GN28L98 (Semtech): 10G chips
 
@@ -110,7 +127,7 @@ open driver, written from the data sheet, offers only 10G modes. A G-2425G has a
 |---|---|---|
 | UX3361 (Xiamen UX) | name in bank 3 register 0xf5, like the UX3320 (*open*, a ZTE tool in coolsnowwolf/lede) | stock driver |
 | M02180, M02181C (Mindspeed, now MACOM) | M02181C: bank 0x82 register 0xa9 high half 1, 8 or 9 (*read*); the record is 512 bytes, CRC in the last two | being worked on |
-| HLC10P6 | nothing public found, not even the maker | stock driver |
+| HLC10P6 (HiLight) | a 10G/10G laser driver and amplifier with APD control (maker's guide) | how to recognise it, its registers, stock driver |
 | GN25L95 | bank 2 register 0xd1 high half 0xa (*open*) | no Nokia driver for it seen |
 | EN7570 (Airoha) | see `en7570.md` | being worked on |
 
