@@ -1,7 +1,7 @@
-From e2e1fe94c49351011655a6f67762d6d396c9679f Mon Sep 17 00:00:00 2001
+From 76b81a0db7ace238b5ad7a016e600be15223f452 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Tue, 1 Dec 2026 20:09:07 +0530
-Subject: [PATCH 20/87] econet-eth: per-flow counters from the PPE accounting
+Subject: [PATCH 20/88] econet-eth: per-flow counters from the PPE accounting
  groups
 
 FoE v1 entries have no byte or packet counters, so FLOW_CLS_STATS

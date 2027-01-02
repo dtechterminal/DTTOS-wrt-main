@@ -1,7 +1,7 @@
-From ffa0d6997c53cafdba23e125ff07adf4e035874a Mon Sep 17 00:00:00 2001
+From 74b6afd48b9e1d9ce5cedb0325cc9893dbb9ba3a Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Tue, 1 Dec 2026 06:19:56 +0530
-Subject: [PATCH 05/87] econet: en7528: Nokia G-2425G: working Ethernet, UBI
+Subject: [PATCH 05/88] econet: en7528: Nokia G-2425G: working Ethernet, UBI
  rootfs, Wi-Fi, LEDs
 
 - econet-eth: link the RX descriptors through next_idx. Left at 0 the

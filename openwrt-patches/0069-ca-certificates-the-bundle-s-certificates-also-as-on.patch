@@ -1,7 +1,7 @@
-From 969b99361303f6525555f04b52ffe46ea2ce821f Mon Sep 17 00:00:00 2001
+From a4e709584b7e96363fed875e7ccaeb7a07bd0839 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Tue, 29 Dec 2026 19:39:01 +0530
-Subject: [PATCH 68/87] ca-certificates: the bundle's certificates also as one
+Subject: [PATCH 68/88] ca-certificates: the bundle's certificates also as one
  file each
 
 A program that is given the bundle keeps all 120 certificates parsed in its

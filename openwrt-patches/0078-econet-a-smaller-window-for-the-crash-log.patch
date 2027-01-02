@@ -1,7 +1,7 @@
-From 627db2cce42ad6687fa3291543c06de1d776c4e2 Mon Sep 17 00:00:00 2001
+From 984f95439726309c9520dbeafe7330c898293181 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Tue, 29 Dec 2026 20:26:10 +0530
-Subject: [PATCH 77/87] econet: a smaller window for the crash log
+Subject: [PATCH 77/88] econet: a smaller window for the crash log
 
 The workspace is taken at boot and only used in a crash: about 190 kB less.
 

@@ -1,7 +1,7 @@
-From b7d37a22be60d0b80e0c1817b6c156be001e8a3c Mon Sep 17 00:00:00 2001
+From 9238180d7b4488ecf1781a5b55e065267fd18a71 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Tue, 29 Dec 2026 19:25:16 +0530
-Subject: [PATCH 67/87] rpcd: free the memory of idle ucode plugins
+Subject: [PATCH 67/88] rpcd: free the memory of idle ucode plugins
 
 rpcd keeps every ucode plugin compiled in a VM of its own from boot on. The 22
 plugins of the web interface take 3.9 MB of the 4.4 MB rpcd holds, also on a

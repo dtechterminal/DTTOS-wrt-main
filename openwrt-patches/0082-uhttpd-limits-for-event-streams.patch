@@ -1,7 +1,7 @@
-From 78f9e7ca1c549768d958947eb4dbcf5ccc371354 Mon Sep 17 00:00:00 2001
+From 1d625874d8ad18db8bc68713d1f87e5914260f07 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Thu, 31 Dec 2026 10:51:58 +0530
-Subject: [PATCH 81/87] uhttpd: limits for event streams
+Subject: [PATCH 81/88] uhttpd: limits for event streams
 
 A stream (GET /ubus/subscribe/...) has no end of its own. Tried with the
 router's own web server under qemu: a page that stops reading makes its

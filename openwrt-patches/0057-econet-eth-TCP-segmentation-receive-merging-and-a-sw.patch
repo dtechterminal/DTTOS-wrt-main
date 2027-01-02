@@ -1,7 +1,7 @@
-From e7b2ac92e5c840857a37d7a4a6fc237081c8a0af Mon Sep 17 00:00:00 2001
+From 972dd5172a15fdab08e4bd63fd48e2c1648e9eaa Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Thu, 24 Dec 2026 04:40:26 +0530
-Subject: [PATCH 57/87] econet-eth: TCP segmentation, receive merging and a
+Subject: [PATCH 57/88] econet-eth: TCP segmentation, receive merging and a
  switch tag fix
 
 Three driver patches for traffic that goes through the router's CPU:

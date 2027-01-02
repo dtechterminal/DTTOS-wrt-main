@@ -1,7 +1,7 @@
-From 750e0f93ba1025c5a178fc9b7682a6fad9f0cab2 Mon Sep 17 00:00:00 2001
+From a3afdc814e0eed6ea83480e56630d29e60968277 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Tue, 29 Dec 2026 19:27:55 +0530
-Subject: [PATCH 66/87] mac80211: fewer queue flows on routers with 256 MB or
+Subject: [PATCH 66/88] mac80211: fewer queue flows on routers with 256 MB or
  less
 
 1024 flows per radio instead of 4096: frees 288 KB per radio.

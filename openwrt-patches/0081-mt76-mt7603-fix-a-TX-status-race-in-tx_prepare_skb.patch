@@ -1,7 +1,7 @@
-From 2f86059bd3fe8cd6dddfc7dc47010931efc87517 Mon Sep 17 00:00:00 2001
+From f2d00a1964602c1c053957630ffa4e376409c652 Mon Sep 17 00:00:00 2001
 From: Abhinav <look4abhinav@users.noreply.github.com>
 Date: Tue, 29 Dec 2026 17:19:19 +0530
-Subject: [PATCH 80/87] mt76: mt7603: fix a TX status race in tx_prepare_skb
+Subject: [PATCH 80/88] mt76: mt7603: fix a TX status race in tx_prepare_skb
 
 mt7603_tx_prepare_skb() adds the skb to the wcid's status IDR before it
 builds the TXWI. Once the skb is there, a matching TX status makes

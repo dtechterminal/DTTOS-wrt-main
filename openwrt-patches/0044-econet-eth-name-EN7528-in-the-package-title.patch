@@ -1,7 +1,7 @@
-From bb0ed815679530653dc4f7552c783eefe498516b Mon Sep 17 00:00:00 2001
+From da736cdd84e139891858aab11841b8b68e578359 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Thu, 3 Dec 2026 07:01:16 +0530
-Subject: [PATCH 44/87] econet-eth: name EN7528 in the package title
+Subject: [PATCH 44/88] econet-eth: name EN7528 in the package title
 
 The driver runs on EN7528 too (the G-2425G and the other en7528 boards).
 AUTOLOAD stays: every econet board gets kmod-econet-eth from the target's

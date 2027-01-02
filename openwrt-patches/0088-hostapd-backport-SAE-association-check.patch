@@ -1,7 +1,7 @@
-From 71f92b76e8d4b9b8ffd217b055c22c43b87d9ad3 Mon Sep 17 00:00:00 2001
+From 4b9abc26340b48750ce2d645d4936fae26f75a91 Mon Sep 17 00:00:00 2001
 From: Jouni Malinen <j@w1.fi>
 Date: Tue, 29 Dec 2026 23:05:55 +0200
-Subject: [PATCH 87/87] hostapd: backport SAE association check (hostap
+Subject: [PATCH 87/88] hostapd: backport SAE association check (hostap
  2ce5ce3a3bff)
 
 Backport upstream hostap commit 2ce5ce3a3bffc5c212ef44d98e959ea8248d41b5

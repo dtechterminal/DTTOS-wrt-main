@@ -1,7 +1,7 @@
-From 02547463c0e8767c644a5004f6f5b236cafa6882 Mon Sep 17 00:00:00 2001
+From e59df0f387900a720d6fafd69bcc19ca11bd3396 Mon Sep 17 00:00:00 2001
 From: dttos <dttos@localhost>
 Date: Mon, 28 Dec 2026 21:08:36 +0530
-Subject: [PATCH 61/87] base-files: sysupgrade: write restored settings out at
+Subject: [PATCH 61/88] base-files: sysupgrade: write restored settings out at
  once
 
 The files of a restored backup were only in RAM for up to half a minute.

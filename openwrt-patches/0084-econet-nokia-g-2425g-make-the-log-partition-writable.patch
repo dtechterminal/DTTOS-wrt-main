@@ -1,7 +1,7 @@
-From 578c7f6ab174589284f814367d2ea20aa0cf3658 Mon Sep 17 00:00:00 2001
+From 4073476b179e67558b1fbc33e535326a158df2ef Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Thu, 31 Dec 2026 11:09:37 +0530
-Subject: [PATCH 83/87] econet: nokia g-2425g: make the log partition writable
+Subject: [PATCH 83/88] econet: nokia g-2425g: make the log partition writable
 
 The stock firmware keeps its logs in a 12 MiB UBI partition of its own.
 /usr/sbin/g2425g-logs keeps the system log there, so that it outlives a

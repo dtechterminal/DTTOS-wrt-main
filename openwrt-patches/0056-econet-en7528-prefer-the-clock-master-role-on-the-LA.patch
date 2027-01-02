@@ -1,7 +1,7 @@
-From b6e2f029087fe6b73b03c2ce35018311d62d6d28 Mon Sep 17 00:00:00 2001
+From daae5c0789caccdbe84561999dc0ab1e2ce5832e Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Thu, 24 Dec 2026 03:31:08 +0530
-Subject: [PATCH 56/87] econet: en7528: prefer the clock master role on the LAN
+Subject: [PATCH 56/88] econet: en7528: prefer the clock master role on the LAN
  ports
 
 On some cables the LAN ports negotiate gigabit with a switch but never

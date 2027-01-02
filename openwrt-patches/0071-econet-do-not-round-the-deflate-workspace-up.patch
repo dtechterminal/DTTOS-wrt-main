@@ -1,7 +1,7 @@
-From b349b6463048ef7e0c6b822b6faa022ee522cdb0 Mon Sep 17 00:00:00 2001
+From 105957d0e06f62d71d3f4a48af76a1aeab751616 Mon Sep 17 00:00:00 2001
 From: dttos <dttos@localhost>
 Date: Tue, 29 Dec 2026 20:01:20 +0530
-Subject: [PATCH 70/87] econet: do not round the deflate workspace up
+Subject: [PATCH 70/88] econet: do not round the deflate workspace up
 
 UBIFS allocates it at boot. It took 256 KiB for a need of 144 KiB.
 

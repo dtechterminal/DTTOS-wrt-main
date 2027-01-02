@@ -1,7 +1,7 @@
-From bd6b0e5324433078c7831e43122f6f71b38c5d45 Mon Sep 17 00:00:00 2001
+From af01c64fd242ce90b8b1a46fa792c7697be3d01e Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Wed, 30 Dec 2026 15:50:15 +0530
-Subject: [PATCH 79/87] build: do not name the builder's folder in packages
+Subject: [PATCH 79/88] build: do not name the builder's folder in packages
  from outside the tree
 
 A package that is linked into package/ from another folder is built in that

@@ -1,7 +1,7 @@
-From 779e012db930d2969223d8d8218172141b29dc61 Mon Sep 17 00:00:00 2001
+From 38c88b5fe4fe0505a52402537f52dc15265cd266 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Tue, 1 Dec 2026 23:36:04 +0530
-Subject: [PATCH 32/87] netifd: keep RPS off the SMT siblings of the interrupt
+Subject: [PATCH 32/88] netifd: keep RPS off the SMT siblings of the interrupt
  CPUs
 
 For a device whose NAPI runs as a softirq on the CPUs that take its

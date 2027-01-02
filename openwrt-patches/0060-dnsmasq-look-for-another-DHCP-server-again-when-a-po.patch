@@ -1,7 +1,7 @@
-From 04636843c56d53c63abf7c1052285e1a25625229 Mon Sep 17 00:00:00 2001
+From 1bf79e6897e4acad21232f9fb4b50c66a6dd7112 Mon Sep 17 00:00:00 2001
 From: dttos <dttos@localhost>
 Date: Mon, 28 Dec 2026 20:45:00 +0530
-Subject: [PATCH 60/87] dnsmasq: look for another DHCP server again when a port
+Subject: [PATCH 60/88] dnsmasq: look for another DHCP server again when a port
  has left the bridge
 
 The init script hands out no addresses on a network where another DHCP server
@@ -17,6 +17,7 @@ Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
  2 files changed, 18 insertions(+), 5 deletions(-)
 
 diff --git a/package/network/services/dnsmasq/Makefile b/package/network/services/dnsmasq/Makefile
+index 5dfda2b6..27d3339c 100644
 --- a/package/network/services/dnsmasq/Makefile
 +++ b/package/network/services/dnsmasq/Makefile
 @@ -10,7 +10,7 @@ include $(TOPDIR)/rules.mk
@@ -29,7 +30,7 @@ diff --git a/package/network/services/dnsmasq/Makefile b/package/network/service
  PKG_SOURCE:=$(PKG_NAME)-$(PKG_UPSTREAM_VERSION).tar.xz
  PKG_SOURCE_URL:=https://thekelleys.org.uk/dnsmasq/
 diff --git a/package/network/services/dnsmasq/files/dnsmasq.init b/package/network/services/dnsmasq/files/dnsmasq.init
-index e09ec1e3..2eb243ea 100755
+index 2ac208a0..226e40cf 100755
 --- a/package/network/services/dnsmasq/files/dnsmasq.init
 +++ b/package/network/services/dnsmasq/files/dnsmasq.init
 @@ -115,6 +115,7 @@ dhcp_calc() {
@@ -51,7 +52,7 @@ index e09ec1e3..2eb243ea 100755
  dhcp_probe_running() {
  	local start pid
  
-@@ -188,6 +193,7 @@ dhcp_probe_start() {
+@@ -199,6 +204,7 @@ dhcp_probe_start() {
  
  	# Before the probe is started
  	echo "$now - $token" > "$stamp.probing"
@@ -59,7 +60,7 @@ index e09ec1e3..2eb243ea 100755
  
  	# Not with the lock of the service, which is file descriptor 1000
  	(
-@@ -207,7 +213,7 @@ dhcp_probe_start() {
+@@ -220,7 +226,7 @@ dhcp_probe_start() {
  # Called before the configurations are written, with the instance when the
  # run is for one only
  dhcp_probe_begin() {
@@ -68,7 +69,7 @@ index e09ec1e3..2eb243ea 100755
  
  	# This run uses the results which are back
  	for f in "$DHCPPROBEDIR"/*.probing; do
-@@ -219,13 +225,20 @@ dhcp_probe_begin() {
+@@ -232,13 +238,20 @@ dhcp_probe_begin() {
  	# this run is for one instance: they still write the others
  	[ -n "$1" ] || rm -f "$DHCPPROBEDIR"/*.new
  

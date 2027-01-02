@@ -1,7 +1,7 @@
-From 75ec231fba60ca843e3594730e5161cad4b65615 Mon Sep 17 00:00:00 2001
+From 37116305c093150c5c0d205a2b874cc8b9243bdb Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Tue, 1 Dec 2026 20:19:09 +0530
-Subject: [PATCH 26/87] econet: mt7530: keep the CPU port in offloaded MDB
+Subject: [PATCH 26/88] econet: mt7530: keep the CPU port in offloaded MDB
  entries
 
 With IGMP/MLD snooping on, the mt7530 ATU entry for a group holds only
