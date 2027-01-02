@@ -20,7 +20,7 @@ index 10c4e4b..f0eb171 100644
  	offload: () => quiet(callOffload()),
  	gponStatus: () => quiet(callGponStatus()),
 diff --git a/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/devices.js b/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/devices.js
-index 18ae0c1..39352c8 100644
+index fc955d9..d2a5aa6 100644
 --- a/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/devices.js
 +++ b/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/devices.js
 @@ -9,6 +9,7 @@
@@ -29,9 +29,9 @@ index 18ae0c1..39352c8 100644
  'require cortex.chanai as chanai';
 +'require cortex.hw as hw';
  'require cortex.vlanui as vui';
+ 'require cortex.e as E';
  
- /*
-@@ -319,12 +320,22 @@ return view.extend({
+@@ -344,12 +345,22 @@ return view.extend({
  				meter(_('Memory'), m.total ? used / m.total * 100 : 0, m.total ? `${data.fmtBytes(used)} / ${data.fmtBytes(m.total)}` : '-'),
  				meter(_('Storage'), i.root?.total ? i.root.used / i.root.total * 100 : 0, i.root?.total ? `${data.fmtBytes(i.root.used * 1024)} / ${data.fmtBytes(i.root.total * 1024)}` : '-'),
  				meter(_('Temporary'), i.tmp?.total ? i.tmp.used / i.tmp.total * 100 : 0, i.tmp?.total ? `${data.fmtBytes(i.tmp.used * 1024)} / ${data.fmtBytes(i.tmp.total * 1024)}` : '-'),
@@ -56,10 +56,10 @@ index 18ae0c1..39352c8 100644
  	 * Wi-Fi throughput per SSID interface (collectd interface plugin, in RAM),
  	 * shown only for interfaces with recorded data; kept across refreshes.
 diff --git a/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/set/management.js b/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/set/management.js
-index 90febdd..fcb68fb 100644
+index ab73718..3114fbe 100644
 --- a/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/set/management.js
 +++ b/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/set/management.js
-@@ -10,6 +10,7 @@
+@@ -11,6 +11,7 @@
  'require cortex.slot as slot';
  'require cortex.update as upd';
  'require cortex.brand as brand';
@@ -67,7 +67,7 @@ index 90febdd..fcb68fb 100644
  'require cortex.voice as voice';
  'require cortex.report as report';
  'require cortex.reset as reset';
-@@ -44,11 +45,11 @@ return view.extend({
+@@ -47,11 +48,11 @@ return view.extend({
  
  	load() {
  		return Promise.all([ set.useStyles(), set.loadOpt([ 'system', 'luci', 'dropbear' ]), set.timezones(), slot.status(), data.deviceIcons(), upd.status(),
@@ -81,7 +81,7 @@ index 90febdd..fcb68fb 100644
  		/* System › Firmware moved to Updates; a trial boot or a check keeps it here */
  		if (location.hash == '#firmware' && us && !slot.isOpen(st)) {
  			location.replace(L.url('admin/settings/updates'));
-@@ -62,6 +63,7 @@ return view.extend({
+@@ -65,6 +66,7 @@ return view.extend({
  		this.ispOn = isp?.enabled !== false;
  		this.slot = st;
  		this.info = info || {};
@@ -89,7 +89,7 @@ index 90febdd..fcb68fb 100644
  		this.apps = appRoom(mounts);
  		this.board = board || {};
  		this.voice = vs;
-@@ -147,6 +149,9 @@ return view.extend({
+@@ -168,6 +170,9 @@ return view.extend({
  		if (this.apps)
  			store(_('Storage for Apps'), this.apps.size, this.apps.avail ?? this.apps.free);
  
@@ -100,10 +100,10 @@ index 90febdd..fcb68fb 100644
  	},
  
 diff --git a/packages/luci-app-cortex/root/usr/share/rpcd/acl.d/luci-app-cortex.json b/packages/luci-app-cortex/root/usr/share/rpcd/acl.d/luci-app-cortex.json
-index e603ee3..b0a7a60 100644
+index dcc9251..c4d9056 100644
 --- a/packages/luci-app-cortex/root/usr/share/rpcd/acl.d/luci-app-cortex.json
 +++ b/packages/luci-app-cortex/root/usr/share/rpcd/acl.d/luci-app-cortex.json
-@@ -15,7 +15,7 @@
+@@ -16,7 +16,7 @@
  				"file": [ "read", "list", "exec" ],
  				"uci": [ "get", "changes" ],
  				"cortex.clientid": [ "list", "history", "get_settings" ],

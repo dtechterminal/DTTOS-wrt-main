@@ -1,8 +1,8 @@
 diff --git a/packages/cortex-report/files/cortex-report.uc b/packages/cortex-report/files/cortex-report.uc
-index b0a6f2a..d3fd063 100644
+index 1504a1e..299adbb 100644
 --- a/packages/cortex-report/files/cortex-report.uc
 +++ b/packages/cortex-report/files/cortex-report.uc
-@@ -346,7 +346,7 @@ echo "dropbear log (newest 60 lines):"; logread -e dropbear 2>/dev/null | tail -
+@@ -348,7 +348,7 @@ echo "dropbear log (newest 60 lines):"; logread -e dropbear 2>/dev/null | tail -
  		text = substr(text, 0, MAX - 200 * 1024) + '\n\n[... cut: the report was too long ...]\n\n' + substr(text, -(200 * 1024 - 100));
  	}
  
@@ -12,10 +12,10 @@ index b0a6f2a..d3fd063 100644
  		'and device names are replaced by tokens like <v4-1>. Read it before you share it.\n' +
  		`Hidden: ${join(', ', map(sort(keys(red.counts)), (k) => `${k} ${red.counts[k]}`)) || 'nothing'}\n`;
 diff --git a/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/brand.js b/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/brand.js
-index 520f2ed..e3b789f 100644
+index e909348..ed56d1b 100644
 --- a/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/brand.js
 +++ b/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/brand.js
-@@ -22,7 +22,7 @@ const LOGO_TYPES = [ 'svg', 'png' ];
+@@ -23,7 +23,7 @@ const LOGO_TYPES = [ 'svg', 'png' ];
  /* the web directory of the custom files (cortex-brand.uc DIR, header.ut) */
  const CUSTOM_DIR = 'cortex-custom';
  const DIR = L.resource(`../${CUSTOM_DIR}`);
@@ -24,7 +24,7 @@ index 520f2ed..e3b789f 100644
  /* boards the login page's product photo shows (sysauth.ut keeps the same
     pattern; tests/brand checks they match) */
  const PHOTO_MODEL = /G-2425G/;
-@@ -49,7 +49,7 @@ return baseclass.extend({
+@@ -50,7 +50,7 @@ return baseclass.extend({
  		const img = E('img', { 'class': 'u-logo-prev', 'alt': '' });
  		const what = E('span', { 'class': 'u-muted' });
  		const msg = E('span', { 'class': 'u-logo-msg' });
@@ -33,7 +33,7 @@ index 520f2ed..e3b789f 100644
  		const file = E('input', { 'type': 'file', 'accept': LOGO_TYPES.map((t) => `.${t}`).concat(LOGO_TYPES.map((t) => MIME[t])).join(','), 'hidden': '' });
  		const rm = E('button', { 'type': 'button', 'class': 'btn' }, [ _('Remove') ]);
  		const say = (t, bad) => { dom.content(msg, t || ''); msg.className = `u-logo-msg${bad ? ' u-bad' : t ? ' u-ok' : ''}`; };
-@@ -58,9 +58,10 @@ return baseclass.extend({
+@@ -59,9 +59,10 @@ return baseclass.extend({
  			const own = cur?.file;
  
  			if (cur?.max > 0) max = cur.max;
@@ -46,10 +46,10 @@ index 520f2ed..e3b789f 100644
  			   is shown as max / 1024 ("64 KB", the router's MAX), so a file at the
  			   limit reads 64.0 KB, not 65.5 KB */
 diff --git a/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/slot.js b/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/slot.js
-index e7c397e..07ab4dd 100644
+index aad4270..a519ccd 100644
 --- a/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/slot.js
 +++ b/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/slot.js
-@@ -32,6 +32,17 @@ const BOOT_FAIL_FALLBACK = 9;
+@@ -33,6 +33,17 @@ const BOOT_FAIL_FALLBACK = 9;
     seconds, and how many answers in a row may be missing before the page says so */
  const ASK_CHECKING = 3, ASK_TRIAL = 60, MISSED = 3;
  
@@ -67,7 +67,7 @@ index e7c397e..07ab4dd 100644
  function minutes(sec) {
  	if (sec == null) return null;
  	if (sec < 60) return _('less than a minute');
-@@ -86,6 +97,8 @@ return baseclass.extend({
+@@ -87,6 +98,8 @@ return baseclass.extend({
  			if (!s?.available) return null;
  
  			s._at = Date.now();
@@ -76,7 +76,7 @@ index e7c397e..07ab4dd 100644
  			return s;
  		});
  	},
-@@ -146,8 +159,8 @@ return baseclass.extend({
+@@ -152,8 +165,8 @@ return baseclass.extend({
  	keep(onchange, anyway) {
  		return guarded(callKeep, anyway ? _('Use this firmware anyway?') : _('Keep OpenWrt?'), [
  			anyway ? E('p', {}, [ _('The router could not confirm that this firmware works. First see for yourself that your network, WiFi and Internet do.') ]) : '',
@@ -87,7 +87,7 @@ index e7c397e..07ab4dd 100644
  		], anyway ? _('Use it anyway') : _('Keep OpenWrt'), 'cbi-button-positive important', (res) => {
  			ui.hideModal();
  			ui.addNotification(null, E('p', {}, [ _('OpenWrt is now the default firmware. The previous boot flags were saved in %s.').format(res.save_dir) ]), 'info');
-@@ -158,8 +171,9 @@ return baseclass.extend({
+@@ -164,8 +177,9 @@ return baseclass.extend({
  
  	revert() {
  		return guarded(callRevert, _('Return to the stock firmware?'), [
@@ -99,7 +99,7 @@ index e7c397e..07ab4dd 100644
  		], _('Return to stock'), 'cbi-button-negative important', () => {
  			ui.showModal(_('Restarting into the stock firmware…'), [
  				E('p', {}, [ _('This page will not come back: after the restart the stock web interface answers at this address instead.') ])
-@@ -240,7 +254,7 @@ return baseclass.extend({
+@@ -246,7 +260,7 @@ return baseclass.extend({
  			return E('p', { 'class': 'u-muted' }, [ _('This router has no second firmware slot to manage.') ]);
  
  		const w = s.record || {};
@@ -108,7 +108,7 @@ index e7c397e..07ab4dd 100644
  		const maxFail = +s.max_fail > 0 ? +s.max_fail : BOOT_FAIL_FALLBACK;
  		const next = SLOT[s.next_slot] || (w.next_active == 1 && w.commit == 1 ? SLOT.B : w.next_active == 0 ? SLOT.A : _('Slot %d').format(w.next_active));
  		const dflt = SLOT[s.default_slot] || (w.commit == 1 ? SLOT.B : SLOT.A);
-@@ -252,16 +266,18 @@ return baseclass.extend({
+@@ -258,16 +272,18 @@ return baseclass.extend({
  			trial ?
  			E('div', { 'class': 'u-sinfo warn' }, [ data.icon('triangle-alert'), E('span', {}, [ (failed ? _('This firmware did not pass its check.') : _('This is a trial boot.')) + ' ' + this.countdown(s) ]) ]) :
  			s.state == 'committed' ?
@@ -236,15 +236,15 @@ index 0000000..c3d767c
 +	process.exit(failed ? 1 : 0);
 +})();
 diff --git a/packages/luci-theme-cortex/Makefile b/packages/luci-theme-cortex/Makefile
-index 31fe94f..7a9fe27 100644
+index 7a9fe27..6681b00 100644
 --- a/packages/luci-theme-cortex/Makefile
 +++ b/packages/luci-theme-cortex/Makefile
 @@ -14,7 +14,7 @@ include $(TOPDIR)/rules.mk
  PKG_NAME:=luci-theme-cortex
  LUCI_NAME:=luci-theme-cortex
  PKG_VERSION:=1.0.0
--PKG_RELEASE:=6
-+PKG_RELEASE:=7
+-PKG_RELEASE:=7
++PKG_RELEASE:=8
  
  LUCI_TITLE:=Cortex theme
  LUCI_DESCRIPTION:=Card-based LuCI theme with a dark icon rail, section \
@@ -283,7 +283,7 @@ index bd1049c..f57e6c3 100644
  const SETUP_SEEN = 'cortex.setup.checked';
  
 diff --git a/packages/luci-theme-cortex/ucode/template/themes/cortex/header.ut b/packages/luci-theme-cortex/ucode/template/themes/cortex/header.ut
-index 540c658..ffba155 100644
+index d6519dd..7abb566 100644
 --- a/packages/luci-theme-cortex/ucode/template/themes/cortex/header.ut
 +++ b/packages/luci-theme-cortex/ucode/template/themes/cortex/header.ut
 @@ -30,14 +30,18 @@
@@ -331,10 +331,10 @@ index 540c658..ffba155 100644
 -				<svg viewBox="0 0 32 32" aria-hidden="true"><use href="{{ media }}/logo.svg?v={{ cxv }}#glyph"/></svg>
 +				<svg viewBox="0 0 32 32" aria-hidden="true"><use href="{{ cxmark }}?v={{ cxv }}#glyph"/></svg>
  			</a>
- 			<span class="u-appname" title="{{ striptags(boardinfo.model ?? '') }}">
+ 			<span class="u-appname" title="{{ entityencode(boardinfo.model ?? '', true) }}">
  				{% if (cxbrand?.svg): %}
 diff --git a/packages/luci-theme-cortex/ucode/template/themes/cortex/sysauth.ut b/packages/luci-theme-cortex/ucode/template/themes/cortex/sysauth.ut
-index cc17b1a..3906349 100644
+index 71bb0b0..28867c7 100644
 --- a/packages/luci-theme-cortex/ucode/template/themes/cortex/sysauth.ut
 +++ b/packages/luci-theme-cortex/ucode/template/themes/cortex/sysauth.ut
 @@ -20,7 +20,7 @@
@@ -345,4 +345,4 @@ index cc17b1a..3906349 100644
 +		<svg class="u-login-mark" viewBox="0 0 32 32" aria-hidden="true"><use href="{{ cx.mark ?? `${media}/logo.svg` }}#mark"/></svg>
  		{% endif %}
  		{# the router's name; on wide screens it moves under the photo #}
- 		<h1 class="u-login-ver">{{ striptags(board.hostname ?? '') }}</h1>
+ 		<h1 class="u-login-ver">{{ entityencode(board.hostname ?? '', true) }}</h1>
