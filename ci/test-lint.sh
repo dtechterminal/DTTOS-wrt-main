@@ -18,7 +18,7 @@ TOP=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 
-FILES="ci/build.sh ci/sqlite.sh tools/flash/common.h configs/files/sbin/g2425g-deadman
+FILES="ci/build.sh ci/sqlite.sh ci/regdb.sh tools/flash/common.h configs/files/sbin/g2425g-deadman
 installer/install.sh installer/install-from-pc.ps1
 configs/files/etc/uci-defaults/99-g2425g-slotb-test notes/release-pipeline.md configs/files/lib/g2425g/flavour.sh
 packages/g2425g-voice/files/voice-paths.sh

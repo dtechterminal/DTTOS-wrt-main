@@ -1,0 +1,5 @@
+# The WiFi rules of each country, newer than OpenWrt's: ci/regdb.sh. Written by
+# "ci/regdb.sh pin"; "ci/regdb.sh watch" says when OpenWrt has caught up.
+VERSION=2026.12.31
+SHA256=f50758d19d5659f60a85a614e6681b2b8d09ef3db2f65e14979d3713db5afb6e
+SIGNED_BY=B3F2469D78D78BD09D366F37C94035C21B4F2AEB

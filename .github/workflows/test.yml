@@ -38,6 +38,11 @@ jobs:
         if: hashFiles('configs/sqlite.pin') != ''
         run: ci/sqlite.sh verify
 
+      # only there while OpenWrt is behind kernel.org
+      - name: Signature and checksum of the WiFi country rules, when they are pinned here
+        if: hashFiles('configs/regdb.pin') != ''
+        run: ci/regdb.sh verify
+
       - name: Flash tools and installer
         run: |
           make -C tools/flash host
