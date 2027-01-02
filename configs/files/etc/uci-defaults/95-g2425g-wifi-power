@@ -4,13 +4,14 @@
 # Until 2026-12-13 a G-2425G whose calibration is in stock's config volume only
 # (issue #28) sent at 3 dBm, and that was the most the pages offered: "High" was
 # saved as 3, "Medium" and "Low" as 0. Its calibration is found since, but the
-# saved number still holds the radio down.
+# driver still asks for the saved number. The chip does not use that today
+# (notes/research/wifi.md); once it does, the number would hold the radio down.
 #
 # Such a number is told from a wish by all of this: the unit is of that kind (the
 # "config" source in its wifi-cal block), it is the 5 GHz radio, the number is
 # exactly 3 or 0, and this looks once (the mark below), so a 3 that somebody
 # picks from now on stays. Any other number stays, here and on every other unit:
-# the WiFi page shows it beside what Auto gives.
+# the WiFi page shows it beside what Auto allows.
 mark=system.@system[0].g2425g_txpower
 
 [ -r /lib/g2425g/wifi-cal.sh ] || exit 0
