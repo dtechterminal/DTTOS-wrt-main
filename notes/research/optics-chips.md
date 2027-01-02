@@ -16,9 +16,9 @@ untested, here and in the status.**
 | Router | Chips its stock firmware knows | What we have |
 |---|---|---|
 | Nokia G-2425G | Drivers for gn25l98, gn28l95/96/97/98, hlc10p6, m02180, m02181c, ux3320, ux3361 lie in one folder for many Nokia models (file list in g2425g-openwrt issue 224 and older images). Its start script takes only UX3320 and GN25L98 (2020/22), and GN28L96 too (February 2025) | UX3320: works. Others: this note |
-| RH821GWV-DG | EN7570, EN7571; the unit has an EN7571 | works (`en7570.md`) |
+| RH821GWV-DG | EN7570, EN7571; the unit has an EN7571 | works (`en7570.md`). EN7570: receive-only and untested, in no image |
 | H660GM-A | EN7570, EN7571; the board has an EN7571 | the chip's driver; the fibre packages are not in its image |
-| MT41P | EN7570, EN7571; the board has an EN7571 | the chip's driver; its PON PHY has received nothing yet |
+| MT41P | EN7571; the EN7570 code is there but its detection always says no. The board has an EN7571 | the chip's driver; its PON PHY has received nothing yet |
 | JCOW407/414 | EN7571 in its stock log (notes of another project) | the chip's driver; no router image yet |
 
 ### Which of them a G-2425G can have
@@ -183,7 +183,12 @@ shown as unknown), then `g2425g-gpon status`.
 | UX3361 (Xiamen UX) | name in bank 3 register 0xf5, like the UX3320 (*open*, a ZTE tool in coolsnowwolf/lede) | stock driver |
 | HLC10P6 (HiLight) | a 10G/10G laser driver and amplifier with APD control (maker's guide) | how to recognise it, its registers, stock driver |
 | GN25L95 | bank 2 register 0xd1 high half 0xa (*open*) | no Nokia driver for it seen |
-| EN7570 (Airoha) | see `en7570.md` | being worked on |
+
+## EN7570 (Airoha)
+
+Not in bosa-rx: it sits at 0x70 on the EN7571's bus and shares its registers, so
+`en7571.ko` takes it (`packages/g2425g-optics-en7571`). Receive-only and untested.
+Facts, proofs and steps: `en7570.md`, section 11.
 
 ## What a person with another chip can send
 

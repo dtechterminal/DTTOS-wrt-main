@@ -28,7 +28,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=g2425g-gpon-onu
 PKG_VERSION:=0.1
-PKG_RELEASE:=28
+PKG_RELEASE:=29
 PKG_LICENSE:=GPL-2.0-only
 PKG_MAINTAINER:=Ankur Pandey <ankurpandeyvns@gmail.com>
 
@@ -118,7 +118,7 @@ define Build/Prepare
 	$(CP) ../g2425g-gpon/src/include $(PKG_BUILD_DIR)/src/
 	$(CP) ../g2425g-gpon/src/xpon.h $(PKG_BUILD_DIR)/src/
 	mkdir -p $(PKG_BUILD_DIR)/src/en7571
-	$(CP) ../g2425g-optics-en7571/src/en7571-* $(PKG_BUILD_DIR)/src/en7571/
+	$(CP) ../g2425g-optics-en7571/src/en757* $(PKG_BUILD_DIR)/src/en7571/
 	$(CP) ../g2425g-omci/src/include/g2425g_omci_uapi.h $(PKG_BUILD_DIR)/src/include/
 endef
 

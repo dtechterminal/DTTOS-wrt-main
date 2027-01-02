@@ -1,0 +1,469 @@
+# load
+r 170 1
+r 15c 1
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+= 0
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 133 1
+state valid=1b ready=0 los=1 fault=1 on=0
+r 13e 2
+telemetry valid=4 0 mdegC 0 uV 0 uA 0 nW
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 133 1
+r 13e 2
+driver=en7571 0.1
+build=rx-only
+id=3
+revision=3
+calibration=1
+ddm_on=0
+rx_on=0
+writes=0
+apd_mv=0
+rx_los=1
+tx_fault=1
+tx_light=0
+tx_loop=0
+tx_bias_code=0
+tx_mod_code=0
+tx_enabled=0
+bias_ua=0
+# ddm_start
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 024 1
+w 024 a7
+r 159 1
+w 159 b1
+r 154 2
+r 159 1
+w 159 b1
+r 154 2
+r 159 1
+w 159 b1
+r 154 2
+r 159 1
+w 159 b1
+r 154 2
+r 159 1
+w 159 b1
+r 154 2
+r 159 1
+w 159 b1
+r 154 2
+r 159 1
+w 159 b1
+r 154 2
+r 159 1
+w 159 b1
+r 154 2
+r 024 1
+w 024 a1
+r 025 1
+w 025 ed
+r 159 1
+w 159 b1
+r 154 2
+r 159 1
+w 159 b1
+r 154 2
+r 159 1
+w 159 b1
+r 154 2
+r 159 1
+w 159 b1
+r 154 2
+r 159 1
+w 159 b1
+r 154 2
+r 159 1
+w 159 b1
+r 154 2
+r 159 1
+w 159 b1
+r 154 2
+r 159 1
+w 159 b1
+r 154 2
+r 025 1
+w 025 a1
+r 015 1
+w 015 f1
+r 024 1
+w 024 a3
+r 159 1
+w 159 b1
+r 154 2
+r 024 1
+w 024 a1
+r 015 1
+w 015 b1
+r 024 1
+w 024 a3
+r 159 1
+w 159 b1
+r 154 2
+r 024 1
+w 024 a1
+r 015 1
+w 015 a1
+r 046 1
+w 046 a1
+wait 50
+r 044 1
+r 024 1
+w 024 a9
+r 159 1
+w 159 b1
+r 154 2
+r 024 1
+w 024 a1
+= 0
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 133 1
+state valid=1b ready=0 los=1 fault=1 on=0
+r 13e 2
+r 014 1
+w 014 b1
+r 024 1
+w 024 a1
+r 159 1
+w 159 b1
+r 154 2
+r 024 1
+w 024 a1
+r 014 1
+w 014 a1
+r 024 1
+w 024 a9
+r 159 1
+w 159 b1
+r 154 2
+r 024 1
+w 024 a1
+r 024 1
+w 024 a3
+r 203 1
+w 203 f1
+r 016 1
+w 016 a5
+r 203 1
+w 203 f1
+wait 20
+r 200 4
+r 016 1
+w 016 a4
+r 203 1
+w 203 f1
+wait 20
+r 200 4
+r 016 1
+w 016 a3
+r 203 1
+w 203 f1
+wait 20
+r 200 4
+r 203 1
+w 203 01
+r 016 1
+w 016 a5
+r 024 1
+w 024 a1
+telemetry valid=7 34621 mdegC 3301482 uV 0 uA 0 nW
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 133 1
+r 13e 2
+r 014 1
+w 014 b1
+r 024 1
+w 024 a1
+r 159 1
+w 159 b1
+r 154 2
+r 024 1
+w 024 a1
+r 014 1
+w 014 a1
+r 024 1
+w 024 a9
+r 159 1
+w 159 b1
+r 154 2
+r 024 1
+w 024 a1
+r 024 1
+w 024 a3
+r 203 1
+w 203 71
+r 016 1
+w 016 a5
+r 203 1
+w 203 f1
+wait 20
+r 200 4
+r 016 1
+w 016 a4
+r 203 1
+w 203 f1
+wait 20
+r 200 4
+r 016 1
+w 016 a3
+r 203 1
+w 203 f1
+wait 20
+r 200 4
+r 203 1
+w 203 01
+r 016 1
+w 016 a5
+r 024 1
+w 024 a1
+driver=en7571 0.1
+build=rx-only
+id=3
+revision=3
+calibration=1
+ddm_on=1
+rx_on=0
+writes=71
+apd_mv=0
+rx_los=1
+tx_fault=1
+tx_light=0
+tx_loop=0
+tx_bias_code=0
+tx_mod_code=0
+tx_enabled=0
+temperature_mc=34621
+voltage_uv=3301482
+bias_ua=0
+# rx_start
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 11c 1
+w 11c a1
+r 11d 1
+w 11d bf
+r 027 1
+w 027 a5
+r 026 1
+w 026 e1
+r 121 1
+w 121 bf
+r 120 1
+w 120 85
+r 11f 1
+w 11f 98
+r 11e 1
+w 11e a8
+r 024 1
+w 024 a9
+r 159 1
+w 159 b1
+r 154 2
+r 024 1
+w 024 a1
+r 030 1
+w 030 3a
+r 032 1
+w 032 a1
+r 031 1
+w 031 a1
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+= 0
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 133 1
+state valid=1f ready=1 los=1 fault=1 on=0
+r 13e 2
+r 014 1
+w 014 b1
+r 024 1
+w 024 a1
+r 159 1
+w 159 b1
+r 154 2
+r 024 1
+w 024 a1
+r 014 1
+w 014 a1
+r 024 1
+w 024 a9
+r 159 1
+w 159 b1
+r 154 2
+r 024 1
+w 024 a1
+r 024 1
+w 024 a3
+r 203 1
+w 203 71
+r 016 1
+w 016 a5
+r 203 1
+w 203 f1
+wait 20
+r 200 4
+r 016 1
+w 016 a4
+r 203 1
+w 203 f1
+wait 20
+r 200 4
+r 016 1
+w 016 a3
+r 203 1
+w 203 f1
+wait 20
+r 200 4
+r 203 1
+w 203 01
+r 016 1
+w 016 a5
+r 024 1
+w 024 a1
+telemetry valid=17 34621 mdegC 3301482 uV 0 uA 99836 nW
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 133 1
+r 13e 2
+r 014 1
+w 014 b1
+r 024 1
+w 024 a1
+r 159 1
+w 159 b1
+r 154 2
+r 024 1
+w 024 a1
+r 014 1
+w 014 a1
+r 024 1
+w 024 a9
+r 159 1
+w 159 b1
+r 154 2
+r 024 1
+w 024 a1
+r 024 1
+w 024 a3
+r 203 1
+w 203 71
+r 016 1
+w 016 a5
+r 203 1
+w 203 f1
+wait 20
+r 200 4
+r 016 1
+w 016 a4
+r 203 1
+w 203 f1
+wait 20
+r 200 4
+r 016 1
+w 016 a3
+r 203 1
+w 203 f1
+wait 20
+r 200 4
+r 203 1
+w 203 01
+r 016 1
+w 016 a5
+r 024 1
+w 024 a1
+driver=en7571 0.1
+build=rx-only
+id=3
+revision=3
+calibration=1
+ddm_on=1
+rx_on=1
+writes=123
+apd_mv=35460
+rx_los=1
+tx_fault=1
+tx_light=0
+tx_loop=0
+tx_bias_code=0
+tx_mod_code=0
+tx_enabled=0
+temperature_mc=34621
+voltage_uv=3301482
+bias_ua=0
+rx_power_nw=99836
+# once a minute
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 024 1
+w 024 a9
+r 159 1
+w 159 b1
+r 154 2
+r 024 1
+w 024 a1
+r 030 1
+w 030 3a
+# rx_start off and on
+r 031 1
+w 031 a0
+r 030 1
+w 030 00
+= 0 0
+# unload
+# after a start of the stock firmware
+r 170 1
+r 15c 1
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+= 0
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+= -16 -11
