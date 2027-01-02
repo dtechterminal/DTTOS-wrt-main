@@ -441,6 +441,47 @@ On an H660GM-A, driver loaded from memory [V]: 30 of 30 large jobs right (with o
 | 0091 and 0092 | right, twice | 14.4 and 13.7 MB/s |
 | 0091 and 0092, share signed, not encrypted (CPU does the signing) | right | 8.4 MB/s |
 
+### 7.2d AES-CMAC, and signing for the network share (2027-01-02, openwrt-patches/0093)
+
+Draft. Tested on a PC with a made-up engine and in two runs on an H660GM-A, modules from memory (below). Where it
+helps: `notes/research/crypto-engine-uses.md`.
+
+- **The engine has no CMAC.** It is AES-CBC of which only the last block counts, so `cmac(aes-eip93)` lets the engine do
+  that. The CPU prepares the last block. What the engine writes goes to a buffer that is cleared. Up to 1,024 B, and
+  messages that come in parts, go to the CPU.
+- **Pieces of 16 KiB.** A long message uses two small buffers in turn. While the engine works on one, the CPU
+  copies the other. No large buffer is needed.
+- **The network share** (337): ksmbd signs and checks with the CPU only. Messages of 8 KiB and more now go to the
+  engine, if there is one; on any error the CPU does it.
+
+Measure on a router: `tools/test/eip93/box/modes.sh` (speed and CPU load of each mode, CPU against engine, about a
+minute), correctness with `box/modes.txt` and `big/`.
+
+**On an H660GM-A [V]**, one run, 0.7 s for each figure, MB/s. The router was not quite idle, so single figures may be off by a fifth:
+
+| Mode, size | CPU | kernel's own way with the engine | 0093 |
+|---|---|---|---|
+| AES-CMAC, 64 KiB / 1 MiB | 12.5 / 12.1 | - | **51.0 / 53.8** |
+| AES-GCM, 64 KiB / 1 MiB | 4.6 / 6.2 | 12.1 / 9.9 | - |
+| AES-GCM, 1,424 B, 8 at once, AES-128 / 256 | 7.4 / 6.2 | 12.5 / 11.2 | - |
+| AES-CBC + SHA-256, 1,424 B, 8 at once, AES-128 / 256 | 4.6 / 6.5 | 43.6 / 45.4, one pass | - |
+| AES-XTS, 4 KiB, 8 at once, AES-128 / 256 | 14.1 / 10.7 | 59.7 / 49.0 | - |
+| GHASH alone, 16 KiB | 18.0 | - | - |
+
+A 32 MB file to a signed share over WiFi, one run: 10.2 MB/s before, **18.9 MB/s** after. CPU time for 1 MB to / from the
+router: 264 / 230 ms before, **119 / 111 ms** after.
+
+A second run had the driver with AES-CMAC alone (the first one had a draft of our own AES-GCM in it too). 32 MB there and back, twice:
+
+| Share | To the router | From the router | CPU time for 1 MB | Checksums |
+|---|---|---|---|---|
+| signed | 20.7 and 22.2 MB/s | 20.9 and 22.4 MB/s | 110-142 ms | the same, both times |
+| encrypted | 13.4 and 13.8 MB/s | 7.9 and 7.9 MB/s | 206-249 ms | the same, both times |
+
+- Random data against the CPU passed. Large requests: 46 of 46 right. No warning in the kernel log.
+- An encrypted share is slow from the router to the PC. 0093 does not touch that: the CPU time for 1 MB was the same
+  before it (202 ms). That speed was not measured before, and why it is slower than the other way is not known.
+
 ### 7.3 Speed (tcrypt, `sec=1`, AES-128, 8 requests in flight, MB/s, encrypt)
 
 | size | cbc(aes) CPU | cbc(aes-eip93) | cbc eip93 raw¹ | ctr eip93 raw¹ (CPU 9.5-13.9) | 3DES-CBC CPU | 3DES eip93 | authenc sha1+aes CPU | authenc eip93 | authenc sha256+aes CPU | authenc eip93 |

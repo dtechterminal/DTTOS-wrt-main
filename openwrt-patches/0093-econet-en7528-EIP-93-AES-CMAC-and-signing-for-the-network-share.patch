@@ -1,0 +1,785 @@
+From 095693cadc9db326d5c33b48d1acaa94bb0e052b Mon Sep 17 00:00:00 2001
+From: Ankur Pandey <ankurpandeyvns@gmail.com>
+Date: Sat, 2 Jan 2027 13:59:25 +0530
+Subject: [PATCH 93/94] econet: en7528: EIP-93: AES-CMAC, and signing for the
+ network share
+
+334 Keys are cleared before their memory is given back.
+335 cmac(aes) with the engine's AES-CBC.
+337 The network share (ksmbd) lets it sign messages of 8 KiB and more.
+---
+ package/kernel/linux/modules/crypto.mk        |   1 +
+ ...ear-keys-before-memory-is-given-back.patch |  46 ++
+ .../335-crypto-eip93-AES-CMAC.patch           | 517 ++++++++++++++++++
+ ...n-long-messages-with-a-crypto-engine.patch | 170 ++++++
+ 4 files changed, 734 insertions(+)
+ create mode 100644 target/linux/econet/patches-6.18/334-crypto-eip93-clear-keys-before-memory-is-given-back.patch
+ create mode 100644 target/linux/econet/patches-6.18/335-crypto-eip93-AES-CMAC.patch
+ create mode 100644 target/linux/econet/patches-6.18/337-ksmbd-sign-long-messages-with-a-crypto-engine.patch
+
+diff --git a/package/kernel/linux/modules/crypto.mk b/package/kernel/linux/modules/crypto.mk
+index 408f3c9..19f49e9 100644
+--- a/package/kernel/linux/modules/crypto.mk
++++ b/package/kernel/linux/modules/crypto.mk
+@@ -607,6 +607,7 @@ define KernelPackage/crypto-hw-eip93
+   DEPENDS:=@(TARGET_ramips_mt7621||TARGET_airoha||TARGET_econet_en7528) \
+ 	+kmod-crypto-authenc \
+ 	+kmod-crypto-cbc \
++	+kmod-crypto-cmac \
+ 	+kmod-crypto-des \
+ 	+kmod-crypto-md5 \
+ 	+kmod-crypto-sha1 \
+diff --git a/target/linux/econet/patches-6.18/334-crypto-eip93-clear-keys-before-memory-is-given-back.patch b/target/linux/econet/patches-6.18/334-crypto-eip93-clear-keys-before-memory-is-given-back.patch
+new file mode 100644
+index 0000000..c08ada9
+--- /dev/null
++++ b/target/linux/econet/patches-6.18/334-crypto-eip93-clear-keys-before-memory-is-given-back.patch
+@@ -0,0 +1,46 @@
++From: Ankur Pandey <ankurpandeyvns@gmail.com>
++Subject: [PATCH] crypto: eip93 - clear keys before memory is given back
++
++The records with the keys were freed as they are, and a copy of the
++expanded AES key stayed on the stack.
++
++Signed-off-by: Ankur Pandey <ankurpandeyvns@gmail.com>
++---
++--- a/drivers/crypto/inside-secure/eip93/eip93-aead.c
+++++ b/drivers/crypto/inside-secure/eip93/eip93-aead.c
++@@ -83,7 +83,7 @@ static void eip93_aead_cra_exit(struct crypto_tfm *tfm)
++ {
++ 	struct eip93_crypto_ctx *ctx = crypto_tfm_ctx(tfm);
++ 
++-	kfree(ctx->sa_record);
+++	kfree_sensitive(ctx->sa_record);
++ }
++ 
++ static int eip93_aead_setkey(struct crypto_aead *ctfm, const u8 *key,
++@@ -127,6 +127,7 @@ static int eip93_aead_setkey(struct crypto_aead *ctfm, const u8 *key,
++ 		break;
++ 	case EIP93_ALG_AES:
++ 		ret = aes_expandkey(&aes, keys.enckey, keys.enckeylen);
+++		memzero_explicit(&aes, sizeof(aes));
++ 		if (ret)
++ 			return ret;
++ 
++--- a/drivers/crypto/inside-secure/eip93/eip93-cipher.c
+++++ b/drivers/crypto/inside-secure/eip93/eip93-cipher.c
++@@ -89,7 +89,7 @@ static void eip93_skcipher_cra_exit(struct crypto_tfm *tfm)
++ {
++ 	struct eip93_crypto_ctx *ctx = crypto_tfm_ctx(tfm);
++ 
++-	kfree(ctx->sa_record);
+++	kfree_sensitive(ctx->sa_record);
++ 
++ 	crypto_free_skcipher(ctx->fallback);
++ }
++@@ -145,6 +145,7 @@ static int eip93_skcipher_setkey(struct crypto_skcipher *ctfm, const u8 *key,
++ 
++ 		ctx->blksize = AES_BLOCK_SIZE;
++ 		ret = aes_expandkey(&aes, key, keylen);
+++		memzero_explicit(&aes, sizeof(aes));
++ 		if (ret)
++ 			return ret;
++ 	}
+diff --git a/target/linux/econet/patches-6.18/335-crypto-eip93-AES-CMAC.patch b/target/linux/econet/patches-6.18/335-crypto-eip93-AES-CMAC.patch
+new file mode 100644
+index 0000000..11652a6
+--- /dev/null
++++ b/target/linux/econet/patches-6.18/335-crypto-eip93-AES-CMAC.patch
+@@ -0,0 +1,517 @@
++From: Ankur Pandey <ankurpandeyvns@gmail.com>
++Subject: [PATCH] crypto: eip93 - AES-CMAC
++
++AES-CMAC is AES-CBC of which only the last block counts. Copy the message
++into a buffer of the driver, let the engine encrypt it there and take the
++last block. Of a long message the processor copies one piece of 16 KiB while
++the engine has the other.
++
++An SMB server signs everything it sends with it and checks everything it
++gets, unless the client is content without.
++
++The processor does up to 1 KiB, where it is as fast, messages that come in
++several calls, and long ones of callers that can't wait.
++
++Signed-off-by: Ankur Pandey <ankurpandeyvns@gmail.com>
++---
++--- a/drivers/crypto/inside-secure/eip93/Kconfig
+++++ b/drivers/crypto/inside-secure/eip93/Kconfig
++@@ -7,6 +7,7 @@ config CRYPTO_DEV_EIP93
++ 	select CRYPTO_SKCIPHER
++ 	select CRYPTO_AEAD
++ 	select CRYPTO_AUTHENC
+++	select CRYPTO_CMAC
++ 	select CRYPTO_MD5
++ 	select CRYPTO_SHA1
++ 	select CRYPTO_SHA256
++@@ -17,6 +18,8 @@ config CRYPTO_DEV_EIP93
++ 	  If the IP supports it, this provide offload for AES - ECB, CBC and
++ 	  CTR crypto. Also provide DES and 3DES ECB and CBC.
++ 
+++	  AES-CMAC is done with the CBC mode of the engine.
+++
++ 	  Also provide AEAD authenc(hmac(x), cipher(y)) for supported algo.
++ 
++ config CRYPTO_DEV_EIP93_GENERIC_SW_MAX_LEN
++--- a/drivers/crypto/inside-secure/eip93/Makefile
+++++ b/drivers/crypto/inside-secure/eip93/Makefile
++@@ -3,3 +3,4 @@ obj-$(CONFIG_CRYPTO_DEV_EIP93) += crypto-hw-eip93.o
++ crypto-hw-eip93-y += eip93-main.o eip93-common.o
++ crypto-hw-eip93-y += eip93-cipher.o eip93-aead.o
++ crypto-hw-eip93-y += eip93-hash.o
+++crypto-hw-eip93-y += eip93-piece.o eip93-cmac.o
++--- a/drivers/crypto/inside-secure/eip93/eip93-aes.h
+++++ b/drivers/crypto/inside-secure/eip93/eip93-aes.h
++@@ -12,5 +12,6 @@ extern struct eip93_alg_template eip93_alg_ecb_aes;
++ extern struct eip93_alg_template eip93_alg_cbc_aes;
++ extern struct eip93_alg_template eip93_alg_ctr_aes;
++ extern struct eip93_alg_template eip93_alg_rfc3686_aes;
+++extern struct eip93_alg_template eip93_alg_cmac_aes;
++ 
++ #endif /* _EIP93_AES_H_ */
++--- /dev/null
+++++ b/drivers/crypto/inside-secure/eip93/eip93-cmac.c
++@@ -0,0 +1,290 @@
+++// SPDX-License-Identifier: GPL-2.0
+++/*
+++ * AES-CMAC: the engine encrypts the message with AES-CBC in a buffer of the
+++ * driver. The last block of the result is the tag, the rest is thrown away.
+++ */
+++
+++#include <crypto/aes.h>
+++#include <crypto/internal/hash.h>
+++#include <crypto/scatterwalk.h>
+++#include <crypto/utils.h>
+++#include <linux/sched.h>
+++
+++#include "eip93-cipher.h"
+++#include "eip93-common.h"
+++#include "eip93-main.h"
+++#include "eip93-piece.h"
+++
+++/* Up to here the processor is as fast: 1 KiB at a time, EN7528 */
+++#define EIP93_CMAC_SW_MAX_LEN		1024
+++
+++struct eip93_cmac_ctx {
+++	struct crypto_skcipher *cbc;
+++	u8 k1[AES_BLOCK_SIZE];		/* for a last block that is full */
+++	u8 k2[AES_BLOCK_SIZE];		/* for one that is not */
+++};
+++
+++struct eip93_cmac_reqctx {
+++	union {
+++		struct ahash_request soft;	/* its context follows */
+++		struct eip93_piece piece;	/* its context follows */
+++	};
+++};
+++
+++/* Multiply by x in GF(2^128), RFC 4493 */
+++static void eip93_cmac_double(u8 *out, const u8 *in)
+++{
+++	u8 carry = in[0] & 0x80 ? 0x87 : 0;
+++	int i;
+++
+++	for (i = 0; i < AES_BLOCK_SIZE - 1; i++)
+++		out[i] = in[i] << 1 | in[i + 1] >> 7;
+++	out[i] = in[i] << 1 ^ carry;
+++}
+++
+++static int eip93_cmac_setkey(struct crypto_ahash *tfm, const u8 *key,
+++			     unsigned int keylen)
+++{
+++	struct eip93_cmac_ctx *ctx = crypto_ahash_ctx(tfm);
+++	u8 zero[AES_BLOCK_SIZE] = {};
+++	struct crypto_aes_ctx aes;
+++	int err;
+++
+++	err = aes_expandkey(&aes, key, keylen);
+++	if (err)
+++		return err;
+++
+++	aes_encrypt(&aes, zero, zero);
+++	eip93_cmac_double(ctx->k1, zero);
+++	eip93_cmac_double(ctx->k2, ctx->k1);
+++	memzero_explicit(&aes, sizeof(aes));
+++	memzero_explicit(zero, sizeof(zero));
+++
+++	/* the key of the fallback is set by the crypto API */
+++	return crypto_skcipher_setkey(ctx->cbc, key, keylen);
+++}
+++
+++/* A message in several calls stays with the processor */
+++static struct ahash_request *eip93_cmac_soft(struct ahash_request *req)
+++{
+++	struct crypto_ahash *fb = crypto_ahash_fb(crypto_ahash_reqtfm(req));
+++	struct eip93_cmac_reqctx *rctx = ahash_request_ctx(req);
+++
+++	rctx->soft.base.flags = 0;
+++	ahash_request_set_tfm(&rctx->soft, fb);
+++	ahash_request_set_callback(&rctx->soft, ahash_request_flags(req), NULL,
+++				   NULL);
+++	ahash_request_set_crypt(&rctx->soft, req->src, req->result,
+++				req->nbytes);
+++
+++	return &rctx->soft;
+++}
+++
+++static int eip93_cmac_init(struct ahash_request *req)
+++{
+++	return crypto_ahash_init(eip93_cmac_soft(req));
+++}
+++
+++static int eip93_cmac_update(struct ahash_request *req)
+++{
+++	return crypto_ahash_update(eip93_cmac_soft(req));
+++}
+++
+++static int eip93_cmac_final(struct ahash_request *req)
+++{
+++	return crypto_ahash_final(eip93_cmac_soft(req));
+++}
+++
+++static int eip93_cmac_finup(struct ahash_request *req)
+++{
+++	return crypto_ahash_finup(eip93_cmac_soft(req));
+++}
+++
+++static int eip93_cmac_export(struct ahash_request *req, void *out)
+++{
+++	return crypto_ahash_export(eip93_cmac_soft(req), out);
+++}
+++
+++static int eip93_cmac_import(struct ahash_request *req, const void *in)
+++{
+++	return crypto_ahash_import(eip93_cmac_soft(req), in);
+++}
+++
+++/* Fetch the piece at @at. The end of the message gets its padding and key. */
+++static void eip93_cmac_load(struct ahash_request *req, struct eip93_piece *p,
+++			    unsigned int at)
+++{
+++	struct eip93_cmac_ctx *ctx = crypto_ahash_ctx(crypto_ahash_reqtfm(req));
+++	unsigned int len = min(req->nbytes - at, EIP93_PIECE_LEN);
+++	const u8 *k = ctx->k1;
+++
+++	memcpy_from_sglist(p->buf, req->src, at, len);
+++	p->at = at;
+++	p->len = ALIGN(len, AES_BLOCK_SIZE);
+++
+++	if (at + len < req->nbytes)
+++		return;
+++
+++	if (p->len > len) {
+++		memset(p->buf + len, 0, p->len - len);
+++		((u8 *)p->buf)[len] = 0x80;
+++		k = ctx->k2;
+++	}
+++	crypto_xor(p->buf + p->len - AES_BLOCK_SIZE, k, AES_BLOCK_SIZE);
+++}
+++
+++static void eip93_cmac_tag(struct ahash_request *req, struct eip93_piece *p)
+++{
+++	memcpy(req->result, p->buf + p->len - AES_BLOCK_SIZE, AES_BLOCK_SIZE);
+++}
+++
+++static void eip93_cmac_done(void *data, int err)
+++{
+++	struct ahash_request *req = data;
+++	struct eip93_cmac_reqctx *rctx = ahash_request_ctx(req);
+++
+++	if (err == -EINPROGRESS)
+++		return;
+++
+++	if (!err)
+++		eip93_cmac_tag(req, &rctx->piece);
+++	eip93_piece_exit(&rctx->piece);
+++
+++	ahash_request_complete(req, err);
+++}
+++
+++/* More than one piece: fetch the next one while the engine has the other */
+++static int eip93_cmac_long(struct ahash_request *req)
+++{
+++	struct eip93_cmac_ctx *ctx = crypto_ahash_ctx(crypto_ahash_reqtfm(req));
+++	struct eip93_piece *now, *next;
+++	int err = -ENOMEM;
+++	bool more;
+++
+++	now = eip93_piece_alloc(ctx->cbc);
+++	next = eip93_piece_alloc(ctx->cbc);
+++	if (!now || !next)
+++		goto out;
+++
+++	eip93_cmac_load(req, now, 0);
+++	do {
+++		eip93_piece_start(now);
+++		more = now->at + EIP93_PIECE_LEN < req->nbytes;
+++		if (more)
+++			eip93_cmac_load(req, next, now->at + EIP93_PIECE_LEN);
+++
+++		err = eip93_piece_wait(now);
+++		if (err)
+++			break;
+++
+++		if (more) {
+++			memcpy(next->iv, now->iv, sizeof(next->iv));
+++			swap(now, next);
+++			cond_resched();
+++		} else {
+++			eip93_cmac_tag(req, now);
+++		}
+++	} while (more);
+++
+++out:
+++	eip93_piece_free(now);
+++	eip93_piece_free(next);
+++
+++	return err;
+++}
+++
+++static int eip93_cmac_digest(struct ahash_request *req)
+++{
+++	struct eip93_cmac_ctx *ctx = crypto_ahash_ctx(crypto_ahash_reqtfm(req));
+++	struct eip93_cmac_reqctx *rctx = ahash_request_ctx(req);
+++	struct eip93_piece *p = &rctx->piece;
+++	int err;
+++
+++	if (req->nbytes <= EIP93_CMAC_SW_MAX_LEN)
+++		goto soft;
+++
+++	if (req->nbytes > EIP93_PIECE_LEN) {
+++		if (!(ahash_request_flags(req) & CRYPTO_TFM_REQ_MAY_SLEEP) ||
+++		    eip93_cmac_long(req))
+++			goto soft;
+++		return 0;
+++	}
+++
+++	if (eip93_piece_init(p, ctx->cbc, req->nbytes,
+++			     eip93_req_gfp(&req->base)))
+++		goto soft;
+++
+++	memset(p->iv, 0, sizeof(p->iv));
+++	eip93_cmac_load(req, p, 0);
+++	err = eip93_piece_encrypt(p, ahash_request_flags(req), eip93_cmac_done,
+++				  req);
+++	if (err == -EINPROGRESS || err == -EBUSY)
+++		return err;
+++
+++	if (!err)
+++		eip93_cmac_tag(req, p);
+++	eip93_piece_exit(p);
+++	if (!err)
+++		return 0;
+++
+++soft:
+++	return crypto_ahash_digest(eip93_cmac_soft(req));
+++}
+++
+++static int eip93_cmac_init_tfm(struct crypto_ahash *tfm)
+++{
+++	struct eip93_cmac_ctx *ctx = crypto_ahash_ctx(tfm);
+++	struct crypto_ahash *fb = crypto_ahash_fb(tfm);
+++
+++	ctx->cbc = eip93_piece_cipher("cbc(aes-eip93)");
+++	if (IS_ERR(ctx->cbc))
+++		return PTR_ERR(ctx->cbc);
+++
+++	crypto_ahash_set_statesize(tfm, crypto_ahash_statesize(fb));
+++	crypto_ahash_set_reqsize(tfm, max(sizeof(struct ahash_request) +
+++					  crypto_ahash_reqsize(fb),
+++					  eip93_piece_reqsize(ctx->cbc)));
+++
+++	return 0;
+++}
+++
+++static void eip93_cmac_exit_tfm(struct crypto_ahash *tfm)
+++{
+++	struct eip93_cmac_ctx *ctx = crypto_ahash_ctx(tfm);
+++
+++	crypto_free_skcipher(ctx->cbc);
+++}
+++
+++struct eip93_alg_template eip93_alg_cmac_aes = {
+++	.type = EIP93_ALG_TYPE_HASH,
+++	.flags = EIP93_MODE_CBC | EIP93_ALG_AES,
+++	.alg.ahash = {
+++		.init = eip93_cmac_init,
+++		.update = eip93_cmac_update,
+++		.final = eip93_cmac_final,
+++		.finup = eip93_cmac_finup,
+++		.digest = eip93_cmac_digest,
+++		.export = eip93_cmac_export,
+++		.import = eip93_cmac_import,
+++		.setkey = eip93_cmac_setkey,
+++		.init_tfm = eip93_cmac_init_tfm,
+++		.exit_tfm = eip93_cmac_exit_tfm,
+++		.halg = {
+++			.digestsize = AES_BLOCK_SIZE,
+++			/* of cmac(aes): a block, and a block and its length */
+++			.statesize = 2 * AES_BLOCK_SIZE + 1,
+++			.base = {
+++				.cra_name = "cmac(aes)",
+++				.cra_driver_name = "cmac(aes-eip93)",
+++				.cra_priority = EIP93_CRA_PRIORITY,
+++				.cra_flags = CRYPTO_ALG_ASYNC |
+++					     CRYPTO_ALG_NEED_FALLBACK |
+++					     CRYPTO_ALG_KERN_DRIVER_ONLY |
+++					     CRYPTO_ALG_ALLOCATES_MEMORY,
+++				.cra_blocksize = AES_BLOCK_SIZE,
+++				.cra_ctxsize = sizeof(struct eip93_cmac_ctx),
+++				.cra_module = THIS_MODULE,
+++			},
+++		},
+++	},
+++};
++--- a/drivers/crypto/inside-secure/eip93/eip93-main.c
+++++ b/drivers/crypto/inside-secure/eip93/eip93-main.c
++@@ -61,6 +61,8 @@ static struct eip93_alg_template *eip93_algs[] = {
++ 	&eip93_alg_authenc_hmac_sha1_rfc3686_aes,
++ 	&eip93_alg_authenc_hmac_sha224_rfc3686_aes,
++ 	&eip93_alg_authenc_hmac_sha256_rfc3686_aes,
+++	/* these use the ciphers above */
+++	&eip93_alg_cmac_aes,
++ };
++ 
++ inline void eip93_irq_disable(struct eip93_device *eip93, u32 mask)
++@@ -143,7 +145,8 @@ static int eip93_register_algs(struct eip93_device *eip93, u32 supported_algo_fl
++ 		if (!eip93_algo_is_supported(alg_flags, supported_algo_flags))
++ 			continue;
++ 
++-		if (IS_AES(alg_flags) && !IS_HMAC(alg_flags)) {
+++		if (IS_AES(alg_flags) &&
+++		    eip93_algs[i]->type == EIP93_ALG_TYPE_SKCIPHER) {
++ 			if (supported_algo_flags & EIP93_PE_OPTION_AES_KEY128)
++ 				eip93_algs[i]->alg.skcipher.max_keysize =
++ 					AES_KEYSIZE_128;
++--- /dev/null
+++++ b/drivers/crypto/inside-secure/eip93/eip93-piece.c
++@@ -0,0 +1,105 @@
+++// SPDX-License-Identifier: GPL-2.0
+++/*
+++ * Pieces of a message in a buffer of the driver, encrypted there by the
+++ * engine. See eip93-piece.h.
+++ */
+++
+++#include <crypto/aes.h>
+++#include <linux/dma-mapping.h>
+++#include <linux/mm.h>
+++#include <linux/slab.h>
+++#include <linux/string.h>
+++
+++#include "eip93-piece.h"
+++
+++/* One of this driver's own ciphers, also one that is hidden from others */
+++struct crypto_skcipher *eip93_piece_cipher(const char *name)
+++{
+++	return crypto_alloc_skcipher(name, CRYPTO_ALG_INTERNAL, 0);
+++}
+++
+++unsigned int eip93_piece_reqsize(struct crypto_skcipher *tfm)
+++{
+++	return sizeof(struct eip93_piece) + crypto_skcipher_reqsize(tfm);
+++}
+++
+++/* The engine gets whole cache lines, so that the driver need not copy again */
+++static unsigned int eip93_piece_padded(unsigned int len)
+++{
+++	return ALIGN(len, max_t(unsigned int, AES_BLOCK_SIZE,
+++				dma_get_cache_alignment()));
+++}
+++
+++int eip93_piece_init(struct eip93_piece *p, struct crypto_skcipher *tfm,
+++		     unsigned int len, gfp_t gfp)
+++{
+++	p->size = eip93_piece_padded(len);
+++	p->buf = (void *)__get_free_pages(gfp | __GFP_NOWARN,
+++					  get_order(p->size));
+++	if (!p->buf)
+++		return -ENOMEM;
+++
+++	crypto_init_wait(&p->wait);
+++	skcipher_request_set_tfm(&p->req, tfm);
+++
+++	return 0;
+++}
+++
+++void eip93_piece_exit(struct eip93_piece *p)
+++{
+++	memzero_explicit(p->buf, p->size);
+++	free_pages((unsigned long)p->buf, get_order(p->size));
+++	p->buf = NULL;
+++	memzero_explicit(p->iv, sizeof(p->iv));
+++}
+++
+++struct eip93_piece *eip93_piece_alloc(struct crypto_skcipher *tfm)
+++{
+++	struct eip93_piece *p;
+++
+++	p = kzalloc(eip93_piece_reqsize(tfm), GFP_KERNEL);
+++	if (!p)
+++		return NULL;
+++
+++	if (eip93_piece_init(p, tfm, EIP93_PIECE_LEN, GFP_KERNEL)) {
+++		kfree(p);
+++		return NULL;
+++	}
+++
+++	return p;
+++}
+++
+++void eip93_piece_free(struct eip93_piece *p)
+++{
+++	if (!p)
+++		return;
+++
+++	eip93_piece_exit(p);
+++	kfree_sensitive(p);
+++}
+++
+++/* Encrypt the piece in its buffer. What follows it there is not a secret. */
+++int eip93_piece_encrypt(struct eip93_piece *p, u32 flags,
+++			crypto_completion_t done, void *data)
+++{
+++	unsigned int padded = eip93_piece_padded(p->len);
+++
+++	memset(p->buf + p->len, 0, padded - p->len);
+++	sg_init_one(&p->sg, p->buf, padded);
+++	skcipher_request_set_callback(&p->req, flags, done, data);
+++	skcipher_request_set_crypt(&p->req, &p->sg, &p->sg, padded, p->iv);
+++
+++	return crypto_skcipher_encrypt(&p->req);
+++}
+++
+++/* The same for a caller that waits. Every start needs its wait. */
+++void eip93_piece_start(struct eip93_piece *p)
+++{
+++	p->err = eip93_piece_encrypt(p, CRYPTO_TFM_REQ_MAY_SLEEP,
+++				     crypto_req_done, &p->wait);
+++}
+++
+++int eip93_piece_wait(struct eip93_piece *p)
+++{
+++	return crypto_wait_req(p->err, &p->wait);
+++}
++--- /dev/null
+++++ b/drivers/crypto/inside-secure/eip93/eip93-piece.h
++@@ -0,0 +1,41 @@
+++/* SPDX-License-Identifier: GPL-2.0 */
+++/*
+++ * AES modes the engine does not have: it does the AES of one piece after the
+++ * other in a buffer of the driver, the processor does the rest.
+++ */
+++#ifndef _EIP93_PIECE_H_
+++#define _EIP93_PIECE_H_
+++
+++#include <crypto/internal/skcipher.h>
+++#include <linux/crypto.h>
+++#include <linux/scatterlist.h>
+++#include <linux/sizes.h>
+++
+++/* A longer request goes through two buffers of this size in turn */
+++#define EIP93_PIECE_LEN			SZ_16K
+++
+++struct eip93_piece {
+++	void *buf;
+++	unsigned int size;		/* of buf */
+++	unsigned int at;		/* where the piece is in the message */
+++	unsigned int len;		/* of the piece */
+++	int err;
+++	struct crypto_wait wait;
+++	struct scatterlist sg;
+++	u8 iv[AES_BLOCK_SIZE];
+++	struct skcipher_request req;	/* the context of the cipher follows */
+++};
+++
+++struct crypto_skcipher *eip93_piece_cipher(const char *name);
+++unsigned int eip93_piece_reqsize(struct crypto_skcipher *tfm);
+++int eip93_piece_init(struct eip93_piece *p, struct crypto_skcipher *tfm,
+++		     unsigned int len, gfp_t gfp);
+++void eip93_piece_exit(struct eip93_piece *p);
+++struct eip93_piece *eip93_piece_alloc(struct crypto_skcipher *tfm);
+++void eip93_piece_free(struct eip93_piece *p);
+++int eip93_piece_encrypt(struct eip93_piece *p, u32 flags,
+++			crypto_completion_t done, void *data);
+++void eip93_piece_start(struct eip93_piece *p);
+++int eip93_piece_wait(struct eip93_piece *p);
+++
+++#endif /* _EIP93_PIECE_H_ */
+diff --git a/target/linux/econet/patches-6.18/337-ksmbd-sign-long-messages-with-a-crypto-engine.patch b/target/linux/econet/patches-6.18/337-ksmbd-sign-long-messages-with-a-crypto-engine.patch
+new file mode 100644
+index 0000000..97adbb1
+--- /dev/null
++++ b/target/linux/econet/patches-6.18/337-ksmbd-sign-long-messages-with-a-crypto-engine.patch
+@@ -0,0 +1,170 @@
++From: Ankur Pandey <ankurpandeyvns@gmail.com>
++Subject: [PATCH] ksmbd: sign long messages with a crypto engine
++
++ksmbd asks for cmac(aes) as a hash that is done at once, and so never gets
++the one of a crypto engine. Ask for an asynchronous one when a message has
++8 KiB or more. Without one, or when it fails, the processor signs as before.
++
++Signed-off-by: Ankur Pandey <ankurpandeyvns@gmail.com>
++---
++--- a/fs/smb/server/auth.c
+++++ b/fs/smb/server/auth.c
++@@ -492,6 +492,90 @@ void ksmbd_sign_smb2_pdu(struct ksmbd_conn *conn, char *key, struct kvec *iov,
++ 	hmac_sha256_final(&ctx, sig);
++ }
++ 
+++/* Shorter messages are signed by the processor */
+++#define KSMBD_SIGN_ENGINE_MIN	SZ_8K
+++
+++/* A kvmalloc()ed buffer can be many pages that do not follow each other */
+++static struct scatterlist *ksmbd_sign_sg(struct kvec *iov, int n_vec)
+++{
+++	struct scatterlist *sg, *s;
+++	unsigned int n = 0, len, bytes;
+++	void *p;
+++	int i;
+++
+++	for (i = 0; i < n_vec; i++)
+++		n += is_vmalloc_addr(iov[i].iov_base) ?
+++		     DIV_ROUND_UP(offset_in_page(iov[i].iov_base) +
+++				  iov[i].iov_len, PAGE_SIZE) : 1;
+++
+++	sg = kvmalloc_array(n, sizeof(*sg), KSMBD_DEFAULT_GFP);
+++	if (!sg)
+++		return NULL;
+++
+++	sg_init_table(sg, n);
+++	for (s = sg, i = 0; i < n_vec; i++) {
+++		p = iov[i].iov_base;
+++		len = iov[i].iov_len;
+++
+++		if (!is_vmalloc_addr(p)) {
+++			sg_set_buf(s++, p, len);
+++			continue;
+++		}
+++
+++		/* the pages are read at another address */
+++		flush_kernel_vmap_range(p, len);
+++		for (; len; len -= bytes, p += bytes) {
+++			bytes = min_t(unsigned int, len,
+++				      PAGE_SIZE - offset_in_page(p));
+++			sg_set_page(s++, vmalloc_to_page(p), bytes,
+++				    offset_in_page(p));
+++		}
+++	}
+++
+++	return sg;
+++}
+++
+++/* Any error means: the processor has to do it */
+++static int ksmbd_sign_by_engine(struct ksmbd_crypto_ctx *ctx, char *key,
+++				struct kvec *iov, int n_vec, char *sig)
+++{
+++	struct crypto_ahash *tfm;
+++	struct ahash_request *req;
+++	struct scatterlist *sg;
+++	DECLARE_CRYPTO_WAIT(wait);
+++	size_t len = 0;
+++	int rc, i;
+++
+++	for (i = 0; i < n_vec; i++)
+++		len += iov[i].iov_len;
+++	if (len < KSMBD_SIGN_ENGINE_MIN)
+++		return -EOPNOTSUPP;
+++
+++	tfm = ksmbd_crypto_ctx_cmac_engine(ctx);
+++	if (!tfm)
+++		return -EOPNOTSUPP;
+++
+++	rc = crypto_ahash_setkey(tfm, key, SMB2_CMACAES_SIZE);
+++	if (rc)
+++		return rc;
+++
+++	sg = ksmbd_sign_sg(iov, n_vec);
+++	req = ahash_request_alloc(tfm, KSMBD_DEFAULT_GFP);
+++	if (sg && req) {
+++		ahash_request_set_callback(req, CRYPTO_TFM_REQ_MAY_BACKLOG |
+++					   CRYPTO_TFM_REQ_MAY_SLEEP,
+++					   crypto_req_done, &wait);
+++		ahash_request_set_crypt(req, sg, sig, len);
+++		rc = crypto_wait_req(crypto_ahash_digest(req), &wait);
+++	} else {
+++		rc = -ENOMEM;
+++	}
+++	ahash_request_free(req);
+++	kvfree(sg);
+++
+++	return rc;
+++}
+++
++ /**
++  * ksmbd_sign_smb3_pdu() - function to generate packet signing
++  * @conn:	connection
++@@ -513,6 +597,10 @@ int ksmbd_sign_smb3_pdu(struct ksmbd_conn *conn, char *key, struct kvec *iov,
++ 		return -ENOMEM;
++ 	}
++ 
+++	rc = ksmbd_sign_by_engine(ctx, key, iov, n_vec, sig);
+++	if (!rc)
+++		goto out;
+++
++ 	rc = crypto_shash_setkey(CRYPTO_CMACAES_TFM(ctx),
++ 				 key,
++ 				 SMB2_CMACAES_SIZE);
++--- a/fs/smb/server/crypto_ctx.c
+++++ b/fs/smb/server/crypto_ctx.c
++@@ -93,6 +93,8 @@ static void ctx_free(struct ksmbd_crypto_ctx *ctx)
++ 		free_shash(ctx->desc[i]);
++ 	for (i = 0; i < CRYPTO_AEAD_MAX; i++)
++ 		free_aead(ctx->ccmaes[i]);
+++	if (ctx->cmac_engine)
+++		crypto_free_ahash(ctx->cmac_engine);
++ 	kfree(ctx);
++ }
++ 
++@@ -176,6 +178,24 @@ struct ksmbd_crypto_ctx *ksmbd_crypto_ctx_find_cmacaes(void)
++ 	return ____crypto_shash_ctx_find(CRYPTO_SHASH_CMACAES);
++ }
++ 
+++/* NULL when there is none. Asked for once: the search may load modules. */
+++struct crypto_ahash *ksmbd_crypto_ctx_cmac_engine(struct ksmbd_crypto_ctx *ctx)
+++{
+++	struct crypto_ahash *tfm;
+++
+++	if (ctx->cmac_engine || ctx->no_cmac_engine)
+++		return ctx->cmac_engine;
+++
+++	tfm = crypto_alloc_ahash("cmac(aes)", CRYPTO_ALG_ASYNC,
+++				 CRYPTO_ALG_ASYNC);
+++	if (IS_ERR(tfm))
+++		ctx->no_cmac_engine = true;
+++	else
+++		ctx->cmac_engine = tfm;
+++
+++	return ctx->cmac_engine;
+++}
+++
++ static struct ksmbd_crypto_ctx *____crypto_aead_ctx_find(int id)
++ {
++ 	struct ksmbd_crypto_ctx *ctx;
++--- a/fs/smb/server/crypto_ctx.h
+++++ b/fs/smb/server/crypto_ctx.h
++@@ -30,6 +30,10 @@ struct ksmbd_crypto_ctx {
++ 
++ 	struct shash_desc		*desc[CRYPTO_SHASH_MAX];
++ 	struct crypto_aead		*ccmaes[CRYPTO_AEAD_MAX];
+++
+++	/* cmac(aes) of a crypto engine, for long messages */
+++	struct crypto_ahash		*cmac_engine;
+++	bool				no_cmac_engine;
++ };
++ 
++ #define CRYPTO_CMACAES(c)	((c)->desc[CRYPTO_SHASH_CMACAES])
++@@ -41,6 +45,7 @@ struct ksmbd_crypto_ctx {
++ 
++ void ksmbd_release_crypto_ctx(struct ksmbd_crypto_ctx *ctx);
++ struct ksmbd_crypto_ctx *ksmbd_crypto_ctx_find_cmacaes(void);
+++struct crypto_ahash *ksmbd_crypto_ctx_cmac_engine(struct ksmbd_crypto_ctx *ctx);
++ struct ksmbd_crypto_ctx *ksmbd_crypto_ctx_find_gcm(void);
++ struct ksmbd_crypto_ctx *ksmbd_crypto_ctx_find_ccm(void);
++ void ksmbd_crypto_destroy(void);
+-- 
+2.56.1
+
