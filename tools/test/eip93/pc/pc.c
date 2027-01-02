@@ -158,11 +158,6 @@ void free_pages(unsigned long p, int order)
 
 static struct { dma_addr_t a; size_t len; bool live, kept; } map[70000];
 static int maps, map_top;
-/*
- * Hashes in pieces: the driver's mappings do not add up there yet. Without
- * effect on EN7528, where unmapping does nothing.
- */
-static bool pieces;
 
 static dma_addr_t add_map(dma_addr_t a, size_t len, bool kept)
 {
@@ -186,8 +181,7 @@ static void del_map(dma_addr_t a, size_t len)
 			maps--;
 			return;
 		}
-	if (!pieces)
-		wrong("unmapped what was not mapped: 0x%x, %zu bytes", a, len);
+	wrong("unmapped what was not mapped: 0x%x, %zu bytes", a, len);
 }
 dma_addr_t dma_map_single(struct device *d, void *p, size_t len, enum dma_data_direction dir)
 { (void)d; (void)dir; return add_map(phys(p), len, false); }
@@ -795,7 +789,6 @@ static void hash_one(const char *name, size_t n, int how)
 	} else {	/* in pieces, and put aside in between */
 		size_t at = 0, m;
 
-		pieces = true;
 		err = crypto_ahash_init(r);
 		while (!err && at < n) {
 			m = 1 + rnd(n - at);
@@ -803,7 +796,7 @@ static void hash_one(const char *name, size_t n, int how)
 			ahash_request_set_crypt(r, sg, out, m);
 			err = crypto_wait_req(crypto_ahash_update(r), &w);
 			at += m;
-			maps = 0;
+			nothing_left();
 			free_sg(sg);
 			if (!err && rnd(2)) {
 				err = ahash_alg_of(t)->export(r, saved);
@@ -813,7 +806,6 @@ static void hash_one(const char *name, size_t n, int how)
 		}
 		if (!err)
 			err = crypto_wait_req(crypto_ahash_final(r), &w);
-		pieces = false;
 	}
 	if (err)
 		wrong("%s, %zu bytes: error %d", name, n, err);
@@ -994,6 +986,39 @@ static void many(int n)
 	free(pt); free(ct);
 }
 
+/* the caller frees its request as soon as it has the result */
+static void freed(void *data, int err) { (void)err; kfree(*(void **)data); *(void **)data = NULL; }
+static void free_at_once(const char *name, size_t n, bool update)
+{
+	struct crypto_ahash *t = crypto_alloc_ahash(name, 0, 0);
+	struct ahash_request *r;
+	u8 *out = kzalloc(32, 0), key[20], *data = malloc(n);
+	struct scatterlist *sg;
+
+	fill(key, 20);
+	fill(data, n);
+	if (strstr(name, "hmac"))
+		crypto_ahash_setkey(t, key, 20);
+	r = ahash_request_alloc(t, 0);
+	sg = make_sg(data, n, 1, 0);
+	ahash_request_set_callback(r, CRYPTO_TFM_REQ_MAY_SLEEP, freed, &r);
+	ahash_request_set_crypt(r, sg, out, n);
+	if (update) {
+		crypto_ahash_init(r);
+		crypto_ahash_update(r);
+	} else {
+		crypto_ahash_digest(r);
+	}
+	engine_run();
+	if (r)
+		wrong("%s never ends", name);
+	nothing_left();
+	free_sg(sg);
+	kfree(out);
+	crypto_free_ahash(t);
+	free(data);
+}
+
 static void crashed(int sig)
 {
 	static const char t[] = "FAIL the driver crashed\n";
@@ -1080,6 +1105,22 @@ int main(void)
 	}
 	verdict("a buffer that really is at address 0 works");
 
+	for (i = 0; i < (unsigned int)naeads; i++) {
+		err = aead_one(aeads[i], 64, 1, true, false, 12, 100);
+		if (err)
+			wrong("%s: error %d", aeads[i]->base.cra_name, err);
+	}
+	verdict("authenc with an authentication key of more than 64 bytes");
+
+	eng.at_once = true;
+	for (i = 0; i < ARRAY_SIZE(hashes); i++) {
+		free_at_once(hashes[i], 20, false);
+		free_at_once(hashes[i], 1000, false);
+		free_at_once(hashes[i], 1000, true);
+	}
+	eng.at_once = false;
+	verdict("the driver leaves a request alone once the engine has it");
+
 	for (i = 0; i < 4; i++) {
 		struct aead_alg *a = aeads[i];
 
@@ -1092,6 +1133,37 @@ int main(void)
 	many(300);
 	many(1300);
 	verdict("more requests at once than the ring has places");
+
+	for (i = 0; i < ARRAY_SIZE(ciphers); i++)
+		for (j = 0; j < 4; j++) {
+			/* like SMB: a megabyte and a header; then whole pages; then more than one buffer can hold */
+			static const size_t big[] = { SZ_1M + 80, SZ_1M, 2 * SZ_1M + 4096, 4 * SZ_1M + 80 };
+			bool must = j == 1 || j == 2;	/* no bounce buffer needed */
+
+			err = cipher_one(ciphers[i], big[j], must ? 1 : 3, must ? 2 : 0, j != 3, -1);
+			if (err && err != -ENOMEM)
+				wrong("%s, %zu bytes: error %d", ciphers[i], big[j], err);
+			if (err && (must || (i < 3 && strstr(ciphers[i], "aes"))))
+				wrong("%s, %zu bytes: error %d", ciphers[i], big[j], err);
+		}
+	verdict("requests of a megabyte and more");
+
+	for (k = 1; k <= 2; k++) {
+		for (i = 0; i < ARRAY_SIZE(ciphers); i++) {
+			no_pages = k;
+			err = cipher_one(ciphers[i], 2000, 3, 0, false, -1);
+			if (err && (err != -ENOMEM || i < 3))
+				wrong("%s: error %d", ciphers[i], err);
+		}
+		for (i = 0; i < (unsigned int)naeads; i++) {
+			no_pages = k;
+			err = aead_one(aeads[i], 64, 3, true, false, 12, 20);
+			if (err && err != -ENOMEM)
+				wrong("%s: error %d", aeads[i]->base.cra_name, err);
+		}
+	}
+	no_pages = 0;
+	verdict("no memory for a bounce buffer: software, or a clean error");
 
 	if (blocks != start)
 		wrong("%d pieces of memory are left", blocks - start);

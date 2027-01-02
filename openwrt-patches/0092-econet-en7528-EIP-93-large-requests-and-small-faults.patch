@@ -1,0 +1,460 @@
+From 891d8f0adbdceee1b30e4ee1424dd3a22ddba291 Mon Sep 17 00:00:00 2001
+From: Ankur Pandey <ankurpandeyvns@gmail.com>
+Date: Sat, 2 Jan 2027 13:34:46 +0530
+Subject: [PATCH] econet: en7528: EIP-93: large requests, and three small
+ faults
+
+330 Requests of 1 MiB and more came back with wrong data and no error
+    (encrypted SMB sends them).
+331 No memory for a bounce buffer: software instead of an error. Bounce
+    buffers of failed requests were never freed.
+332 A hash request was touched after its owner could free it.
+333 authenc with an authentication key of more than 64 bytes made wrong
+    tags.
+---
+ ...equests-that-do-not-fit-a-descriptor.patch | 111 +++++++++++++
+ ...tware-when-there-is-no-bounce-buffer.patch | 149 ++++++++++++++++++
+ ...hash-request-alone-once-it-is-queued.patch |  75 +++++++++
+ ...entication-keys-to-their-full-length.patch |  74 +++++++++
+ 4 files changed, 409 insertions(+)
+ create mode 100644 target/linux/econet/patches-6.18/330-crypto-eip93-split-requests-that-do-not-fit-a-descriptor.patch
+ create mode 100644 target/linux/econet/patches-6.18/331-crypto-eip93-software-when-there-is-no-bounce-buffer.patch
+ create mode 100644 target/linux/econet/patches-6.18/332-crypto-eip93-leave-a-hash-request-alone-once-it-is-queued.patch
+ create mode 100644 target/linux/econet/patches-6.18/333-crypto-eip93-hash-long-authentication-keys-to-their-full-length.patch
+
+diff --git a/target/linux/econet/patches-6.18/330-crypto-eip93-split-requests-that-do-not-fit-a-descriptor.patch b/target/linux/econet/patches-6.18/330-crypto-eip93-split-requests-that-do-not-fit-a-descriptor.patch
+new file mode 100644
+index 0000000..354dec2
+--- /dev/null
++++ b/target/linux/econet/patches-6.18/330-crypto-eip93-split-requests-that-do-not-fit-a-descriptor.patch
+@@ -0,0 +1,111 @@
++From: Ankur Pandey <ankurpandeyvns@gmail.com>
++Subject: [PATCH] crypto: eip93 - split requests that do not fit a descriptor
++
++The length in a descriptor has 20 bits, and FIELD_PREP() cuts off what does
++not fit. Of a request of 1 MiB + 80 bytes the engine handles 80 bytes. The
++rest of the destination is not written, and the request ends without an
++error.
++
++An SMB server with encryption sends such requests: ksmbd reads and writes up
++to 4 MiB at once with gcm(aes), which takes its ctr(aes) from this driver.
++
++Give a descriptor at most 0xfff80 bytes, a multiple of every block size and
++of a cache line. The next one goes on with the saved IV, as for scattered
++buffers already. Hashed and encrypted in one go (authenc) there can only be
++one descriptor: refuse such a request when it is longer.
++
++Fixes: 9739f5f93b78 ("crypto: eip93 - Add Inside Secure SafeXcel EIP-93 crypto engine support")
++Signed-off-by: Ankur Pandey <ankurpandeyvns@gmail.com>
++---
++--- a/drivers/crypto/inside-secure/eip93/eip93-common.c
+++++ b/drivers/crypto/inside-secure/eip93/eip93-common.c
++@@ -230,6 +230,10 @@ int check_valid_request(struct eip93_device *eip93,
++ 	}
++ 
++ 	if (authsize) {
+++		/* hashed and encrypted in one go: there is no second descriptor */
+++		if (totlen_src > EIP93_MAX_LEN)
+++			return err;
+++
++ 		if (IS_ENCRYPT(rctx->flags))
++ 			totlen_dst += authsize;
++ 		else
++@@ -438,8 +442,8 @@ static int eip93_scatter_combine(struct eip93_device *eip93,
++ 	dma_addr_t daddr = sg_dma_address(sgdst);
++ 	dma_addr_t state_addr;
++ 	u32 src_addr, dst_addr, len, n;
++-	bool nextin = false;
++-	bool nextout = false;
+++	bool nextin = !remainin;
+++	bool nextout = !remainout;
++ 	int offsetout = 0;
++ 	int err;
++ 
++@@ -479,45 +483,14 @@ static int eip93_scatter_combine(struct eip93_device *eip93,
++ 		src_addr = saddr + offsetin;
++ 		dst_addr = daddr + offsetout;
++ 
++-		if (remainin == remainout) {
++-			len = remainin;
++-			if (len > n) {
++-				len = n;
++-				remainin -= n;
++-				remainout -= n;
++-				offsetin += n;
++-				offsetout += n;
++-			} else {
++-				nextin = true;
++-				nextout = true;
++-			}
++-		} else if (remainin < remainout) {
++-			len = remainin;
++-			if (len > n) {
++-				len = n;
++-				remainin -= n;
++-				remainout -= n;
++-				offsetin += n;
++-				offsetout += n;
++-			} else {
++-				offsetout += len;
++-				remainout -= len;
++-				nextin = true;
++-			}
++-		} else {
++-			len = remainout;
++-			if (len > n) {
++-				len = n;
++-				remainin -= n;
++-				remainout -= n;
++-				offsetin += n;
++-				offsetout += n;
++-			} else {
++-				offsetin += len;
++-				remainin -= len;
++-				nextout = true;
++-			}
++-		}
+++		len = min3(remainin, remainout, n);
+++		len = min_t(u32, len, EIP93_MAX_LEN);
+++		remainin -= len;
+++		remainout -= len;
+++		offsetin += len;
+++		offsetout += len;
+++		nextin = !remainin;
+++		nextout = !remainout;
++ 		n -= len;
++ 
++ 		cdesc->src_addr = src_addr;
++--- a/drivers/crypto/inside-secure/eip93/eip93-main.h
+++++ b/drivers/crypto/inside-secure/eip93/eip93-main.h
++@@ -17,6 +17,11 @@
++ #define EIP93_RING_BUSY_DELAY		500
++ 
++ #define EIP93_RING_NUM			512
+++/*
+++ * A descriptor has 20 bits for the length. This is the most that fits and is
+++ * still a multiple of every block size and of a cache line.
+++ */
+++#define EIP93_MAX_LEN			0xfff80
++ #define EIP93_RING_BUSY			32
++ #define EIP93_CRA_PRIORITY		1500
++ 
+diff --git a/target/linux/econet/patches-6.18/331-crypto-eip93-software-when-there-is-no-bounce-buffer.patch b/target/linux/econet/patches-6.18/331-crypto-eip93-software-when-there-is-no-bounce-buffer.patch
+new file mode 100644
+index 0000000..3a6a460
+--- /dev/null
++++ b/target/linux/econet/patches-6.18/331-crypto-eip93-software-when-there-is-no-bounce-buffer.patch
+@@ -0,0 +1,149 @@
++From: Ankur Pandey <ankurpandeyvns@gmail.com>
++Subject: [PATCH] crypto: eip93 - software when there is no bounce buffer
++
++A bounce buffer is one piece of memory as long as the request, and a request
++needs two of them. For a megabyte a router often has none, and the request
++failed. AES has a software fallback for short requests: take it here too.
++Do not try hard for large pieces, and do not warn.
++
++Free the bounce buffers of a request that does not get to the engine: the
++first one when there is no memory for the second, and both when
++eip93_send_req() fails.
++
++Fixes: 9739f5f93b78 ("crypto: eip93 - Add Inside Secure SafeXcel EIP-93 crypto engine support")
++Signed-off-by: Ankur Pandey <ankurpandeyvns@gmail.com>
++---
++--- a/drivers/crypto/inside-secure/eip93/eip93-aead.c
+++++ b/drivers/crypto/inside-secure/eip93/eip93-aead.c
++@@ -48,10 +48,12 @@ static int eip93_aead_send_req(struct crypto_async_request *async)
++ 	int err;
++ 
++ 	err = check_valid_request(ctx->eip93, rctx, eip93_req_gfp(async));
++-	if (err)
++-		return err;
+++	if (!err)
+++		err = eip93_send_req(async, req->iv, rctx);
+++	if (err != -EINPROGRESS)
+++		eip93_free_bounce(rctx, req->src, req->dst);
++ 
++-	return eip93_send_req(async, req->iv, rctx);
+++	return err;
++ }
++ 
++ /* Crypto aead API functions */
++--- a/drivers/crypto/inside-secure/eip93/eip93-cipher.c
+++++ b/drivers/crypto/inside-secure/eip93/eip93-cipher.c
++@@ -45,10 +45,12 @@ static int eip93_skcipher_send_req(struct crypto_async_request *async)
++ 	int err;
++ 
++ 	err = check_valid_request(ctx->eip93, rctx, eip93_req_gfp(async));
++-	if (err)
++-		return err;
+++	if (!err)
+++		err = eip93_send_req(async, req->iv, rctx);
+++	if (err != -EINPROGRESS)
+++		eip93_free_bounce(rctx, req->src, req->dst);
++ 
++-	return eip93_send_req(async, req->iv, rctx);
+++	return err;
++ }
++ 
++ /* Crypto skcipher API functions */
++@@ -159,6 +161,21 @@ static int eip93_skcipher_setkey(struct crypto_skcipher *ctfm, const u8 *key,
++ 	return 0;
++ }
++ 
+++static int eip93_skcipher_fallback(struct skcipher_request *req, bool encrypt)
+++{
+++	struct eip93_cipher_reqctx *rctx = skcipher_request_ctx(req);
+++	struct eip93_crypto_ctx *ctx = crypto_tfm_ctx(req->base.tfm);
+++
+++	skcipher_request_set_tfm(&rctx->fallback_req, ctx->fallback);
+++	skcipher_request_set_callback(&rctx->fallback_req, req->base.flags,
+++				      req->base.complete, req->base.data);
+++	skcipher_request_set_crypt(&rctx->fallback_req, req->src, req->dst,
+++				   req->cryptlen, req->iv);
+++
+++	return encrypt ? crypto_skcipher_encrypt(&rctx->fallback_req) :
+++			 crypto_skcipher_decrypt(&rctx->fallback_req);
+++}
+++
++ static int eip93_skcipher_crypt(struct skcipher_request *req, bool encrypt)
++ {
++ 	struct eip93_cipher_reqctx *rctx = skcipher_request_ctx(req);
++@@ -183,17 +200,8 @@ static int eip93_skcipher_crypt(struct skcipher_request *req, bool encrypt)
++ 	if (fallback &&
++ 	    req->cryptlen <= (AES_KEYSIZE_128 ?
++ 			      CONFIG_CRYPTO_DEV_EIP93_AES_128_SW_MAX_LEN :
++-			      CONFIG_CRYPTO_DEV_EIP93_GENERIC_SW_MAX_LEN)) {
++-		skcipher_request_set_tfm(&rctx->fallback_req, ctx->fallback);
++-		skcipher_request_set_callback(&rctx->fallback_req,
++-					      req->base.flags,
++-					      req->base.complete,
++-					      req->base.data);
++-		skcipher_request_set_crypt(&rctx->fallback_req, req->src,
++-					   req->dst, req->cryptlen, req->iv);
++-		return encrypt ? crypto_skcipher_encrypt(&rctx->fallback_req) :
++-				 crypto_skcipher_decrypt(&rctx->fallback_req);
++-	}
+++			      CONFIG_CRYPTO_DEV_EIP93_GENERIC_SW_MAX_LEN))
+++		return eip93_skcipher_fallback(req, encrypt);
++ 
++ 	rctx->sa_record_base = dma_map_single(ctx->eip93->dev,
++ 					      IS_DECRYPT(rctx->flags) ?
++@@ -218,6 +226,10 @@ static int eip93_skcipher_crypt(struct skcipher_request *req, bool encrypt)
++ 		dma_unmap_single(ctx->eip93->dev, rctx->sa_record_base,
++ 				 sizeof(*ctx->sa_record), DMA_TO_DEVICE);
++ 
+++	/* Nothing was queued, and the processor can do it without the memory */
+++	if (fallback && (ret == -ENOMEM || ret == -ENOSPC || ret == -EIO))
+++		return eip93_skcipher_fallback(req, encrypt);
+++
++ 	return ret;
++ }
++ 
++--- a/drivers/crypto/inside-secure/eip93/eip93-cipher.h
+++++ b/drivers/crypto/inside-secure/eip93/eip93-cipher.h
++@@ -52,6 +52,9 @@ struct eip93_cipher_reqctx {
++ int check_valid_request(struct eip93_device *eip93,
++ 			struct eip93_cipher_reqctx *rctx, gfp_t gfp);
++ 
+++void eip93_free_bounce(struct eip93_cipher_reqctx *rctx,
+++		       struct scatterlist *reqsrc, struct scatterlist *reqdst);
+++
++ void eip93_unmap_dma(struct eip93_device *eip93, struct eip93_cipher_reqctx *rctx,
++ 		     struct scatterlist *reqsrc, struct scatterlist *reqdst);
++ 
++--- a/drivers/crypto/inside-secure/eip93/eip93-common.c
+++++ b/drivers/crypto/inside-secure/eip93/eip93-common.c
++@@ -147,6 +147,18 @@ static void eip93_free_sg_copy(const int len, struct scatterlist **sg)
++ 	*sg = NULL;
++ }
++ 
+++/* The bounce buffers of a request that did not get to the engine */
+++void eip93_free_bounce(struct eip93_cipher_reqctx *rctx,
+++		       struct scatterlist *reqsrc, struct scatterlist *reqdst)
+++{
+++	u32 len = rctx->assoclen + rctx->textsize + rctx->authsize + rctx->padsize;
+++
+++	if (rctx->sg_src != reqsrc)
+++		eip93_free_sg_copy(len, &rctx->sg_src);
+++	if (rctx->sg_dst != reqdst)
+++		eip93_free_sg_copy(len, &rctx->sg_dst);
+++}
+++
++ static int eip93_make_sg_copy(struct scatterlist *src, struct scatterlist **dst,
++ 			      const u32 len, const bool copy, gfp_t gfp)
++ {
++@@ -156,6 +168,11 @@ static int eip93_make_sg_copy(struct scatterlist *src, struct scatterlist **dst,
++ 	if (!*dst)
++ 		return -ENOMEM;
++ 
+++	/* There is software for most requests: no reason to try hard for these */
+++	gfp |= __GFP_NOWARN;
+++	if (get_order(len) > PAGE_ALLOC_COSTLY_ORDER)
+++		gfp |= __GFP_NORETRY;
+++
++ 	pages = (void *)__get_free_pages(gfp | GFP_DMA, get_order(len));
++ 	if (!pages) {
++ 		kfree(*dst);
+diff --git a/target/linux/econet/patches-6.18/332-crypto-eip93-leave-a-hash-request-alone-once-it-is-queued.patch b/target/linux/econet/patches-6.18/332-crypto-eip93-leave-a-hash-request-alone-once-it-is-queued.patch
+new file mode 100644
+index 0000000..8ef272e
+--- /dev/null
++++ b/target/linux/econet/patches-6.18/332-crypto-eip93-leave-a-hash-request-alone-once-it-is-queued.patch
+@@ -0,0 +1,75 @@
++From: Ankur Pandey <ankurpandeyvns@gmail.com>
++Subject: [PATCH] crypto: eip93 - leave a hash request alone once it is queued
++
++With its last descriptor queued a hash request can end on another CPU, and
++its owner can free it. The driver still wrote the DMA address into it and
++looked at its list of blocks, which are freed by then. The engine is rarely
++that fast, its interrupt comes only after a while. Do both before.
++
++Undo the mappings of an update() that had less than a block for the engine,
++and do not undo the one for the outer hash of an HMAC when it was not made.
++
++Fixes: 9739f5f93b78 ("crypto: eip93 - Add Inside Secure SafeXcel EIP-93 crypto engine support")
++Signed-off-by: Ankur Pandey <ankurpandeyvns@gmail.com>
++---
++--- a/drivers/crypto/inside-secure/eip93/eip93-hash.c
+++++ b/drivers/crypto/inside-secure/eip93/eip93-hash.c
++@@ -47,7 +47,8 @@ static void eip93_hash_free_sa_record(struct ahash_request *req)
++ 	struct eip93_hash_ctx *ctx = crypto_ahash_ctx(ahash);
++ 	struct eip93_device *eip93 = ctx->eip93;
++ 
++-	if (IS_HMAC(ctx->flags))
+++	/* only mapped for the last descriptor of an HMAC */
+++	if (IS_HMAC(ctx->flags) && rctx->finalize)
++ 		dma_unmap_single(eip93->dev, rctx->sa_record_hmac_base,
++ 				 sizeof(rctx->sa_record_hmac), DMA_TO_DEVICE);
++ 
++@@ -280,6 +281,9 @@ static int eip93_send_hash_req(struct crypto_async_request *async, u8 *data,
++ 				 FIELD_PREP(EIP93_PE_USER_ID_DESC_FLAGS, EIP93_DESC_LAST);
++ 	}
++ 
+++	/* With the last descriptor queued the request can end, and be freed */
+++	*data_dma = src_addr;
+++
++ again:
++ 	scoped_guard(spinlock_irqsave, &eip93->ring->write_lock)
++ 		ret = eip93_put_descriptor(eip93, &cdesc);
++@@ -292,7 +296,6 @@ again:
++ 	/* Writing new descriptor count starts DMA action */
++ 	writel(1, eip93->base + EIP93_REG_PE_CD_COUNT);
++ 
++-	*data_dma = src_addr;
++ 	return 0;
++ }
++ 
++@@ -389,9 +392,13 @@ static int __eip93_hash_update(struct ahash_request *req, bool complete_req)
++ 					  SHA256_BLOCK_SIZE, wait_req);
++ 		if (ret)
++ 			goto free_blocks;
+++
+++		/* This was the last one: do not look at the list again */
+++		if (wait_req)
+++			return -EINPROGRESS;
++ 	}
++ 
++-	return wait_req ? -EINPROGRESS : 0;
+++	return 0;
++ 
++ free_blocks:
++ 	eip93_hash_free_data_blocks(req);
++@@ -427,12 +434,10 @@ static int eip93_hash_update(struct ahash_request *req)
++ 		goto free_sa_state;
++ 
++ 	ret = __eip93_hash_update(req, true);
++-	if (ret && ret != -EINPROGRESS)
++-		goto free_sa_record;
++-
++-	return ret;
+++	if (ret == -EINPROGRESS)
+++		return ret;
++ 
++-free_sa_record:
+++	/* An error, or less than a block: the engine got nothing */
++ 	dma_unmap_single(eip93->dev, rctx->sa_record_base,
++ 			 sizeof(*sa_record), DMA_TO_DEVICE);
++ 
+diff --git a/target/linux/econet/patches-6.18/333-crypto-eip93-hash-long-authentication-keys-to-their-full-length.patch b/target/linux/econet/patches-6.18/333-crypto-eip93-hash-long-authentication-keys-to-their-full-length.patch
+new file mode 100644
+index 0000000..879be3c
+--- /dev/null
++++ b/target/linux/econet/patches-6.18/333-crypto-eip93-hash-long-authentication-keys-to-their-full-length.patch
+@@ -0,0 +1,74 @@
++From: Ankur Pandey <ankurpandeyvns@gmail.com>
++Subject: [PATCH] crypto: eip93 - keep all of a hashed authentication key
++
++HMAC replaces a key of more than 64 bytes by its digest. For authenc the
++driver took the length of the tag for the length of that digest. With a
++shorter tag (96 bits for IPsec) the rest of the key was lost, and the tag
++was wrong. Keys for IPsec are as long as a digest, so this did not show
++there.
++
++Fixes: 9739f5f93b78 ("crypto: eip93 - Add Inside Secure SafeXcel EIP-93 crypto engine support")
++Signed-off-by: Ankur Pandey <ankurpandeyvns@gmail.com>
++---
++--- a/drivers/crypto/inside-secure/eip93/eip93-aead.c
+++++ b/drivers/crypto/inside-secure/eip93/eip93-aead.c
++@@ -149,8 +149,8 @@ static int eip93_aead_setkey(struct crypto_aead *ctfm, const u8 *key,
++ 
++ 	/* authentication key */
++ 	ret = eip93_hmac_setkey(ctx->flags, keys.authkey, keys.authkeylen,
++-				ctx->authsize, sa_record->sa_i_digest,
++-				sa_record->sa_o_digest, false);
+++				sa_record->sa_i_digest, sa_record->sa_o_digest,
+++				false);
++ 
++ 	/* inbound: decrypt and verify, do not copy the digest out */
++ 	*ctx->sa_record_in = *sa_record;
++--- a/drivers/crypto/inside-secure/eip93/eip93-common.c
+++++ b/drivers/crypto/inside-secure/eip93/eip93-common.c
++@@ -790,8 +790,7 @@ void eip93_handle_result(struct eip93_device *eip93, struct eip93_cipher_reqctx
++ }
++ 
++ int eip93_hmac_setkey(u32 ctx_flags, const u8 *key, unsigned int keylen,
++-		      unsigned int hashlen, u8 *dest_ipad, u8 *dest_opad,
++-		      bool skip_ipad)
+++		      u8 *dest_ipad, u8 *dest_opad, bool skip_ipad)
++ {
++ 	u8 ipad[SHA256_BLOCK_SIZE], opad[SHA256_BLOCK_SIZE];
++ 	struct crypto_ahash *ahash_tfm;
++@@ -843,7 +842,7 @@ int eip93_hmac_setkey(u32 ctx_flags, const u8 *key, unsigned int keylen,
++ 		if (ret)
++ 			goto err_req;
++ 
++-		keylen = hashlen;
+++		keylen = crypto_ahash_digestsize(ahash_tfm);
++ 	} else {
++ 		memcpy(ipad, key, keylen);
++ 	}
++--- a/drivers/crypto/inside-secure/eip93/eip93-common.h
+++++ b/drivers/crypto/inside-secure/eip93/eip93-common.h
++@@ -26,7 +26,6 @@ void eip93_set_sa_record(struct sa_record *sa_record, const unsigned int keylen,
++ int eip93_parse_ctrl_stat_err(struct eip93_device *eip93, int err);
++ 
++ int eip93_hmac_setkey(u32 ctx_flags, const u8 *key, unsigned int keylen,
++-		      unsigned int hashlen, u8 *ipad, u8 *opad,
++-		      bool skip_ipad);
+++		      u8 *ipad, u8 *opad, bool skip_ipad);
++ 
++ #endif /* _EIP93_COMMON_H_ */
++--- a/drivers/crypto/inside-secure/eip93/eip93-hash.c
+++++ b/drivers/crypto/inside-secure/eip93/eip93-hash.c
++@@ -579,12 +579,11 @@ free_sa_state:
++ static int eip93_hash_hmac_setkey(struct crypto_ahash *ahash, const u8 *key,
++ 				  u32 keylen)
++ {
++-	unsigned int digestsize = crypto_ahash_digestsize(ahash);
++ 	struct crypto_tfm *tfm = crypto_ahash_tfm(ahash);
++ 	struct eip93_hash_ctx *ctx = crypto_tfm_ctx(tfm);
++ 
++-	return eip93_hmac_setkey(ctx->flags, key, keylen, digestsize,
++-				 ctx->ipad, ctx->opad, true);
+++	return eip93_hmac_setkey(ctx->flags, key, keylen, ctx->ipad, ctx->opad,
+++				 true);
++ }
++ 
++ static int eip93_hash_cra_init(struct crypto_tfm *tfm)
+-- 
+2.56.1
+
