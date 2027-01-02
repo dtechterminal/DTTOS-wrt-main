@@ -1,0 +1,10 @@
+# Kernel modules that a router with this chip needs and the shared config
+# (configs/g2425g-test.diffconfig) does not select. All routers with the chip
+# have one kernel and one set of modules: each build makes all of them, and an
+# image gets only those of its own router (ci/build.sh shared_kernel).
+# One name per line. The name of the file is the OpenWrt target.
+
+# USB 2 sockets of their own: DASAN H660GM-A
+kmod-usb2
+# The laser chip EN7571: Richerlink RH821GWV-DG
+kmod-g2425g-onu-optics-en7571

@@ -2,6 +2,11 @@
 # nothing: the bundle is this run's artifact firmware-<run id>. Called by
 # build-child.yml (releases) and image.yml (trying a branch here). No write
 # token: this runs hours of third-party build code.
+#
+# Routers with the same chip share the kernel and the packages: with make_shared
+# this builds those once and keeps the OpenWrt tree as an artifact of the run
+# (ci/shared-tree.sh). A router's build takes the tree of its very parent commit,
+# and makes only its image. Without one it builds everything, and says so.
 name: build-image
 
 on:
@@ -9,10 +14,10 @@ on:
     inputs:
       child:          # owner/name of the router's repository
         type: string
-        required: true
+        default: ''
       child_ref:
         type: string
-        required: true
+        default: ''
       parent_ref:
         type: string
         required: true
@@ -20,6 +25,18 @@ on:
         type: string
         default: ''
       changes_from:   # the parent commit the release notes start at
+        type: string
+        default: ''
+      artifact:       # name of the bundle's artifact; empty: firmware-<run id>
+        type: string
+        default: ''
+      make_shared:    # no router: the shared tree of the G-2425G's chip
+        type: boolean
+        default: false
+      shared:         # take the shared tree (no: build everything, to compare)
+        type: boolean
+        default: true
+      shared_run:     # from this run, not from main's (image.yml on a branch)
         type: string
         default: ''
 
@@ -31,9 +48,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 340
     env:
-      OPENWRT_DIR: ${{ github.workspace }}/openwrt
-      DIST: ${{ github.workspace }}/dist
-      DEVICE_DIR: ${{ github.workspace }}/child/device
+      # the same folder in every repository: built files have it inside
+      OPENWRT_DIR: /build/openwrt
+      DIST: /build/dist
+      DEVICE_DIR: ${{ inputs.make_shared != true && '/build/child/device' || '' }}
       REPO: ${{ inputs.child }}
       RELEASE: ${{ inputs.release }}
       CHANGES_FROM: ${{ inputs.changes_from }}
@@ -46,8 +64,11 @@ jobs:
             /usr/local/share/boost /usr/share/swift /usr/local/.ghcup /usr/local/share/powershell
           sudo docker image prune --all --force >/dev/null 2>&1 || true
           df -h /
+          sudo mkdir -p /build
+          sudo mount --bind "$GITHUB_WORKSPACE" /build
 
       - uses: actions/checkout@v4
+        if: inputs.make_shared != true
         with:
           repository: ${{ inputs.child }}
           path: child
@@ -69,24 +90,40 @@ jobs:
             g++-multilib gettext git libncurses-dev libssl-dev python3-setuptools rsync swig \
             unzip zlib1g-dev file wget busybox-static squashfs-tools device-tree-compiler
 
+      - name: The shared kernel and packages
+        id: shared
+        if: inputs.make_shared != true && inputs.shared
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHARED_RUN: ${{ inputs.shared_run }}
+        run: |
+          /build/parent/ci/shared-tree.sh times
+          if /build/parent/ci/shared-tree.sh fetch 2> why; then echo "hit=true" >> "$GITHUB_OUTPUT"
+          else echo "::notice::$(tail -n 1 why). This router builds everything itself"; fi
+          cat why; df -h /
+
       - name: Prepare OpenWrt (base + patches, feeds, overlay, config)
-        run: parent/ci/build.sh prepare
+        run: |
+          /build/parent/ci/shared-tree.sh times
+          /build/parent/ci/build.sh prepare
 
       - name: Cache keys
         id: keys
+        if: steps.shared.outputs.hit != 'true'
         run: |
           config=$(sha256sum "$OPENWRT_DIR/.config" | cut -c1-16)
-          tc=$(parent/ci/build.sh tckey)
-          base=$(parent/ci/build.sh base)
+          tc=$(/build/parent/ci/build.sh tckey)
+          base=$(/build/parent/ci/build.sh base)
           {
             echo "tc=$tc"
             echo "base=$base"
             echo "dl_key=dl-$base-${{ hashFiles('parent/configs/feeds.conf', 'parent/configs/sqlite.pin', 'parent/packages/*/Makefile', 'parent/packages/*/*.mk') }}-$config"
-            echo "tc_key=tc3-$tc"   # tc2: without the stamp of the finished toolchain
+            echo "tc_key=tc4-$tc"   # tc3: built in another folder
           } >> "$GITHUB_OUTPUT"
 
       - name: Restore downloads
         id: dl
+        if: steps.shared.outputs.hit != 'true'
         uses: actions/cache/restore@v4
         with:
           path: openwrt/dl
@@ -97,6 +134,7 @@ jobs:
 
       - name: Restore host tools and toolchain
         id: tc
+        if: steps.shared.outputs.hit != 'true'
         uses: actions/cache/restore@v4
         with:
           path: |
@@ -105,6 +143,7 @@ jobs:
           key: ${{ steps.keys.outputs.tc_key }}
 
       - name: Restore ccache
+        if: steps.shared.outputs.hit != 'true'
         uses: actions/cache/restore@v4
         with:
           path: openwrt/.ccache
@@ -115,20 +154,21 @@ jobs:
 
       - name: Mark the restored toolchain as up to date
         if: steps.tc.outputs.cache-hit == 'true'
-        run: parent/ci/build.sh restored
+        run: /build/parent/ci/build.sh restored
 
       - name: Downloads, host tools, toolchain
-        run: parent/ci/build.sh toolchain
+        if: steps.shared.outputs.hit != 'true'
+        run: /build/parent/ci/build.sh toolchain
 
       - name: Save downloads
-        if: always() && steps.dl.outputs.cache-hit != 'true'
+        if: always() && steps.keys.outcome == 'success' && steps.dl.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: openwrt/dl
           key: ${{ steps.keys.outputs.dl_key }}
 
       - name: Save host tools and toolchain
-        if: steps.tc.outputs.cache-hit != 'true'
+        if: steps.shared.outputs.hit != 'true' && steps.tc.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: |
@@ -137,21 +177,39 @@ jobs:
           key: ${{ steps.keys.outputs.tc_key }}
 
       - name: Build the image
-        run: parent/ci/build.sh image
+        run: /build/parent/ci/build.sh image
 
       - name: Save ccache
-        if: always()
+        if: always() && steps.keys.outcome == 'success'
         uses: actions/cache/save@v4
         with:
           path: openwrt/.ccache
           key: ccache-${{ steps.keys.outputs.tc }}-${{ github.run_id }}
 
-      - name: Bundle and check
-        run: parent/ci/build.sh bundle
+      - name: Keep the tree for the routers
+        id: tree
+        if: inputs.make_shared
+        run: |
+          echo "name=$(/build/parent/ci/shared-tree.sh name)" >> "$GITHUB_OUTPUT"
+          mkdir tree && /build/parent/ci/shared-tree.sh pack tree/tree.tar.zst
 
       - uses: actions/upload-artifact@v4
+        if: inputs.make_shared
         with:
-          name: firmware-${{ github.run_id }}
+          name: ${{ steps.tree.outputs.name }}
+          path: tree/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+      - name: Bundle and check
+        if: inputs.make_shared != true
+        run: /build/parent/ci/build.sh bundle
+
+      - uses: actions/upload-artifact@v4
+        if: inputs.make_shared != true
+        with:
+          name: ${{ inputs.artifact || format('firmware-{0}', github.run_id) }}
           path: dist/
           if-no-files-found: error
           retention-days: 30
@@ -160,6 +218,6 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: logs-${{ github.run_id }}
+          name: logs-${{ inputs.artifact || github.run_id }}
           path: openwrt/logs/
           if-no-files-found: ignore
