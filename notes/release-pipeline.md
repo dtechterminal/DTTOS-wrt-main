@@ -142,9 +142,12 @@ without a restart; the firmware still has them in the image.
 - **Feeds pinned** in `configs/feeds.conf` to the revisions of the owner's tree,
   through the GitHub mirrors.
 - **CI caches** `dl/` and `staging_dir/{host,toolchain-*}`, keyed on the OpenWrt base,
-  the patches and the `.config` hash; after a restore the stamp files are touched so
-  OpenWrt does not rebuild tools and toolchain (its timestamp check compares stamps
-  with the freshly checked-out sources). The toolchain cache is saved right after the
+  the patches and the `.config` hash; after a restore `ci/build.sh restored` gives the
+  stamp files one new time, so OpenWrt does not rebuild tools and toolchain (its
+  timestamp check compares stamps with the freshly checked-out sources). The toolchain
+  stage asks for OpenWrt's stamp of the finished toolchain: `tools/install` and
+  `toolchain/install` look for `build_dir/`, which is not in the cache, and built
+  everything again on every run until 2027-01-02. The toolchain cache is saved right after the
   toolchain step, so a failed image build still leaves a warm cache.
 - **Run time** on a 4-core `ubuntu-24.04` runner: estimated ~2.5–3 h cold (tools
   ~25 min, toolchain ~40 min, kernel + packages + LuCI ~90 min), ~1–1.5 h warm. The

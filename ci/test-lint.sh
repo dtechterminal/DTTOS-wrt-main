@@ -353,12 +353,31 @@ else bad "dev prepare with authorized_keys (wrong error)"; fi
 
 # autoconf (host tool) takes a RELEASE from its environment as its version
 fresh; rm -rf -- "$ow"; mkdir -p "$ow"; : >"$ow/.config"
-printf 'download tools/install toolchain/install:\n\t@echo "make sees [$$RELEASE]"\n.PHONY: download tools/install toolchain/install\n' >"$ow/Makefile"
+cat >"$ow/Makefile" <<'EOF'
+T := $(CURDIR)/staging_dir/toolchain-x
+download:
+	@echo "make sees [$$RELEASE]"
+val.TOOLCHAIN_DIR:
+	@echo $(T)
+$(T)/stamp/.toolchain_compile:
+	@echo "make sees [$$RELEASE]"; echo "toolchain built"; mkdir -p $(@D) $(CURDIR)/staging_dir/host/stamp; touch $@ $(CURDIR)/staging_dir/host/stamp/.a
+.PHONY: download val.TOOLCHAIN_DIR
+EOF
 printf '#!/bin/sh\n' >"$tmp/t/ci/kernel-asks.sh"; chmod +x "$tmp/t/ci/kernel-asks.sh"	# (test: tools/test/kernel-asks)
 if run env RELEASE=dev-0123456789 OPENWRT_DIR="$ow" "$tmp/t/ci/build.sh" toolchain &&
 	grep -qF 'make sees []' "$tmp/out" && ! grep -qF 'make sees [dev' "$tmp/out"; then
 	ok "the release name stays out of the build's environment"
 else bad "the release name stays out of the build's environment"; fi
+# a finished toolchain from a cache is used, not built again
+touch -d '2020-01-01' "$ow"/staging_dir/*/stamp/.*[a-z]
+if run env RELEASE=test OPENWRT_DIR="$ow" "$tmp/t/ci/build.sh" restored toolchain && ! grep -q 'toolchain built' "$tmp/out" &&
+	[ "$(stat -c %y "$ow"/staging_dir/*/stamp/.*[a-z] | sort -u | wc -l)" = 1 ] && [ -n "$(find "$ow/staging_dir/host/stamp" -name .a -mmin -5)" ]; then
+	ok "a restored toolchain is not built again, and all its stamps have one new time"
+else bad "a restored toolchain is not built again"; fi
+rm -rf -- "$ow/staging_dir"
+if run env RELEASE=test OPENWRT_DIR="$ow" "$tmp/t/ci/build.sh" restored; then bad "a restored toolchain that is not finished (passed)"
+elif grep -q 'not a finished one' "$tmp/out"; then ok "a restored toolchain that is not finished is refused"
+else bad "a restored toolchain that is not finished (wrong error)"; fi
 # a kernel that would ask stops the build before the toolchain, not after it
 printf '#!/bin/sh\necho CONFIG_X=n; exit 1\n' >"$tmp/t/ci/kernel-asks.sh"
 if run env RELEASE=test OPENWRT_DIR="$ow" "$tmp/t/ci/build.sh" toolchain; then bad "an open kernel option (the build went on)"

@@ -19,6 +19,8 @@
 #   notes    (only when named) print the changelog section
 #   readme   (only when named) put this release's one-liners in README.md
 #   tckey    (only when named) print the host-tools/toolchain cache key
+#   restored (only when named, before toolchain) staging_dir/host and the
+#            toolchain came back from a cache: they are up to date
 #   base     (only when named) print the pinned OpenWrt base commit
 #   cortex   (only when named, after prepare and toolchain) build the Cortex
 #            packages alone, without a kernel or an image, and bundle them in
@@ -537,7 +539,31 @@ stage_toolchain() {
 	"$TOP/ci/kernel-asks.sh" "$OPENWRT_DIR" ||
 		die "the kernel's configuration would stop and ask for the options above (none above: the check itself failed). Answer each in the KCONFIG of the package that opens it"
 	log "tools and toolchain"
-	owmake -j"$JOBS" tools/install toolchain/install || owmake -j1 V=s tools/install toolchain/install
+	# OpenWrt's own "the toolchain is finished" stamp, which needs the host
+	# tools' one. Not tools/install and toolchain/install: those do not look at
+	# the stamps and build everything again when build_dir/ is not there
+	local stamp
+	stamp=$(toolchain_dir)/stamp/.toolchain_compile
+	owmake -j"$JOBS" "$stamp" || owmake -j1 V=s "$stamp"
+	[ -f "$stamp" ] || die "no $stamp after the toolchain was built"
+}
+
+# where OpenWrt installs the toolchain of this .config
+toolchain_dir() {
+	local d
+	d=$(make --no-print-directory -s -C "$OPENWRT_DIR" OPENWRT_BUILD=1 val.TOOLCHAIN_DIR | tail -n 1)
+	case $d in "$OPENWRT_DIR"/staging_dir/toolchain-*) printf '%s\n' "$d" ;; *) die "OpenWrt does not name its toolchain's folder ($d)" ;; esac
+}
+
+# OpenWrt builds again what has a source newer than its stamp, and a fresh
+# checkout makes every source new. All stamps get the same time: some of them
+# are compared with each other
+stage_restored() {
+	local now=$OPENWRT_DIR/staging_dir/.restored
+	[ -f "$(toolchain_dir)/stamp/.toolchain_compile" ] || die "the restored toolchain is not a finished one"
+	touch "$now"
+	find "$OPENWRT_DIR"/staging_dir/host "$OPENWRT_DIR"/staging_dir/toolchain-* \
+		\( -path '*/stamp/.*' -o -name .prereq-build \) -type f -exec touch -r "$now" {} +
 }
 
 stage_image() {
@@ -1534,6 +1560,7 @@ for s in "${stages[@]}"; do
 	prepare) stage_prepare ;;
 	build) stage_toolchain; stage_image ;;
 	toolchain) stage_toolchain ;;
+	restored) stage_restored ;;
 	image) stage_image ;;
 	bundle) stage_bundle ;;
 	check) stage_check ;;

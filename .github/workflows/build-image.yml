@@ -82,7 +82,7 @@ jobs:
             echo "tc=$tc"
             echo "base=$base"
             echo "dl_key=dl-$base-${{ hashFiles('parent/configs/feeds.conf', 'parent/configs/sqlite.pin', 'parent/packages/*/Makefile', 'parent/packages/*/*.mk') }}-$config"
-            echo "tc_key=tc2-$tc"
+            echo "tc_key=tc3-$tc"   # tc2: without the stamp of the finished toolchain
           } >> "$GITHUB_OUTPUT"
 
       - name: Restore downloads
@@ -115,11 +115,7 @@ jobs:
 
       - name: Mark the restored toolchain as up to date
         if: steps.tc.outputs.cache-hit == 'true'
-        run: |
-          # OpenWrt rebuilds a stage when its sources are newer than its stamp;
-          # the checkout just made every source file new.
-          find "$OPENWRT_DIR/staging_dir" -path '*/stamp/.*' -type f -exec touch {} +
-          touch "$OPENWRT_DIR"/staging_dir/host/.prereq-build 2>/dev/null || true
+        run: parent/ci/build.sh restored
 
       - name: Downloads, host tools, toolchain
         run: parent/ci/build.sh toolchain
