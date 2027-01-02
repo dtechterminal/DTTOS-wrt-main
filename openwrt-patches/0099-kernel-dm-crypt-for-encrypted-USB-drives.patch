@@ -1,0 +1,49 @@
+From: Ankur Pandey <ankurpandeyvns@gmail.com>
+Date: Sat, 2 Jan 2027 20:00:00 +0530
+Subject: [PATCH] kernel: dm-crypt for encrypted USB drives
+
+kmod-cryptdrive: the device mapper with dm-crypt and XTS, for
+packages/cryptdrive. OpenWrt's kmod-dm brings mirrors and logs too, and loads
+everything at boot.
+---
+diff --git a/package/kernel/linux/modules/block.mk b/package/kernel/linux/modules/block.mk
+--- a/package/kernel/linux/modules/block.mk
++++ b/package/kernel/linux/modules/block.mk
+@@ -248,6 +248,35 @@
+ 
+ $(eval $(call KernelPackage,dm))
+ 
++# What the encrypted USB drives of the Cortex UI need, and no more: no mirror, log
++# or RAID. cortex-crypt loads it when a drive is opened, not the start of the router.
++define KernelPackage/cryptdrive
++  SUBMENU:=$(BLOCK_MENU)
++  TITLE:=dm-crypt for encrypted USB drives
++  DEPENDS:=+kmod-crypto-manager +kmod-crypto-xts
++  CONFLICTS:=kmod-dm
++  KCONFIG:= \
++	CONFIG_MD=y \
++	CONFIG_BLK_DEV_MD=n \
++	CONFIG_BLK_DEV_DM \
++	CONFIG_DM_CRYPT \
++	CONFIG_DM_DEBUG=n \
++	CONFIG_DM_UEVENT=n \
++	CONFIG_DM_MIRROR=n \
++	CONFIG_DM_SNAPSHOT=n
++  FILES:= \
++	$(LINUX_DIR)/drivers/md/dm-mod.ko \
++	$(LINUX_DIR)/drivers/md/dm-crypt.ko
++endef
++
++define KernelPackage/cryptdrive/description
++ Device mapper with dm-crypt, and AES-XTS on the processor. The crypto engine
++ does AES-XTS where the router has one.
++endef
++
++$(eval $(call KernelPackage,cryptdrive))
++
++
+ define KernelPackage/dm-raid
+   SUBMENU:=$(BLOCK_MENU)
+   TITLE:=LVM2 raid support
+-- 
+2.52.0

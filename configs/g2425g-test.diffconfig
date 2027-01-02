@@ -176,6 +176,12 @@ CONFIG_PACKAGE_block-mount=y
 CONFIG_PACKAGE_kmod-fs-ksmbd=y
 CONFIG_PACKAGE_ksmbd-server=y
 CONFIG_PACKAGE_wsdd2=y
+# Encrypted USB drives: the program that makes and opens them, ext4 for their
+# inside, and the kernel's dm-crypt (modules, loaded for the first such drive).
+# The page and its service are luci-cortex's cortex-crypt.
+CONFIG_PACKAGE_cryptdrive=y
+CONFIG_PACKAGE_kmod-cryptdrive=y
+CONFIG_PACKAGE_e2fsprogs=y
 CONFIG_PACKAGE_kmod-usb-net-rndis=y
 CONFIG_PACKAGE_kmod-usb-net-cdc-ether=y
 CONFIG_PACKAGE_kmod-usb-net-cdc-ncm=y

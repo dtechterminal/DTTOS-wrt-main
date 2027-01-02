@@ -1,0 +1,3 @@
+# Encrypted USB drives, the firmware part: packages/cryptdrive, kmod-cryptdrive.
+PACKAGE_(cryptsetup|lvm2|libcryptsetup|libdevmapper|kmod-dm)[a-z-]*=|cryptsetup-[0-9]	encrypted USB drives: packages/cryptdrive/Makefile (libcryptsetup's version: OpenWrt's package feed) and kmod-cryptdrive (openwrt-patches/0099). The feed's cryptsetup and kmod-dm bring a second copy and much that nobody uses	packages/cryptdrive/Makefile	packages/*,configs/*,ci/*.sh	CONFIG_PACKAGE_cryptsetup=y
+xts-plain64|ARGON2ID|argon2id	what an encrypted drive is made with (cipher, sectors, key derivation): packages/cryptdrive/src/cryptdrive.c	packages/cryptdrive/src/cryptdrive.c,cryptdrive/tests/run.sh	packages/*,configs/files/*	cryptsetup luksFormat --cipher aes-xts-plain64
