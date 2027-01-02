@@ -30,9 +30,9 @@ router gets the VPNs and the encrypted drives. None leaves them out.
 | | Encryption | Room for the kernel | State |
 |---|---|---|---|
 | Nokia G-2425G | crypto engine (EIP-93) | 6,225,920 bytes, about 2.4 MB free | in no image that ran yet |
-| DASAN H660GM-A | crypto engine | 3,932,160 bytes, 154,955 free: the tightest. The build stops when it is too large | ran without the engine |
+| DASAN H660GM-A | crypto engine | 3,932,160 bytes, 154,955 free. The build stops when it is too large | ran without the engine |
 | Richerlink RH821GWV-DG | crypto engine, the same chip | 4,325,376 bytes, about 0.5 MB free with a kernel of that size | in no image that ran yet |
-| GX Group MT41P | the processor alone. The chip has an EIP-93, but nobody has tried it there, and the router leaves the driver out (`DROP_PACKAGES`). Its cores have no AES instructions | 3,682,304 bytes for the whole boot image, 121,156 free in v2027.1.1, before this. The growth there is not measured yet | in no image that ran yet |
+| GX Group MT41P | the processor alone. The chip has an EIP-93, but nobody has tried it there, and the router leaves the driver out (`DROP_PACKAGES`). Its cores have no AES instructions | 3,682,304 bytes for the whole boot image, 80,864 free (121,156 in v2027.1.1, before this): the tightest | in no image that ran yet |
 
 ## What is encrypted with what
 
