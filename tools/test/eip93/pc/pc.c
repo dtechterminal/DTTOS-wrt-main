@@ -772,9 +772,69 @@ static struct aead_alg soft_gcm_alg = {
 	.setkey = soft_gcm_setkey, .encrypt = soft_gcm_enc, .decrypt = soft_gcm_dec, .ivsize = 12, .maxauthsize = 16,
 	.base = { .cra_name = "gcm(aes)", .cra_driver_name = "soft-gcm", .cra_ctxsize = sizeof(struct soft) },
 };
+
+/* software authenc(). no_soft: a system that has none for it */
+static const EVP_MD *md_of(const char *name);
+struct soft_authenc { u8 key[200]; };
+static bool no_soft;
+static int soft_authenc_setkey(struct crypto_aead *t, const u8 *key, unsigned int len)
+{ struct soft_authenc *s = crypto_tfm_ctx(&t->base); memcpy(s->key, key, len); return 0; }
+static int soft_authenc(struct aead_request *r, bool enc)
+{
+	struct crypto_aead *t = crypto_aead_reqtfm(r);
+	struct soft_authenc *s = crypto_tfm_ctx(&t->base);
+	const char *name = t->base.__crt_alg->cra_name;
+	int auth = t->base.authsize, al = r->assoclen, n = enc ? r->cryptlen : r->cryptlen - auth, err = 0;
+	u8 *b = malloc(al + n + 64), *o = malloc(al + n + 64), mac[32];
+	const u8 *ekey = s->key + 2 + s->key[0];
+	unsigned int l;
+
+	soft_used++;
+	sg_copy_to_buffer(r->src, 0, b, al + r->cryptlen);
+	memcpy(o, b, al);
+	if (enc)
+		openssl_crypt(strchr(name, ','), ekey, s->key[1], r->iv, b + al, o + al, n, true);
+	HMAC(md_of(name), s->key + 2, s->key[0], enc ? o : b, al + n, mac, &l);
+	if (!enc && memcmp(mac, b + al + n, auth))
+		err = -EBADMSG;
+	else if (n % t->base.__crt_alg->cra_blocksize)
+		err = -EINVAL;
+	else if (enc)
+		memcpy(o + al + n, mac, auth);
+	else
+		openssl_crypt(strchr(name, ','), ekey, s->key[1], r->iv, b + al, o + al, n, false);
+	if (!err)
+		sg_copy_from_buffer(r->dst, 0, o, al + n + (enc ? auth : 0));
+	free(b);
+	free(o);
+	return err;
+}
+static int soft_authenc_enc(struct aead_request *r) { return soft_authenc(r, true); }
+static int soft_authenc_dec(struct aead_request *r) { return soft_authenc(r, false); }
+static struct crypto_alg *soft_aead(const char *name, u32 mask)
+{
+	static struct aead_alg made[32];
+	int i;
+
+	if (!strcmp(name, "gcm(aes)"))
+		return &soft_gcm_alg.base;
+	if (!(mask & CRYPTO_ALG_ASYNC))
+		wrong("%s: the software could be another engine", name);
+	for (i = 0; i < naeads && strcmp(aeads[i]->base.cra_name, name); i++)
+		;
+	if (no_soft || i == naeads)
+		return NULL;
+	made[i] = (struct aead_alg){
+		.setkey = soft_authenc_setkey, .encrypt = soft_authenc_enc, .decrypt = soft_authenc_dec,
+		.ivsize = aeads[i]->ivsize, .maxauthsize = aeads[i]->maxauthsize,
+		.base = { .cra_driver_name = "soft-authenc", .cra_blocksize = aeads[i]->base.cra_blocksize, .cra_ctxsize = sizeof(struct soft_authenc) },
+	};
+	strcpy(made[i].base.cra_name, name);
+	return &made[i].base;
+}
 int crypto_aead_setauthsize(struct crypto_aead *t, unsigned int n)
 {
-	int err = aead_alg_of(t)->setauthsize ? aead_alg_of(t)->setauthsize(t, n) : 0;
+	int err = !n || n > crypto_aead_maxauthsize(t) ? -EINVAL : aead_alg_of(t)->setauthsize ? aead_alg_of(t)->setauthsize(t, n) : 0;
 
 	if (!err)
 		t->base.authsize = n;
@@ -860,7 +920,19 @@ int crypto_ahash_setkey(struct crypto_ahash *t, const u8 *key, unsigned int len)
 
 struct crypto_ahash *crypto_alloc_ahash(const char *n, u32 t, u32 m) { (void)t; (void)m; return alloc_tfm(find(n)); }
 struct crypto_aead *crypto_alloc_aead(const char *n, u32 t, u32 m)
-{ (void)t; return alloc_tfm(m & CRYPTO_ALG_NEED_FALLBACK ? &soft_gcm_alg.base : find(n)); }
+{
+	struct crypto_alg *a = m & CRYPTO_ALG_NEED_FALLBACK ? soft_aead(n, m) : find(n);
+
+	struct crypto_aead *tfm;
+
+	(void)t;
+	if (!a)
+		return ERR_PTR(-ENOENT);
+	tfm = alloc_tfm(a);
+	/* like the crypto API: the whole tag, until somebody says otherwise */
+	tfm->base.authsize = crypto_aead_maxauthsize(tfm);
+	return tfm;
+}
 struct crypto_skcipher *crypto_alloc_skcipher(const char *n, u32 t, u32 m)
 {
 	unsigned int i;
@@ -1213,7 +1285,7 @@ static int aead_one(struct aead_alg *a, size_t n, int parts, bool in_place, bool
 	memcpy(sealed + al + n, mac, auth);
 	if (spoil)
 		sealed[al + rnd(n + auth)] ^= 1;
-	a->setauthsize(t, auth);
+	crypto_aead_setauthsize(t, auth);
 	err = a->setkey(t, key, 2 + akey + ekey);
 	aead_request_set_callback(r, CRYPTO_TFM_REQ_MAY_SLEEP, crypto_req_done, &w);
 	for (back = 1; back >= spoil && !err; back--) {
@@ -1293,7 +1365,10 @@ static void changed(struct aead_alg *a, int auth, int ekey, bool in_place, int p
 		aead_request_set_ad(m[i].r, al);
 		free(sealed);
 		l = a->decrypt(m[i].r);
-		if ((int)l != -EINPROGRESS)
+		/* the processor has done it when the call comes back */
+		if (auth % 4)
+			msg_done(&m[i], l);
+		else if ((int)l != -EINPROGRESS)
 			wrong("%s: %s: error %d", name, what[m[i].f], (int)l);
 	}
 	engine_run();
@@ -1316,6 +1391,90 @@ static void changed(struct aead_alg *a, int auth, int ekey, bool in_place, int p
 		kfree(m[i].iv); kfree(m[i].r); free(m[i].clear);
 	}
 	nothing_left();
+	crypto_free_aead(t);
+}
+
+/*
+ * One key, and messages of every length: @auth bytes of tag (0: nobody says how
+ * many, then it is the whole digest), headers and texts that are no words, no
+ * header, no text. The engine does what it can, the processor the rest, and
+ * nobody gets a wrong answer. Without software that rest is refused.
+ */
+static void lengths(struct aead_alg *a, int auth, int rounds)
+{
+	static const int headers[] = { 0, 1, 8, 12, 13, 24, 1016, 1020, 1021, 1024, 1028, 1500 };
+	const char *name = a->base.cra_name;
+	struct crypto_aead *t = alloc_tfm(&a->base);
+	bool des = strstr(name, "des"), des1 = des && !strstr(name, "des3");
+	int ekey = des1 ? 8 : des ? 24 : 16 + 8 * rnd(3) + (strstr(name, "rfc3686") ? 4 : 0), fixed = -1, i, err, want;
+	int bs = a->base.cra_blocksize;
+	u8 key[200] = { 20, ekey }, *iv = kzalloc(16, 0), first[16], mac[32];
+	struct aead_request *r = aead_request_alloc(t, 0);
+	DECLARE_CRYPTO_WAIT(w);
+	unsigned int l;
+
+	fill(key + 2, 20 + ekey);
+	if (auth && crypto_aead_setauthsize(t, auth)) {
+		if (!no_soft || !(auth % 4))
+			wrong("%s: a tag of %d bytes is refused", name, auth);
+		goto out;
+	}
+	if (no_soft && auth % 4)
+		wrong("%s: takes a tag of %d bytes, and nobody can make it", name, auth);
+	auth = auth ?: (int)a->maxauthsize;
+	if (a->setkey(t, key, 2 + 20 + ekey))
+		wrong("%s: setkey", name);
+	for (i = 0; i < rounds; i++) {
+		int al = rnd(3) ? headers[rnd(ARRAY_SIZE(headers))] : fixed > 0 ? fixed : (int)rnd(40), soft = soft_used;
+		size_t n = (rnd(5) ? 1 + rnd(1500) : rnd(3)) / bs * bs, total;
+		bool back = rnd(2), spoil = back && !rnd(4), in_place = rnd(2), can;
+		u8 *clear, *sealed, *got;
+		struct scatterlist *src, *dst;
+
+		if (!rnd(200))
+			n = EIP93_MAX_LEN - 16 + bs * rnd(64 / bs);
+		total = al + n + auth;
+		clear = malloc(total); sealed = malloc(total); got = malloc(total);
+		can = !(auth % 4) && !(al % 4) && !(n % 4) && n && al <= 1020 && al + n <= EIP93_MAX_LEN;
+		if (can && fixed < 0)
+			fixed = al;
+		can = can && al == fixed;
+		fill(first, 16);
+		fill(clear, total);
+		memcpy(sealed, clear, al);
+		openssl_crypt(strchr(name, ','), key + 22, ekey, first, clear + al, sealed + al, n, true);
+		HMAC(md_of(name), key + 2, 20, sealed, al + n, mac, &l);
+		memcpy(sealed + al + n, mac, auth);
+		/* in the tag: then any length of it finds the change */
+		if (spoil)
+			sealed[al + n + rnd(auth)] ^= 1 << rnd(8);
+		src = make_sg(back ? sealed : clear, total, 1 + rnd(3), rnd(3));
+		dst = in_place ? src : make_sg(NULL, total, 1 + rnd(3), rnd(3));
+		memcpy(iv, first, 16);
+		aead_request_set_callback(r, CRYPTO_TFM_REQ_MAY_SLEEP, crypto_req_done, &w);
+		aead_request_set_crypt(r, src, dst, back ? n + auth : n, iv);
+		aead_request_set_ad(r, al);
+		err = crypto_wait_req(back ? crypto_aead_decrypt(r) : crypto_aead_encrypt(r), &w);
+		want = !can && no_soft ? -EINVAL : spoil ? -EBADMSG : 0;
+		/* there is no bounce buffer of a megabyte */
+		if (err != want && !(err == -ENOMEM && n > SZ_1M / 2))
+			wrong("%s, header %d, text %zu, tag %d, %s: error %d, want %d", name, al, n, auth,
+			      back ? "opened" : "sealed", err, want);
+		if (soft_used - soft != (!can && !no_soft))
+			wrong("%s, header %d, text %zu, tag %d: done by the %s", name, al, n, auth, can ? "processor" : "engine");
+		sg_pcopy(dst, got, total, 0, false);
+		if (!err)
+			same(got + al, (back ? clear : sealed) + al, back ? n : n + auth,
+			     back ? "%s, %zu bytes opened" : "%s, %zu bytes sealed", name, n);
+		nothing_left();
+		if (src != dst)
+			free_sg(dst);
+		free_sg(src);
+		free(clear); free(sealed); free(got);
+	}
+out:
+	kfree(r);
+	kfree(iv);
 	crypto_free_aead(t);
 }
 
@@ -1758,15 +1917,11 @@ int main(void)
 		struct crypto_aead *t = alloc_tfm(&aeads[i]->base);
 		struct aead_request *r = aead_request_alloc(t, 0);
 		u8 key[2 + 20 + 24] = { 20, strstr(aeads[i]->base.cra_name, "des3") ? 24 : strstr(aeads[i]->base.cra_name, "des") ? 8 : 24 };
-		static const int odd[] = { 0, 1, 11, 13 };
 		u8 iv[16] = { 0 };
 		struct scatterlist *sg = make_sg(NULL, 64, 1, 1);
 
 		if (strstr(aeads[i]->base.cra_name, "rfc"))
 			key[1] = 20;
-		for (j = 0; j < ARRAY_SIZE(odd); j++)
-			if (crypto_aead_setauthsize(t, odd[j]) != -EINVAL)
-				wrong("%s takes a tag of %d bytes", aeads[i]->base.cra_name, odd[j]);
 		crypto_aead_setauthsize(t, 12);
 		aeads[i]->setkey(t, key, 2 + 20 + key[1]);
 		for (j = 0; j < 12; j++) {
@@ -1782,7 +1937,28 @@ int main(void)
 		crypto_free_aead(t);
 		nothing_left();
 	}
-	verdict("a message shorter than its tag is refused, and so is a tag the engine cannot make");
+	verdict("a message shorter than its tag is refused");
+
+	for (i = 0; i < (unsigned int)naeads; i++) {
+		static const int tags[] = { 5, 7, 11, 13, 15, 18, 27, 31 };
+		const char *name = aeads[i]->base.cra_name;
+		int ekey = strstr(name, "des3") ? 24 : strstr(name, "des") ? 8 : strstr(name, "rfc3686") ? 20 : 16;
+
+		for (j = 0; j < 8 * 8; j++)
+			if (tags[j % 8] <= (int)aeads[i]->maxauthsize)
+				changed(aeads[i], tags[j % 8], ekey, j / 8 & 1, j / 8 & 2 ? 3 : 1, j / 8 & 4, false);
+	}
+	verdict("changed messages are refused with tags that are no words too");
+
+	for (k = 0; k < 2; k++) {
+		no_soft = k;
+		for (i = 0; i < (unsigned int)naeads; i++)
+			for (j = 0; j <= aeads[i]->maxauthsize; j++)
+				lengths(aeads[i], j, j % 4 ? 12 : 60);
+		verdict(k ? "authenc without software: what the engine cannot do is refused, never wrong" :
+			"authenc: every length of tag, header and text, many with one key");
+	}
+	no_soft = false;
 
 	for (j = 1; j <= 8; j++) {
 		eng.fail = j;

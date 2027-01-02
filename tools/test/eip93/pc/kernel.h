@@ -42,6 +42,7 @@ typedef u32 dma_addr_t;
 #define BIT(n)				(1U << (n))
 #define GENMASK(h, l)			((~0U >> (31 - (h))) & (~0U << (l)))
 #define FIELD_PREP(m, v)		((((u32)(v)) << __builtin_ctz(m)) & (m))
+#define FIELD_MAX(m)			((m) >> __builtin_ctz(m))
 #define FIELD_GET(m, v)			(((v) & (m)) >> __builtin_ctz(m))
 #define ALIGN(x, a)			(((x) + (a) - 1) & ~((__typeof__(x))(a) - 1))
 #define PTR_ALIGN(p, a)			((void *)ALIGN((uintptr_t)(p), (uintptr_t)(a)))
@@ -214,6 +215,7 @@ void *devm_platform_ioremap_resource(struct platform_device *pdev, int n);
 
 /* the crypto API */
 #define CRYPTO_MAX_ALG_NAME		128
+#define CRYPTO_TFM_REQ_MASK		0x000fff00
 #define CRYPTO_ALG_ASYNC		0x80
 #define CRYPTO_ALG_NEED_FALLBACK	0x100
 #define CRYPTO_ALG_KERN_DRIVER_ONLY	0x1000
@@ -418,6 +420,10 @@ int crypto_ahash_setkey(struct crypto_ahash *tfm, const u8 *key, unsigned int le
 #define ahash_request_flags(r)		((r)->base.flags)
 #define ahash_request_set_tfm(r, t)	((r)->base.tfm = &(t)->base)
 #define crypto_aead_ctx(t)		crypto_tfm_ctx(&(t)->base)
+#define crypto_aead_maxauthsize(t)	(aead_alg_of(t)->maxauthsize)
+#define crypto_aead_get_flags(t)	0
+#define crypto_aead_set_flags(t, f)	((void)(t))
+#define crypto_aead_clear_flags(t, f)	((void)(t))
 #define crypto_aead_reqsize(t)		((t)->base.reqsize)
 #define crypto_aead_authsize(t)		((t)->base.authsize)
 int crypto_aead_setauthsize(struct crypto_aead *tfm, unsigned int n);

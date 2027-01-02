@@ -1,0 +1,419 @@
+From: Ankur Pandey <ankurpandeyvns@gmail.com>
+Date: Sat, 2 Jan 2027 23:45:00 +0530
+Subject: [PATCH] econet: en7528: EIP-93: tags of every length
+
+341 authenc() takes every length of tag, header and text: the engine does what
+it is made for, the processor the rest.
+
+Not run on a router yet.
+---
+ create mode 100644 target/linux/econet/patches-6.18/341-crypto-eip93-tags-of-every-length.patch
+
+diff --git a/target/linux/econet/patches-6.18/341-crypto-eip93-tags-of-every-length.patch b/target/linux/econet/patches-6.18/341-crypto-eip93-tags-of-every-length.patch
+new file mode 100644
+--- /dev/null
++++ b/target/linux/econet/patches-6.18/341-crypto-eip93-tags-of-every-length.patch
+@@ -0,0 +1,403 @@
++From: Ankur Pandey <ankurpandeyvns@gmail.com>
++Subject: [PATCH] crypto: eip93 - authenc with tags of every length
++
++The engine counts in 32-bit words: the tag, and the header in 8 bits. It keeps
++the length of the header with the key, not with the message. So authenc() did
++not offer every length the crypto API knows.
++
++Open the software of the same name behind each transform, and let it do the
++whole message when the engine is not made for it:
++
++- a tag, a header or a text that is no multiple of 4 bytes
++- a header of more than 1020 bytes, or of another length than that of the
++  first message with this key
++- a message without text
++- a message of more than EIP93_MAX_LEN bytes
++
++The software compares the tag in constant time, like the driver. It is a
++synchronous one, so that it is never another engine, and its request takes the
++place of the driver's own. All other messages go to the engine as before.
++
++A system without the software for an algorithm keeps the engine for the
++lengths it can do. The others are refused.
++
++Until setauthsize() is called the tag is as long as the digest, as in the
++crypto API. Two first messages at once agree on the length of the header.
++
++Signed-off-by: Ankur Pandey <ankurpandeyvns@gmail.com>
++---
++diff --git a/drivers/crypto/inside-secure/eip93/eip93-aead.c b/drivers/crypto/inside-secure/eip93/eip93-aead.c
++--- a/drivers/crypto/inside-secure/eip93/eip93-aead.c
+++++ b/drivers/crypto/inside-secure/eip93/eip93-aead.c
++@@ -255,20 +255,59 @@ static int eip93_aead_send_req(struct crypto_async_request *async)
++ 	return err;
++ }
++ 
+++/*
+++ * Can the engine do a message of these lengths, and do it right? It counts the
+++ * tag and the header in 32-bit words, the header in 8 bits. It puts the tag
+++ * right behind the text, and can write wrong bytes at the end of a result that
+++ * does not end on a word (see check_valid_request()). It knows no message
+++ * without text, and there is no second descriptor for a long one.
+++ */
+++static bool eip93_aead_engine_can(const struct eip93_crypto_ctx *ctx,
+++				  unsigned int assoclen, unsigned int textsize)
+++{
+++	return IS_ALIGNED(ctx->authsize | assoclen | textsize, sizeof(u32)) &&
+++	       assoclen / sizeof(u32) <= FIELD_MAX(EIP93_SA_CMD_HASH_CRYPT_OFFSET) &&
+++	       textsize && textsize <= EIP93_MAX_LEN &&
+++	       assoclen + textsize <= EIP93_MAX_LEN;
+++}
+++
+++/*
+++ * The processor does the whole message, and compares the tag in constant time.
+++ * Its request takes the place of ours, which is not used then.
+++ */
+++static int eip93_aead_soft(struct aead_request *req, bool encrypt)
+++{
+++	struct eip93_crypto_ctx *ctx = crypto_tfm_ctx(req->base.tfm);
+++	struct aead_request *soft = aead_request_ctx(req);
+++
+++	if (!ctx->soft_aead)
+++		return -EINVAL;
+++
+++	aead_request_set_tfm(soft, ctx->soft_aead);
+++	aead_request_set_callback(soft, aead_request_flags(req),
+++				  req->base.complete, req->base.data);
+++	aead_request_set_crypt(soft, req->src, req->dst, req->cryptlen, req->iv);
+++	aead_request_set_ad(soft, req->assoclen);
+++
+++	return encrypt ? crypto_aead_encrypt(soft) : crypto_aead_decrypt(soft);
+++}
+++
++ /* Crypto aead API functions */
++ static int eip93_aead_cra_init(struct crypto_tfm *tfm)
++ {
+++	struct crypto_aead *aead = __crypto_aead_cast(tfm);
++ 	struct eip93_crypto_ctx *ctx = crypto_tfm_ctx(tfm);
+++	unsigned int reqsize = sizeof(struct eip93_cipher_reqctx);
++ 	struct eip93_alg_template *tmpl = container_of(tfm->__crt_alg,
++ 				struct eip93_alg_template, alg.aead.base);
++ 
++-	crypto_aead_set_reqsize(__crypto_aead_cast(tfm),
++-				sizeof(struct eip93_cipher_reqctx));
++-
++ 	ctx->eip93 = tmpl->eip93;
++ 	ctx->flags = tmpl->flags;
++ 	ctx->type = tmpl->type;
++ 	ctx->set_assoc = true;
+++	spin_lock_init(&ctx->assoc_lock);
+++	/* what the crypto API goes by until somebody calls setauthsize */
+++	ctx->authsize = crypto_aead_maxauthsize(aead);
++ 
++ 	ctx->sa_record = kcalloc(2, sizeof(*ctx->sa_record), GFP_KERNEL);
++ 	if (!ctx->sa_record)
++@@ -283,6 +322,21 @@ static int eip93_aead_cra_init(struct crypto_tfm *tfm)
++ 		return -ENOMEM;
++ 	}
++ 
+++	/*
+++	 * Not every system has the software for every algorithm here. Without
+++	 * it the lengths the engine cannot do are refused, the others work.
+++	 */
+++	ctx->soft_aead = crypto_alloc_aead(crypto_tfm_alg_name(tfm), 0,
+++					   CRYPTO_ALG_ASYNC |
+++					   CRYPTO_ALG_NEED_FALLBACK);
+++	if (IS_ERR(ctx->soft_aead))
+++		ctx->soft_aead = NULL;
+++	else
+++		reqsize = max_t(unsigned int, reqsize,
+++				sizeof(struct aead_request) +
+++				crypto_aead_reqsize(ctx->soft_aead));
+++	crypto_aead_set_reqsize(aead, reqsize);
+++
++ 	return 0;
++ }
++ 
++@@ -293,6 +347,8 @@ static void eip93_aead_cra_exit(struct crypto_tfm *tfm)
++ 	dma_unmap_single(ctx->eip93->dev, ctx->sa_record_dma,
++ 			 2 * sizeof(*ctx->sa_record), DMA_TO_DEVICE);
++ 	kfree_sensitive(ctx->sa_record);
+++	if (ctx->soft_aead)
+++		crypto_free_aead(ctx->soft_aead);
++ }
++ 
++ /* After every change of the records: the engine reads them from memory */
++@@ -350,6 +406,15 @@ static int eip93_aead_setkey(struct crypto_aead *ctfm, const u8 *key,
++ 		break;
++ 	}
++ 
+++	if (ctx->soft_aead) {
+++		crypto_aead_clear_flags(ctx->soft_aead, CRYPTO_TFM_REQ_MASK);
+++		crypto_aead_set_flags(ctx->soft_aead, crypto_aead_get_flags(ctfm) &
+++						      CRYPTO_TFM_REQ_MASK);
+++		ret = crypto_aead_setkey(ctx->soft_aead, key, len);
+++		if (ret)
+++			return ret;
+++	}
+++
++ 	ctx->blksize = crypto_aead_blocksize(ctfm);
++ 	/* Encryption key */
++ 	eip93_set_sa_record(sa_record, keys.enckeylen, ctx->flags);
++@@ -392,12 +457,15 @@ static int eip93_aead_setauthsize(struct crypto_aead *ctfm,
++ {
++ 	struct crypto_tfm *tfm = crypto_aead_tfm(ctfm);
++ 	struct eip93_crypto_ctx *ctx = crypto_tfm_ctx(tfm);
+++	int i, err;
++ 
++-	int i;
++-
++-	/* the engine counts in words, and takes 0 for 12 bytes */
++-	if (!authsize || !IS_ALIGNED(authsize, sizeof(u32)))
+++	if (ctx->soft_aead) {
+++		err = crypto_aead_setauthsize(ctx->soft_aead, authsize);
+++		if (err)
+++			return err;
+++	} else if (!IS_ALIGNED(authsize, sizeof(u32))) {
++ 		return -EINVAL;
+++	}
++ 
++ 	ctx->authsize = authsize;
++ 	for (i = 0; i < 2; i++) {
++@@ -411,22 +479,37 @@ static int eip93_aead_setauthsize(struct crypto_aead *ctfm,
++ 	return 0;
++ }
++ 
++-static void eip93_aead_setassoc(struct eip93_crypto_ctx *ctx,
++-				struct aead_request *req)
+++/*
+++ * The length of the header is in the record of the key, not in the request: it
+++ * is that of the first message, and the engine does the others that have it.
+++ */
+++static bool eip93_aead_setassoc(struct eip93_crypto_ctx *ctx,
+++				unsigned int assoclen)
++ {
++ 	int i;
++ 
++-	for (i = 0; i < 2; i++) {
++-		struct sa_record *sa_record = &ctx->sa_record[i];
+++	/* pairs with the release below */
+++	if (likely(!smp_load_acquire(&ctx->set_assoc)))
+++		return ctx->assoclen == assoclen;
+++
+++	spin_lock_bh(&ctx->assoc_lock);
+++	if (ctx->set_assoc) {
+++		for (i = 0; i < 2; i++) {
+++			struct sa_record *sa_record = &ctx->sa_record[i];
+++
+++			sa_record->sa_cmd1_word &= ~EIP93_SA_CMD_HASH_CRYPT_OFFSET;
+++			sa_record->sa_cmd1_word |=
+++				FIELD_PREP(EIP93_SA_CMD_HASH_CRYPT_OFFSET,
+++					   assoclen / sizeof(u32));
+++		}
++ 
++-		sa_record->sa_cmd1_word &= ~EIP93_SA_CMD_HASH_CRYPT_OFFSET;
++-		sa_record->sa_cmd1_word |=
++-			FIELD_PREP(EIP93_SA_CMD_HASH_CRYPT_OFFSET,
++-				   req->assoclen / sizeof(u32));
+++		eip93_aead_sync_sa(ctx);
+++		ctx->assoclen = assoclen;
+++		smp_store_release(&ctx->set_assoc, false);
++ 	}
+++	spin_unlock_bh(&ctx->assoc_lock);
++ 
++-	eip93_aead_sync_sa(ctx);
++-	ctx->assoclen = req->assoclen;
+++	return ctx->assoclen == assoclen;
++ }
++ 
++ static int eip93_aead_crypt(struct aead_request *req)
++@@ -469,17 +552,12 @@ static int eip93_aead_encrypt(struct aead_request *req)
++ 	struct eip93_crypto_ctx *ctx = crypto_tfm_ctx(req->base.tfm);
++ 	struct eip93_cipher_reqctx *rctx = aead_request_ctx(req);
++ 
+++	if (!eip93_aead_engine_can(ctx, req->assoclen, req->cryptlen) ||
+++	    !eip93_aead_setassoc(ctx, req->assoclen))
+++		return eip93_aead_soft(req, true);
+++
++ 	rctx->flags = ctx->flags;
++ 	rctx->flags |= EIP93_ENCRYPT;
++-	if (ctx->set_assoc) {
++-		eip93_aead_setassoc(ctx, req);
++-		ctx->set_assoc = false;
++-	}
++-
++-	if (req->assoclen != ctx->assoclen) {
++-		dev_err(ctx->eip93->dev, "Request AAD length error\n");
++-		return -EINVAL;
++-	}
++ 
++ 	return eip93_aead_crypt(req);
++ }
++@@ -489,21 +567,17 @@ static int eip93_aead_decrypt(struct aead_request *req)
++ 	struct eip93_crypto_ctx *ctx = crypto_tfm_ctx(req->base.tfm);
++ 	struct eip93_cipher_reqctx *rctx = aead_request_ctx(req);
++ 
++-	rctx->flags = ctx->flags;
++-	rctx->flags |= EIP93_DECRYPT;
++-	if (ctx->set_assoc) {
++-		eip93_aead_setassoc(ctx, req);
++-		ctx->set_assoc = false;
++-	}
++-
++-	if (req->assoclen != ctx->assoclen) {
++-		dev_err(ctx->eip93->dev, "Request AAD length error\n");
++-		return -EINVAL;
++-	}
++-
++ 	if (req->cryptlen < ctx->authsize)
++ 		return -EINVAL;
++ 
+++	if (!eip93_aead_engine_can(ctx, req->assoclen,
+++				   req->cryptlen - ctx->authsize) ||
+++	    !eip93_aead_setassoc(ctx, req->assoclen))
+++		return eip93_aead_soft(req, false);
+++
+++	rctx->flags = ctx->flags;
+++	rctx->flags |= EIP93_DECRYPT;
+++
++ 	return eip93_aead_crypt(req);
++ }
++ 
++@@ -524,6 +598,7 @@ struct eip93_alg_template eip93_alg_authenc_hmac_md5_cbc_aes = {
++ 				"authenc(hmac(md5-eip93), cbc(aes-eip93))",
++ 			.cra_priority = EIP93_CRA_PRIORITY,
++ 			.cra_flags = CRYPTO_ALG_ASYNC |
+++					CRYPTO_ALG_NEED_FALLBACK |
++ 					CRYPTO_ALG_KERN_DRIVER_ONLY |
++ 					CRYPTO_ALG_ALLOCATES_MEMORY,
++ 			.cra_blocksize = AES_BLOCK_SIZE,
++@@ -552,6 +627,7 @@ struct eip93_alg_template eip93_alg_authenc_hmac_sha1_cbc_aes = {
++ 				"authenc(hmac(sha1-eip93),cbc(aes-eip93))",
++ 			.cra_priority = EIP93_CRA_PRIORITY,
++ 			.cra_flags = CRYPTO_ALG_ASYNC |
+++					CRYPTO_ALG_NEED_FALLBACK |
++ 					CRYPTO_ALG_KERN_DRIVER_ONLY |
++ 					CRYPTO_ALG_ALLOCATES_MEMORY,
++ 			.cra_blocksize = AES_BLOCK_SIZE,
++@@ -580,6 +656,7 @@ struct eip93_alg_template eip93_alg_authenc_hmac_sha224_cbc_aes = {
++ 				"authenc(hmac(sha224-eip93),cbc(aes-eip93))",
++ 			.cra_priority = EIP93_CRA_PRIORITY,
++ 			.cra_flags = CRYPTO_ALG_ASYNC |
+++					CRYPTO_ALG_NEED_FALLBACK |
++ 					CRYPTO_ALG_KERN_DRIVER_ONLY |
++ 					CRYPTO_ALG_ALLOCATES_MEMORY,
++ 			.cra_blocksize = AES_BLOCK_SIZE,
++@@ -608,6 +685,7 @@ struct eip93_alg_template eip93_alg_authenc_hmac_sha256_cbc_aes = {
++ 				"authenc(hmac(sha256-eip93),cbc(aes-eip93))",
++ 			.cra_priority = EIP93_CRA_PRIORITY,
++ 			.cra_flags = CRYPTO_ALG_ASYNC |
+++					CRYPTO_ALG_NEED_FALLBACK |
++ 					CRYPTO_ALG_KERN_DRIVER_ONLY |
++ 					CRYPTO_ALG_ALLOCATES_MEMORY,
++ 			.cra_blocksize = AES_BLOCK_SIZE,
++@@ -637,6 +715,7 @@ struct eip93_alg_template eip93_alg_authenc_hmac_md5_rfc3686_aes = {
++ 			"authenc(hmac(md5-eip93),rfc3686(ctr(aes-eip93)))",
++ 			.cra_priority = EIP93_CRA_PRIORITY,
++ 			.cra_flags = CRYPTO_ALG_ASYNC |
+++					CRYPTO_ALG_NEED_FALLBACK |
++ 					CRYPTO_ALG_KERN_DRIVER_ONLY |
++ 					CRYPTO_ALG_ALLOCATES_MEMORY,
++ 			.cra_blocksize = 1,
++@@ -666,6 +745,7 @@ struct eip93_alg_template eip93_alg_authenc_hmac_sha1_rfc3686_aes = {
++ 			"authenc(hmac(sha1-eip93),rfc3686(ctr(aes-eip93)))",
++ 			.cra_priority = EIP93_CRA_PRIORITY,
++ 			.cra_flags = CRYPTO_ALG_ASYNC |
+++					CRYPTO_ALG_NEED_FALLBACK |
++ 					CRYPTO_ALG_KERN_DRIVER_ONLY |
++ 					CRYPTO_ALG_ALLOCATES_MEMORY,
++ 			.cra_blocksize = 1,
++@@ -695,6 +775,7 @@ struct eip93_alg_template eip93_alg_authenc_hmac_sha224_rfc3686_aes = {
++ 			"authenc(hmac(sha224-eip93),rfc3686(ctr(aes-eip93)))",
++ 			.cra_priority = EIP93_CRA_PRIORITY,
++ 			.cra_flags = CRYPTO_ALG_ASYNC |
+++					CRYPTO_ALG_NEED_FALLBACK |
++ 					CRYPTO_ALG_KERN_DRIVER_ONLY |
++ 					CRYPTO_ALG_ALLOCATES_MEMORY,
++ 			.cra_blocksize = 1,
++@@ -724,6 +805,7 @@ struct eip93_alg_template eip93_alg_authenc_hmac_sha256_rfc3686_aes = {
++ 			"authenc(hmac(sha256-eip93),rfc3686(ctr(aes-eip93)))",
++ 			.cra_priority = EIP93_CRA_PRIORITY,
++ 			.cra_flags = CRYPTO_ALG_ASYNC |
+++					CRYPTO_ALG_NEED_FALLBACK |
++ 					CRYPTO_ALG_KERN_DRIVER_ONLY |
++ 					CRYPTO_ALG_ALLOCATES_MEMORY,
++ 			.cra_blocksize = 1,
++@@ -752,6 +834,7 @@ struct eip93_alg_template eip93_alg_authenc_hmac_md5_cbc_des = {
++ 				"authenc(hmac(md5-eip93),cbc(des-eip93))",
++ 			.cra_priority = EIP93_CRA_PRIORITY,
++ 			.cra_flags = CRYPTO_ALG_ASYNC |
+++					CRYPTO_ALG_NEED_FALLBACK |
++ 					CRYPTO_ALG_KERN_DRIVER_ONLY |
++ 					CRYPTO_ALG_ALLOCATES_MEMORY,
++ 			.cra_blocksize = DES_BLOCK_SIZE,
++@@ -780,6 +863,7 @@ struct eip93_alg_template eip93_alg_authenc_hmac_sha1_cbc_des = {
++ 				"authenc(hmac(sha1-eip93),cbc(des-eip93))",
++ 			.cra_priority = EIP93_CRA_PRIORITY,
++ 			.cra_flags = CRYPTO_ALG_ASYNC |
+++					CRYPTO_ALG_NEED_FALLBACK |
++ 					CRYPTO_ALG_KERN_DRIVER_ONLY |
++ 					CRYPTO_ALG_ALLOCATES_MEMORY,
++ 			.cra_blocksize = DES_BLOCK_SIZE,
++@@ -808,6 +892,7 @@ struct eip93_alg_template eip93_alg_authenc_hmac_sha224_cbc_des = {
++ 				"authenc(hmac(sha224-eip93),cbc(des-eip93))",
++ 			.cra_priority = EIP93_CRA_PRIORITY,
++ 			.cra_flags = CRYPTO_ALG_ASYNC |
+++					CRYPTO_ALG_NEED_FALLBACK |
++ 					CRYPTO_ALG_KERN_DRIVER_ONLY |
++ 					CRYPTO_ALG_ALLOCATES_MEMORY,
++ 			.cra_blocksize = DES_BLOCK_SIZE,
++@@ -836,6 +921,7 @@ struct eip93_alg_template eip93_alg_authenc_hmac_sha256_cbc_des = {
++ 				"authenc(hmac(sha256-eip93),cbc(des-eip93))",
++ 			.cra_priority = EIP93_CRA_PRIORITY,
++ 			.cra_flags = CRYPTO_ALG_ASYNC |
+++					CRYPTO_ALG_NEED_FALLBACK |
++ 					CRYPTO_ALG_KERN_DRIVER_ONLY |
++ 					CRYPTO_ALG_ALLOCATES_MEMORY,
++ 			.cra_blocksize = DES_BLOCK_SIZE,
++@@ -864,6 +950,7 @@ struct eip93_alg_template eip93_alg_authenc_hmac_md5_cbc_des3_ede = {
++ 				"authenc(hmac(md5-eip93),cbc(des3_ede-eip93))",
++ 			.cra_priority = EIP93_CRA_PRIORITY,
++ 			.cra_flags = CRYPTO_ALG_ASYNC |
+++					CRYPTO_ALG_NEED_FALLBACK |
++ 					CRYPTO_ALG_KERN_DRIVER_ONLY |
++ 					CRYPTO_ALG_ALLOCATES_MEMORY,
++ 			.cra_blocksize = DES3_EDE_BLOCK_SIZE,
++@@ -892,6 +979,7 @@ struct eip93_alg_template eip93_alg_authenc_hmac_sha1_cbc_des3_ede = {
++ 				"authenc(hmac(sha1-eip93),cbc(des3_ede-eip93))",
++ 			.cra_priority = EIP93_CRA_PRIORITY,
++ 			.cra_flags = CRYPTO_ALG_ASYNC |
+++					CRYPTO_ALG_NEED_FALLBACK |
++ 					CRYPTO_ALG_KERN_DRIVER_ONLY |
++ 					CRYPTO_ALG_ALLOCATES_MEMORY,
++ 			.cra_blocksize = DES3_EDE_BLOCK_SIZE,
++@@ -920,6 +1008,7 @@ struct eip93_alg_template eip93_alg_authenc_hmac_sha224_cbc_des3_ede = {
++ 			"authenc(hmac(sha224-eip93),cbc(des3_ede-eip93))",
++ 			.cra_priority = EIP93_CRA_PRIORITY,
++ 			.cra_flags = CRYPTO_ALG_ASYNC |
+++					CRYPTO_ALG_NEED_FALLBACK |
++ 					CRYPTO_ALG_KERN_DRIVER_ONLY |
++ 					CRYPTO_ALG_ALLOCATES_MEMORY,
++ 			.cra_blocksize = DES3_EDE_BLOCK_SIZE,
++@@ -948,6 +1037,7 @@ struct eip93_alg_template eip93_alg_authenc_hmac_sha256_cbc_des3_ede = {
++ 			"authenc(hmac(sha256-eip93),cbc(des3_ede-eip93))",
++ 			.cra_priority = EIP93_CRA_PRIORITY,
++ 			.cra_flags = CRYPTO_ALG_ASYNC |
+++					CRYPTO_ALG_NEED_FALLBACK |
++ 					CRYPTO_ALG_KERN_DRIVER_ONLY |
++ 					CRYPTO_ALG_ALLOCATES_MEMORY,
++ 			.cra_blocksize = DES3_EDE_BLOCK_SIZE,
++diff --git a/drivers/crypto/inside-secure/eip93/eip93-cipher.h b/drivers/crypto/inside-secure/eip93/eip93-cipher.h
++--- a/drivers/crypto/inside-secure/eip93/eip93-cipher.h
+++++ b/drivers/crypto/inside-secure/eip93/eip93-cipher.h
++@@ -26,6 +26,10 @@ struct eip93_crypto_ctx {
++ 	unsigned int			authsize;
++ 	unsigned int			assoclen;
++ 	bool				set_assoc;
+++	/* the first two requests can come at once, with different headers */
+++	spinlock_t			assoc_lock;
+++	/* for the lengths the engine cannot do, NULL when there is none */
+++	struct crypto_aead		*soft_aead;
++ 	enum eip93_alg_type		type;
++ 	struct crypto_skcipher		*fallback;
++ };

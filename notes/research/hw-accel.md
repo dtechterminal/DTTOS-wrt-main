@@ -489,7 +489,7 @@ authentic. Our images have no IPsec VPN, and the network share does not use `aut
 IPsec to an image themself should take one with 0094.
 
 - 336: the engine leaves its digest in the state record, and the driver compares it with the tag in constant
-  time. No digest there, a message shorter than its tag, or a tag of a length the engine can't make: refused.
+  time. No digest there, a message shorter than its tag, or a tag of a length the engine can't make: refused (since 0100 the processor makes those, 7.2f).
 - 3361: a request can be several pieces for the engine. An error in any of them is now an error of the request.
   Before, only the last one counted.
 - 3362: loading the driver said "failed to allocate transform for cmac-aes-eip93: -22" unless something
@@ -528,6 +528,24 @@ changed packets was refused. **Not tested yet: a real IPsec connection**, and ot
 
 `tools/test/eip93/test.sh` checks all of this with the made-up engine. That engine used to compare the tag itself, so
 the test could not see that the driver did not. Now it behaves like the chip.
+
+### 7.2f Tags of every length (2027-01-02, openwrt-patches/0100)
+
+The engine counts in 32-bit words, and keeps the length of the header with the key. `authenc()` now takes every length
+the crypto API knows: what the engine is not made for, the processor does, the whole message, and compares the tag in
+constant time (341). The processor gets
+
+- a tag, a header or a text whose length is no multiple of 4 bytes;
+- a header of more than 1,020 bytes, or of another length than that of the first message with the same key;
+- a message without text, and one of more than 1,048,448 bytes.
+
+Everything else goes to the engine as before. IPsec as we set it up (tags of 16 bytes, one length of header for each
+connection, whole blocks of text) stays on the engine. In an image that has no software for one of the algorithms, these
+lengths are refused, as before. The one place that decides is `eip93_aead_engine_can()`.
+
+`tools/test/eip93/test.sh` tries every tag length of every algorithm with such headers and texts, many with one key, also
+changed ones, and also without the software. **Not run on a router yet.** To do there: the kernel's random test of
+`authenc()` (`CRYPTO_SELFTESTS_FULL`), and the changed packets of 7.2e once more.
 
 ### 7.3 Speed (tcrypt, `sec=1`, AES-128, 8 requests in flight, MB/s, encrypt)
 
