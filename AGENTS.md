@@ -157,7 +157,8 @@ change to one copy must be made to every copy, and tested on a router**:
 - The upstream ISP lookups stay separate (owner, 2026-12-08): Cloudflare in
   the UI's `cortex-isp`, Team Cymru in g2425g-ims.
   The UI asks Team Cymru in one case only (owner, 2027-01-02): for a line that
-  is passed on to another router, with the first 32 bits of its IPv6 prefix.
+  is passed on to another router, with the first 32 bits of its IPv6 prefix, and
+  40 where nobody is known for those (luci-cortex `isp.uc` `PART_BITS`).
 
 The SIP account limit is one value: `voice.MAX_ACCOUNT_SECTIONS` (8, twice
 `MAX_ACCOUNTS`), for both the web UI (cortex.voice) and TR-069 AddObject.

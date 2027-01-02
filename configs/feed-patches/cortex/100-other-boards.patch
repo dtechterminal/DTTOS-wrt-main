@@ -6,8 +6,8 @@ index 1414dc6..5237d99 100644
  
  PKG_NAME:=cortex-update
  PKG_VERSION:=1.0
--PKG_RELEASE:=11
-+PKG_RELEASE:=13
+-PKG_RELEASE:=12
++PKG_RELEASE:=14
  PKG_LICENSE:=GPL-2.0-only
  PKG_MAINTAINER:=Ankur Pandey <ankurpandeyvns@gmail.com>
  

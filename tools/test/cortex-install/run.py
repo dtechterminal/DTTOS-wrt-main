@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """run.py DIR CASE: one case of the cortex-install test, in a user and mount
 namespace of its own (test.sh starts it with unshare -Urm)."""
-import glob, io, json, os, re, shutil, subprocess, sys, tarfile, tempfile, time
+import base64, glob, hashlib, io, json, os, re, shutil, subprocess, sys, tarfile, tempfile, time
 
 D, CASE = os.path.abspath(sys.argv[1]), sys.argv[2]
 T = os.environ['CASE_DIR']
