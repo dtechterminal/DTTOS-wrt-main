@@ -30,7 +30,7 @@ G-2425G's SoC receives 2.5G and sends 1.25G.
 |---|---|---|---|
 | UX3320 | Xiamen UX | GPON | yes, most units |
 | GN25L98 | Semtech | up to 3.1G / 3.1G, for GPON | yes, one unit seen (issue 224) |
-| M02180, M02181C | Mindspeed | GPON | maybe: the unit in issue 224 has a start script for Mindspeed chips |
+| M02180, M02181C | Mindspeed | GPON | not to be expected: no start script loads them (below) |
 | GN28L95, GN28L97 | Semtech | 10G / 2.5G | not to be expected |
 | GN28L96, GN28L98 | Semtech | 10G / 10G | not to be expected |
 | UX3361 | Xiamen UX | 10G / 2.5G (press reports, no data sheet) | not to be expected |
@@ -126,8 +126,9 @@ open driver, written from the data sheet, offers only 10G modes. A G-2425G has a
 Both have an EEPROM of their own and load every setting from it: laser, receiver,
 APD voltage by temperature, scales of the readings. Nokia's drivers are mostly
 the factory's tools. When they start they write no setting. *Read; run* with the
-2020 and the 2022 drivers, whose code is the same: the M02180's sends the access
-code (and moves the chip, see below), the M02181C's writes nothing. So
+2020 and the 2022 drivers, whose code is the same, and with those of 2023: the
+M02180's sends the access code (and moves the chip, see below), the M02181C's
+writes nothing. So
 `bosa-rx-macom.c` writes no setting either. What can reach the chip is the page
 register, soft TX disable and the access code: nothing in a page, where bank 4
 and bank 0x82 hold reset and "save to the EEPROM".
@@ -141,8 +142,10 @@ and bank 0x82 hold reset and "save to the EEPROM".
   0x4f nothing has set the receiver up, so there are readings only. The
   M02181C's driver searches every address; we look at these two.
 - **Access code:** four bytes into 0x7b to 0x7e, the same in both drivers. Stock
-  sends it before it reads the name, the same on every unit. *Read; run.* It opens
-  the settings pages and is no secret of one router, so the driver has it built in
+  sends it before it reads the name, the same on every unit. *Read; run.* Stock's
+  own tool says what it opens: bank 4 and bank 0x82. The name is in bank 0x82, so a
+  locked chip may hide it, and then the factory's mark or the option has to name
+  the chip. The code is no secret of one router, so the driver has it built in
   (`macom_code`; the owner's decision, 2027-01-02). It goes only to a chip that is
   known as MACOM (its name, the mark in `bosa`, or the option `chip=`) and that
   can't be read or held off without it. The address 0x4f alone is not enough.
@@ -165,8 +168,9 @@ chip answers. If it answers 0xff everywhere, `ux3320.ko` takes it for a UX3320
 with a blank name; the laser is held off by the board's line then, and the fibre
 service most likely stops at `no-rxinit`, which it does when the `bosa` partition
 holds no valid UX3320 record.
-The start scripts we have read accept neither chip on a G-2425G; the unit in issue
-224 is said to have one for Mindspeed chips.
+The start scripts we have read accept neither chip on a G-2425G. Stock of August
+2023 has a script for Mindspeed chips, but nothing calls it, and it loads a module
+from another platform's folder.
 
 Try by hand, the laser held off: `g2425g-gpon unload`, then
 `OPTICS_OPTS="chip=m02181c" g2425g-gpon load mac` (the option only if the chip is
