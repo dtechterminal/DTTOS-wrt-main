@@ -50,6 +50,7 @@ dtechterminal/g2425g-openwrt	release repository: voice-addon.sh REPO_DEFAULT (fa
 /var/run/g2425g-cwmp|pushed-summary\.json	TR-069 state files: voice.cwmp_paths()	g2425g-voice/files/voice.uc|g2425g-cwmp/files/cwmp-paths.sh
 CALLS_MAX|CALL_LOG_MAX *= *[0-9]	call log size: voice.CALL_LOG_MAX (shell: voice-paths.sh)	g2425g-voice/files/voice.uc|g2425g-voice/files/voice-paths.sh
 >= *60 *&& .*86400|[^0-9]60, *86400	registration expiry range: voice.EXPIRY	g2425g-voice/files/voice.uc
+qualify_frequency=[0-9]	seconds between two OPTIONS: voice.QUALIFY_FREQUENCY
 # the shipped .config files name the line as data
 # g2425g-ims.config names it as data too (checked by ci/ssot.d/ims.sh)
 'line0'	default line: voice.DEFAULT_LINE	g2425g-voice/files/voice.uc|g2425g-voice/files/g2425g-voice.config|g2425g-ims/files/g2425g-ims.config

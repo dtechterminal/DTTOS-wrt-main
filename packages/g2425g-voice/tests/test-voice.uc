@@ -320,9 +320,24 @@ ok(voice.reachable(null, cts) == null, 'reachable: Asterisk not running');
 ok(voice.reachable(regs, cts, {}).sip0.state == 'registered', 'reachable: a server never seen answering OPTIONS stays registered');
 ok(voice.reachable(regs, cts, { sip0: true }).sip0.state == 'unreachable', 'reachable: a server that answered before and stopped is unreachable');
 {
-	let a1 = voice.answered_update(null, { sip0: 'avail', sip1: 'unavail' });
-	ok(a1?.sip0 == true && a1.sip1 == null, 'answered_update: an avail contact joins');
-	ok(voice.answered_update(a1, { sip0: 'unavail', sip1: 'unavail' }) == null, 'answered_update: nothing new, no write');
+	const REG = { sip0: { state: 'registered' }, sip1: { state: 'registered' } };
+	const UP = { sip0: 'avail', sip1: 'unavail' }, DOWN = { sip0: 'unavail', sip1: 'unavail' };
+	const T = 100, LATER = T + voice.ANSWERED_AFTER;
+	let a1 = voice.answered_update(null, UP, REG, T);
+	ok(a1?.sip0 === T && !('sip1' in a1), 'answered_update: registered and avail, the time starts');
+	ok(voice.reachable(REG, DOWN, a1).sip0.state == 'registered', 'reachable: one answer does not prove that a server answers OPTIONS');
+	ok(voice.answered_update(a1, UP, REG, LATER - 1) == null, 'answered_update: too early, no write');
+	let a2 = voice.answered_update(a1, UP, REG, LATER);
+	ok(a2?.sip0 === true && a1.sip0 === T, 'answered_update: still avail later, it joins (input untouched)');
+	ok(voice.answered_update(a2, DOWN, REG, LATER + 1) == null, 'answered_update: nothing new, no write');
+	ok(voice.reachable(REG, DOWN, a2).sip0.state == 'unreachable', 'reachable: a server that kept answering and stopped is unreachable');
+
+	/* Airtel (g2425g-openwrt#233): answers before the registration, never after it */
+	ok(voice.answered_update({}, UP, { sip0: { state: 'unregistered' } }, T) == null, 'answered_update: an answer before the registration does not count');
+	let a3 = voice.answered_update(a1, DOWN, REG, T + voice.QUALIFY_FREQUENCY);
+	ok(a3 != null && !('sip0' in a3), 'answered_update: silent once registered, the time is dropped');
+	ok(voice.reachable(REG, DOWN, a3).sip0.state == 'registered', 'reachable: and the account stays registered');
+	ok(voice.answered_update(a3, UP, REG, LATER)?.sip0 === LATER, 'answered_update: the next time starts over');
 }
 
 /* IMS handoff (g2425g-ims sip.env -> cortex.ims fragment); fake data only */
