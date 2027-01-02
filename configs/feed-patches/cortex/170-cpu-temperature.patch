@@ -100,7 +100,7 @@ index af4f6b8..3931e77 100644
  	},
  
 diff --git a/packages/luci-app-cortex/root/usr/share/rpcd/acl.d/luci-app-cortex.json b/packages/luci-app-cortex/root/usr/share/rpcd/acl.d/luci-app-cortex.json
-index dcc9251..c4d9056 100644
+index 2815fb2..04242d4 100644
 --- a/packages/luci-app-cortex/root/usr/share/rpcd/acl.d/luci-app-cortex.json
 +++ b/packages/luci-app-cortex/root/usr/share/rpcd/acl.d/luci-app-cortex.json
 @@ -16,7 +16,7 @@
@@ -109,9 +109,9 @@ index dcc9251..c4d9056 100644
  				"cortex.clientid": [ "list", "history", "get_settings" ],
 -				"cortex.hw": [ "gpon", "gpon_serial", "fxs", "offload" ],
 +				"cortex.hw": [ "gpon", "gpon_serial", "fxs", "offload", "temperature" ],
- 				"cortex.flows": [ "query", "status", "live", "counts" ],
+ 				"cortex.flows": [ "query", "status", "live", "counts", "kept" ],
  				"cortex.brand": [ "logo" ],
- 				"cortex.health": [ "status" ],
+ 				"cortex.pagereports": [ "add" ],
 diff --git a/packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-hw.uc b/packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-hw.uc
 index 9ef5065..f9c3cc3 100644
 --- a/packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-hw.uc
