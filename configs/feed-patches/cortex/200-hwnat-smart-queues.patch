@@ -80,7 +80,7 @@ index 0000000..15def97
 +const fs = require('fs');
 +const src = fs.readFileSync(process.argv[2], 'utf8');
 +/* the modules in the order the page asks for them, under the names it gives them */
-+const names = [ ...src.matchAll(/^'require ([\w.]+)(?: as (\w+))?';$/gm) ].map((m) => m[2] || m[1]);
++const names = [ ...src.matchAll(/^'require ([\w.]+)(?: as (\w+))?';$/gm) ].map((m) => m[2] || m[1]).filter((n) => n != 'E');
 +const el = (tag, attrs, kids) => ({ tag, kids: kids || [], addEventListener() {} });
 +const text = (n) => n == null ? '' : typeof n == 'string' ? n : (n.kids || []).map(text).join(' ');
 +let conf, help;
