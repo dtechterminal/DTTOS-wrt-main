@@ -126,6 +126,7 @@ CONFIG_PACKAGE_cortex-multiwan=y
 CONFIG_PACKAGE_cortex-nas=y
 CONFIG_PACKAGE_cortex-report=y
 CONFIG_PACKAGE_cortex-speedtest=y
+CONFIG_PACKAGE_cortex-store=y
 CONFIG_PACKAGE_cortex-update=y
 CONFIG_PACKAGE_curl=y
 CONFIG_PACKAGE_ddns-scripts=y

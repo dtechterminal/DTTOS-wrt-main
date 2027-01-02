@@ -3,4 +3,4 @@
 # "needs firmware ... or newer". Raise it by one in the same change that gives
 # Cortex something new to use (a ucode module, a package, an rpcd object), and
 # list that with its level in luci-cortex packages/cortex-update/needs.tsv.
-LEVEL=1
+LEVEL=2
