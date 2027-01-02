@@ -1,7 +1,8 @@
 diff --git a/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/setup.js b/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/setup.js
+index 405abff..c417703 100644
 --- a/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/setup.js
 +++ b/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/setup.js
-@@ -1024,7 +1024,8 @@
+@@ -970,7 +970,8 @@ return view.extend({
  			id: 'phone', icon: 'phone', label: _('Phone'),
  			title: _('Phone line'),
  			intro: _('Plug an ordinary telephone into the router\'s phone port to make calls over the Internet. Calls go through an account from a phone (SIP) provider, which you add under Settings › Phone after setup.'),

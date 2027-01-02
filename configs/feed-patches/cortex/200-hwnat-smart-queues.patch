@@ -1,8 +1,8 @@
 diff --git a/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/wanform.js b/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/wanform.js
-index bcc2934..a39a1f2 100644
+index 05ada26..ac6e8e4 100644
 --- a/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/wanform.js
 +++ b/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/wanform.js
-@@ -454,7 +454,9 @@ return baseclass.extend({
+@@ -455,7 +455,9 @@ return baseclass.extend({
  			};
  			f.check('sqm', _('Smart Queues'), x.sqm, _('Keep latency low when the line is busy'), { show: man,
  				help: [
@@ -14,10 +14,10 @@ index bcc2934..a39a1f2 100644
  				] });
  			f.input('sqmdown', _('Download (Mbit/s)'), x.sqmdown || (sp ? nine(sp.down) : ''), { show: (v) => man(v) && v.sqm, placeholder: sp ? nine(sp.down) : '100', validate: vQ('down') });
 diff --git a/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/set/internet.js b/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/set/internet.js
-index 531dbe8..e62e0ea 100644
+index f9ff985..7a539f5 100644
 --- a/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/set/internet.js
 +++ b/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/set/internet.js
-@@ -496,8 +496,13 @@ return view.extend({
+@@ -491,8 +491,13 @@ return view.extend({
  		const msg = E('span', { 'class': 'u-ebar-msg' });
  		const btn = E('button', { 'type': 'button', 'class': 'btn' }, [ _('Save') ]);
  		const warn = (t) => E('div', { 'class': 'u-sinfo warn' }, [ data.icon('triangle-alert'), E('span', {}, [ t ]) ]);
@@ -31,7 +31,7 @@ index 531dbe8..e62e0ea 100644
  			_('Hardware offloading needs the packet engine (PPE) of the Ethernet driver, which is switched off on this boot, possibly by an automatic recovery (see /etc/econet-ppe-recovery.log). To turn it back on, write "on" to /etc/econet-ppe and reboot. Until then, Software offloading works.');
  
  		f.radios('mode', _('Mode'), cur, [
-@@ -549,7 +554,7 @@ return view.extend({
+@@ -544,7 +549,7 @@ return view.extend({
  
  		return [
  			set.info(_('Once a connection has been checked by the firewall, its packets take a short path that skips the firewall rules and the routing lookup. This applies to routed traffic (to the Internet and between networks), not to devices talking within one network. It lowers the processor load per forwarded packet and raises how many packets the router can forward.')),
@@ -40,7 +40,7 @@ index 531dbe8..e62e0ea 100644
  			cur != 'off' && !swOk ? warn(_('This firmware has no flowtable support (kmod-nft-offload), so nothing is offloaded.')) : '',
  			f.node,
  			E('div', { 'class': 'u-frow' }, [ E('div', { 'class': 'u-flabel' }), E('div', { 'class': 'u-sacts' }, [ btn, msg ]) ])
-@@ -723,7 +728,7 @@ return view.extend({
+@@ -725,7 +730,7 @@ return view.extend({
  		if (port) ports.add(port);
  
  		const { form: f, before } = wanform.build(s, {
@@ -50,10 +50,10 @@ index 531dbe8..e62e0ea 100644
  			speed: (this.hist || []).filter((r) => r.down > 0 && r.up > 0).sort((a, b) => b.time - a.time)[0],
  			up: (p) => this.snap?.ports?.find((x) => x.device === p)?.up,
 diff --git a/packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-hw.uc b/packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-hw.uc
-index 025c69e..ae20532 100644
+index 86c0809..b9a187c 100644
 --- a/packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-hw.uc
 +++ b/packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-hw.uc
-@@ -332,6 +332,10 @@ const methods = {
+@@ -400,6 +400,10 @@ const methods = {
  				ct.close();
  			}
  
@@ -66,7 +66,7 @@ index 025c69e..ae20532 100644
  	}
 diff --git a/packages/luci-app-cortex/tests/hw/offload.js b/packages/luci-app-cortex/tests/hw/offload.js
 new file mode 100644
-index 0000000..15def97
+index 0000000..2cb06a4
 --- /dev/null
 +++ b/packages/luci-app-cortex/tests/hw/offload.js
 @@ -0,0 +1,55 @@
@@ -126,7 +126,7 @@ index 0000000..15def97
 +is('in use', said('hardware', false, { ...EN7523, hardware: true }), [ 'forwards Ethernet flows by itself' ], [ 'Smart Queues', RECOVERY ]);
 +process.exit(failed ? 1 : 0);
 diff --git a/packages/luci-app-cortex/tests/hw/run.sh b/packages/luci-app-cortex/tests/hw/run.sh
-index da3f4cf..5b7eaa9 100644
+index 5bc4c74..36be4b4 100644
 --- a/packages/luci-app-cortex/tests/hw/run.sh
 +++ b/packages/luci-app-cortex/tests/hw/run.sh
 @@ -1,10 +1,13 @@
@@ -145,12 +145,12 @@ index da3f4cf..5b7eaa9 100644
  UCODE=${UCODE:-$top/openwrt/staging_dir/hostpkg/bin/ucode}
  [ -x "$UCODE" ] || UCODE=$(command -v ucode || true)
 diff --git a/packages/luci-app-cortex/tests/hw/test.uc b/packages/luci-app-cortex/tests/hw/test.uc
-index 8b2f1ce..ed1e0b9 100644
+index 72e492b..803a57c 100644
 --- a/packages/luci-app-cortex/tests/hw/test.uc
 +++ b/packages/luci-app-cortex/tests/hw/test.uc
-@@ -117,6 +117,16 @@ put('/sys/class/net/pon0/x', '');
- eq(call('gpon').pon, { supported: true }, 'gpon: old firmware, pon0');
- eq(call('gpon').ri, { partition: null, readable: false }, 'gpon: no ri partition');
+@@ -135,6 +135,16 @@ eq(phys(phy('phy0', 3, { freqs: [ { freq: 2412 } ] }, { freqs: [] }), { wiphy: 1
+ clean();
+ eq(call('radios'), { phys: {} }, 'radios: no WiFi');
  
 +/* offload: which packet engine it is, and what it does with SQM on */
 +clean();

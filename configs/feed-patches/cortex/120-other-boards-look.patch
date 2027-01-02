@@ -1,8 +1,8 @@
 diff --git a/packages/cortex-report/files/cortex-report.uc b/packages/cortex-report/files/cortex-report.uc
-index 1504a1e..299adbb 100644
+index 02ceba1..08587c2 100644
 --- a/packages/cortex-report/files/cortex-report.uc
 +++ b/packages/cortex-report/files/cortex-report.uc
-@@ -348,7 +348,7 @@ echo "dropbear log (newest 60 lines):"; logread -e dropbear 2>/dev/null | tail -
+@@ -352,7 +352,7 @@ echo "dropbear log (newest 60 lines):"; logread -e dropbear 2>/dev/null | tail -
  		text = substr(text, 0, MAX - 200 * 1024) + '\n\n[... cut: the report was too long ...]\n\n' + substr(text, -(200 * 1024 - 100));
  	}
  
@@ -12,7 +12,7 @@ index 1504a1e..299adbb 100644
  		'and device names are replaced by tokens like <v4-1>. Read it before you share it.\n' +
  		`Hidden: ${join(', ', map(sort(keys(red.counts)), (k) => `${k} ${red.counts[k]}`)) || 'nothing'}\n`;
 diff --git a/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/slot.js b/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/slot.js
-index dd54a5c..1042ff5 100644
+index 42a0f7b..c481858 100644
 --- a/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/slot.js
 +++ b/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/slot.js
 @@ -40,6 +40,17 @@ const BOOT_FAIL_FALLBACK = 9;
@@ -44,12 +44,12 @@ index dd54a5c..1042ff5 100644
  	},
 @@ -308,8 +321,8 @@ return baseclass.extend({
  				E('p', {}, [ _('This version (slot %s) becomes the firmware this router starts by default, and the automatic return to %s is switched off.').format(o.running, version(o)) ]),
- 				E('p', {}, [ _('%s stays in slot %s until the next update. You can start it again from Settings › Management › Backup and Restart.').format(version(o), o.other) ])
+ 				E('p', {}, [ _('%s stays in slot %s until the next update. You can start it again from Settings › Management.').format(version(o), o.other) ])
  			] : [
 -				E('p', {}, [ _('OpenWrt (slot B) becomes the firmware this router starts by default, and the automatic return to the stock firmware is switched off.') ]),
--				E('p', {}, [ _('The stock firmware stays untouched in slot A. You can return to it from Settings › System › Firmware at any time.') ])
+-				E('p', {}, [ _('The stock firmware stays untouched in slot A. You can return to it from Settings › Management at any time.') ])
 +				E('p', {}, [ _('OpenWrt (%s) becomes the firmware this router starts by default, and the automatic return to the stock firmware is switched off.').format(places.B) ]),
-+				E('p', {}, [ _('The stock firmware stays untouched in %s. You can return to it from Settings › System › Firmware at any time.').format(places.A) ])
++				E('p', {}, [ _('The stock firmware stays untouched in %s. You can return to it from Settings › Management at any time.').format(places.A) ])
  			])
  		], anyway ? _('Use it anyway') : _('Keep OpenWrt'), 'cbi-button-positive important', (res) => {
  			ui.hideModal();
@@ -155,20 +155,20 @@ index 0000000..c3d767c
 +	process.exit(failed ? 1 : 0);
 +})();
 diff --git a/packages/luci-theme-cortex/Makefile b/packages/luci-theme-cortex/Makefile
-index 7a9fe27..6681b00 100644
+index 04adfd7..4fafaf8 100644
 --- a/packages/luci-theme-cortex/Makefile
 +++ b/packages/luci-theme-cortex/Makefile
 @@ -14,7 +14,7 @@ include $(TOPDIR)/rules.mk
  PKG_NAME:=luci-theme-cortex
  LUCI_NAME:=luci-theme-cortex
  PKG_VERSION:=1.0.0
--PKG_RELEASE:=8
-+PKG_RELEASE:=10
+-PKG_RELEASE:=9
++PKG_RELEASE:=11
  
  LUCI_TITLE:=Cortex theme
  LUCI_DESCRIPTION:=Card-based LuCI theme with a dark icon rail, section \
 diff --git a/packages/luci-theme-cortex/htdocs/luci-static/resources/menu-cortex.js b/packages/luci-theme-cortex/htdocs/luci-static/resources/menu-cortex.js
-index bd1049c..f57e6c3 100644
+index 456eea0..5558838 100644
 --- a/packages/luci-theme-cortex/htdocs/luci-static/resources/menu-cortex.js
 +++ b/packages/luci-theme-cortex/htdocs/luci-static/resources/menu-cortex.js
 @@ -122,9 +122,8 @@ function store(k, v) {

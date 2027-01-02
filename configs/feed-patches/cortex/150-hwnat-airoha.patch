@@ -1,8 +1,8 @@
 diff --git a/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/set/internet.js b/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/set/internet.js
-index c6102f5..531dbe8 100644
+index 40d3551..f9ff985 100644
 --- a/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/set/internet.js
 +++ b/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/set/internet.js
-@@ -504,7 +504,8 @@ return view.extend({
+@@ -499,7 +499,8 @@ return view.extend({
  			[ 'off', _('Off') ],
  			[ 'software', _('Software'), !swOk && cur != 'software' ],
  			[ 'hardware', _('Hardware'), !hwOk && cur != 'hardware' ]
@@ -13,7 +13,7 @@ index c6102f5..531dbe8 100644
  		if (st)
  			f.text(_('Offloaded Now'), st.flows.hardware ?
 diff --git a/packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-hw.uc b/packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-hw.uc
-index 17c0b10..63f2b13 100644
+index 549cea6..e74a7da 100644
 --- a/packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-hw.uc
 +++ b/packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-hw.uc
 @@ -25,9 +25,12 @@
@@ -32,7 +32,7 @@ index 17c0b10..63f2b13 100644
  //     flows:    conntrack entries now, and how many are [OFFLOAD] (software
  //               flowtable) or [HW_OFFLOAD] (PPE).
  //
-@@ -81,7 +84,8 @@ const FXS_BIND = {
+@@ -87,7 +90,8 @@ const FXS_BIND = {
  	slic: [ '/sys/bus/spi/drivers/duslicxs', 'spi' ],
  	dxs: [ '/sys/bus/platform/drivers/en75xx-dxs-fxs', 'dxs-fxs' ]
  };
@@ -42,7 +42,7 @@ index 17c0b10..63f2b13 100644
  const CT_MAX_LINES = 65536;	/* nf_conntrack_max on a 256 MB box is 16384 */
  
  /* a shell NAME=value file -> { NAME: value } (double quotes dropped) */
-@@ -284,11 +288,12 @@ const methods = {
+@@ -352,11 +356,12 @@ const methods = {
  
  	offload: {
  		call: function() {
@@ -57,7 +57,7 @@ index 17c0b10..63f2b13 100644
  			};
  			const ct = open('/proc/net/nf_conntrack', 'r');
 diff --git a/packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-setup.uc b/packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-setup.uc
-index f854e96..9a61fd2 100644
+index 535828d..fcba4e1 100644
 --- a/packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-setup.uc
 +++ b/packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-setup.uc
 @@ -13,8 +13,9 @@
