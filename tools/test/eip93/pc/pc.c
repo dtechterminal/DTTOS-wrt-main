@@ -12,6 +12,7 @@
 #include <stdarg.h>
 #include <unistd.h>
 #include <openssl/aes.h>
+#include <openssl/cmac.h>
 #include <openssl/des.h>
 #include <openssl/evp.h>
 #include <openssl/hmac.h>
@@ -110,6 +111,9 @@ static void *get_pages(size_t size, bool kept, int at)
 	exit(1);
 }
 
+/* what may not be in memory the driver gives back: a piece of the plain text */
+static const u8 *secret;
+
 void kfree(const void *p)
 {
 	int first, i;
@@ -126,6 +130,8 @@ void kfree(const void *p)
 			wrong("written behind the end of %zu bytes", block[first].size);
 			break;
 		}
+	if (secret && memmem(p, block[first].size, secret, 16))
+		wrong("memory is given back with plain text in it");
 	for (i = 0; i < block[first].pages; i++)
 		used[first + i] = false;
 	memset(ram + first * PAGE_SIZE, POISON, block[first].pages * PAGE_SIZE);
@@ -244,6 +250,15 @@ size_t sg_pcopy(struct scatterlist *sg, void *buf, size_t len, size_t skip, bool
 		done += n;
 		skip = 0;
 	}
+	return done;
+}
+size_t sg_zero_buffer(struct scatterlist *sg, unsigned int n, size_t len, size_t skip)
+{
+	void *zero = calloc(1, len);
+	size_t done = sg_pcopy(sg, zero, len, skip, true);
+
+	(void)n;
+	free(zero);
 	return done;
 }
 dma_addr_t sg_phys(struct scatterlist *sg) { return phys(sg->addr); }
@@ -553,20 +568,58 @@ static int nalgs;
 static struct aead_alg *aeads[32];
 static int naeads;
 
-int crypto_register_ahash(struct ahash_alg *a) { algs[nalgs++] = &a->halg.base; return 0; }
+int crypto_register_ahash(struct ahash_alg *a)
+{
+	algs[nalgs++] = &a->halg.base;
+	a->halg.base.hash = true;
+	a->halg.base.init = (void *)a->init_tfm;
+	a->halg.base.exit = (void *)a->exit_tfm;
+	return 0;
+}
 int crypto_register_skcipher(struct skcipher_alg *a) { algs[nalgs++] = &a->base; return 0; }
-int crypto_register_aead(struct aead_alg *a) { aeads[naeads++] = a; algs[nalgs++] = &a->base; return 0; }
+int crypto_register_aead(struct aead_alg *a)
+{
+	if (!strncmp(a->base.cra_name, "authenc", 7))
+		aeads[naeads++] = a;
+	algs[nalgs++] = &a->base;
+	a->base.init = (void *)a->init;
+	a->base.exit = (void *)a->exit;
+	return 0;
+}
 
+static struct ahash_alg soft_cmac;
 static void *alloc_tfm(struct crypto_alg *a)
 {
 	struct crypto_tfm *t = kzalloc(sizeof(*t) + a->cra_ctxsize, GFP_KERNEL);
 
 	t->__crt_alg = a;
-	if (a->cra_init && a->cra_init(t))
+	if (a->hash)
+		t->statesize = container_of(a, struct ahash_alg, halg.base)->halg.statesize;
+	/* the crypto API gives a hash its fallback */
+	if (!strcmp(a->cra_driver_name, "cmac(aes-eip93)"))
+		t->fb = alloc_tfm(&soft_cmac.halg.base);
+	if ((a->cra_init && a->cra_init(t)) || (a->init && a->init(t)))
 		wrong("%s: no transform", a->cra_driver_name);
 	return t;
 }
-void free_tfm(struct crypto_tfm *t) { if (t->__crt_alg->cra_exit) t->__crt_alg->cra_exit(t); kfree(t); }
+void free_tfm(struct crypto_tfm *t)
+{
+	if (t->__crt_alg->cra_exit)
+		t->__crt_alg->cra_exit(t);
+	if (t->__crt_alg->exit)
+		t->__crt_alg->exit(t);
+	if (t->fb)
+		free_tfm(t->fb);
+	kfree(t);
+}
+static bool has(const char *name)
+{
+	int i;
+
+	for (i = 0; i < nalgs && strcmp(algs[i]->cra_driver_name, name); i++)
+		;
+	return i < nalgs;
+}
 static struct crypto_alg *find(const char *name)
 {
 	int i;
@@ -613,8 +666,122 @@ static int soft_dec(struct skcipher_request *r) { return soft_crypt(r, false); }
 	.base = { .cra_name = n, .cra_driver_name = "soft-" n, .cra_blocksize = 16, .cra_ctxsize = sizeof(struct soft) } }
 static struct skcipher_alg soft[] = { SOFT("ecb(aes)"), SOFT("cbc(aes)"), SOFT("ctr(aes)") };
 
+/* software GCM */
+static int openssl_gcm(const u8 *key, int klen, const u8 *iv, const u8 *aad, int al,
+		       const u8 *in, u8 *out, int n, u8 *tag, int auth, bool enc);
+static int soft_gcm_setkey(struct crypto_aead *t, const u8 *key, unsigned int len)
+{ struct soft *s = crypto_tfm_ctx(&t->base); memcpy(s->key, key, len); s->len = len; return 0; }
+static int soft_gcm(struct aead_request *r, bool enc)
+{
+	struct crypto_aead *t = crypto_aead_reqtfm(r);
+	struct soft *s = crypto_tfm_ctx(&t->base);
+	int auth = t->base.authsize, al = r->assoclen, n = enc ? r->cryptlen : r->cryptlen - auth, err;
+	u8 *b = malloc(al + n + 16), *o = malloc(n + 16);
+
+	soft_used++;
+	sg_copy_to_buffer(r->src, 0, b, al + r->cryptlen);
+	err = openssl_gcm(s->key, s->len, r->iv, b, al, b + al, o, n, enc ? o + n : b + al + n, auth, enc);
+	if (!err)
+		sg_pcopy(r->dst, o, enc ? n + auth : n, al, true);
+	free(b);
+	free(o);
+	return err;
+}
+static int soft_gcm_enc(struct aead_request *r) { return soft_gcm(r, true); }
+static int soft_gcm_dec(struct aead_request *r) { return soft_gcm(r, false); }
+static struct aead_alg soft_gcm_alg = {
+	.setkey = soft_gcm_setkey, .encrypt = soft_gcm_enc, .decrypt = soft_gcm_dec, .ivsize = 12, .maxauthsize = 16,
+	.base = { .cra_name = "gcm(aes)", .cra_driver_name = "soft-gcm", .cra_ctxsize = sizeof(struct soft) },
+};
+int crypto_aead_setauthsize(struct crypto_aead *t, unsigned int n)
+{
+	int err = aead_alg_of(t)->setauthsize ? aead_alg_of(t)->setauthsize(t, n) : 0;
+
+	if (!err)
+		t->base.authsize = n;
+	return err;
+}
+
+/* software CMAC: the last block and what was before it */
+struct soft_mac { u8 prev[16], last[16], n; };
+static int soft_mac_setkey(struct crypto_ahash *t, const u8 *key, unsigned int len)
+{ struct soft *s = crypto_tfm_ctx(&t->base); memcpy(s->key, key, len); s->len = len; return 0; }
+static int soft_mac_init(struct ahash_request *r) { memset(r->ctx, 0, sizeof(struct soft_mac)); return 0; }
+static void soft_mac_block(struct ahash_request *r)
+{
+	struct soft *s = crypto_tfm_ctx(r->base.tfm);
+	struct soft_mac *m = (void *)r->ctx;
+	AES_KEY k;
+
+	AES_set_encrypt_key(s->key, s->len * 8, &k);
+	crypto_xor(m->prev, m->last, 16);
+	AES_encrypt(m->prev, m->prev, &k);
+}
+static int soft_mac_update(struct ahash_request *r)
+{
+	struct soft_mac *m = (void *)r->ctx;
+	u8 *b = malloc(r->nbytes + 1);
+	unsigned int i;
+
+	sg_copy_to_buffer(r->src, 0, b, r->nbytes);
+	for (i = 0; i < r->nbytes; i++) {
+		if (m->n == 16) {
+			soft_mac_block(r);
+			m->n = 0;
+		}
+		m->last[m->n++] = b[i];
+	}
+	free(b);
+	return 0;
+}
+static int soft_mac_final(struct ahash_request *r)
+{
+	struct soft *s = crypto_tfm_ctx(r->base.tfm);
+	struct soft_mac *m = (void *)r->ctx;
+	u8 k[16] = { 0 };
+	AES_KEY key;
+	int i, j;
+
+	soft_used++;
+	AES_set_encrypt_key(s->key, s->len * 8, &key);
+	AES_encrypt(k, k, &key);
+	for (j = 0; j < (m->n == 16 ? 1 : 2); j++) {
+		u8 c = k[0] >> 7 ? 0x87 : 0;
+
+		for (i = 0; i < 16; i++)
+			k[i] = k[i] << 1 | (i < 15 ? k[i + 1] >> 7 : 0);
+		k[15] ^= c;
+	}
+	if (m->n < 16) {
+		memset(m->last + m->n, 0, 16 - m->n);
+		m->last[m->n] = 0x80;
+	}
+	crypto_xor(m->last, k, 16);
+	soft_mac_block(r);
+	memcpy(r->result, m->prev, 16);
+	return 0;
+}
+static int soft_mac_finup(struct ahash_request *r) { return soft_mac_update(r) ?: soft_mac_final(r); }
+static int soft_mac_digest(struct ahash_request *r) { return soft_mac_init(r) ?: soft_mac_finup(r); }
+static int soft_mac_export(struct ahash_request *r, void *o) { memcpy(o, r->ctx, sizeof(struct soft_mac)); return 0; }
+static int soft_mac_import(struct ahash_request *r, const void *i) { memcpy(r->ctx, i, sizeof(struct soft_mac)); return 0; }
+static int soft_mac_tfm(struct crypto_tfm *t) { t->reqsize = sizeof(struct soft_mac); return 0; }
+static struct ahash_alg soft_cmac = {
+	.init = soft_mac_init, .update = soft_mac_update, .final = soft_mac_final, .finup = soft_mac_finup,
+	.digest = soft_mac_digest, .export = soft_mac_export, .import = soft_mac_import, .setkey = soft_mac_setkey,
+	.halg = { .digestsize = 16, .statesize = sizeof(struct soft_mac), .base = { .cra_name = "cmac(aes)",
+		.cra_driver_name = "soft-cmac", .hash = true, .cra_init = soft_mac_tfm, .cra_ctxsize = sizeof(struct soft) } },
+};
+int crypto_ahash_setkey(struct crypto_ahash *t, const u8 *key, unsigned int len)
+{
+	int err = ahash_alg_of(t)->setkey(t, key, len);
+
+	return err || !t->base.fb ? err : crypto_ahash_setkey(crypto_ahash_fb(t), key, len);
+}
+
 struct crypto_ahash *crypto_alloc_ahash(const char *n, u32 t, u32 m) { (void)t; (void)m; return alloc_tfm(find(n)); }
-struct crypto_aead *crypto_alloc_aead(const char *n, u32 t, u32 m) { (void)t; (void)m; return alloc_tfm(find(n)); }
+struct crypto_aead *crypto_alloc_aead(const char *n, u32 t, u32 m)
+{ (void)t; return alloc_tfm(m & CRYPTO_ALG_NEED_FALLBACK ? &soft_gcm_alg.base : find(n)); }
 struct crypto_skcipher *crypto_alloc_skcipher(const char *n, u32 t, u32 m)
 {
 	unsigned int i;
@@ -627,7 +794,8 @@ struct crypto_skcipher *crypto_alloc_skcipher(const char *n, u32 t, u32 m)
 }
 #define ALLOC_REQ(type, tfm_t) \
 struct type *type##_alloc(struct tfm_t *t, gfp_t gfp) \
-{ struct type *r = kzalloc(sizeof(*r) + t->base.reqsize, gfp); r->base.tfm = &t->base; return r; }
+{ struct type *r = kzalloc(sizeof(*r) + t->base.reqsize, gfp); \
+  memset(r->ctx, 0xff, t->base.reqsize); r->base.tfm = &t->base; return r; }
 ALLOC_REQ(ahash_request, crypto_ahash)
 ALLOC_REQ(skcipher_request, crypto_skcipher)
 ALLOC_REQ(aead_request, crypto_aead)
@@ -661,7 +829,34 @@ int crypto_wait_req(int err, struct crypto_wait *w)
 	return err;
 }
 int aes_expandkey(struct crypto_aes_ctx *c, const u8 *k, unsigned int n)
-{ (void)c; (void)k; return n == 16 || n == 24 || n == 32 ? 0 : -EINVAL; }
+{
+	if (n != 16 && n != 24 && n != 32)
+		return -EINVAL;
+	memcpy(c->key, k, n);
+	c->len = n;
+	return 0;
+}
+void aes_encrypt(const struct crypto_aes_ctx *c, u8 *out, const u8 *in)
+{ AES_KEY k; AES_set_encrypt_key(c->key, c->len * 8, &k); AES_encrypt(in, out, &k); }
+struct gf128mul_4k *gf128mul_init_4k_lle(const be128 *h)
+{ struct gf128mul_4k *t = kzalloc(sizeof(*t), GFP_KERNEL); t->h = *h; return t; }
+/* bit by bit, as in the standard (SP 800-38D) */
+void gf128mul_4k_lle(be128 *a, const struct gf128mul_4k *key)
+{
+	u64 xh = be64toh(a->a), xl = be64toh(a->b), vh = be64toh(key->h.a), vl = be64toh(key->h.b), zh = 0, zl = 0;
+	int i;
+
+	for (i = 0; i < 128; i++) {
+		u64 bit = -((i < 64 ? xh >> (63 - i) : xl >> (127 - i)) & 1), low = -(vl & 1);
+
+		zh ^= vh & bit;
+		zl ^= vl & bit;
+		vl = vl >> 1 | vh << 63;
+		vh = vh >> 1 ^ (low & 0xe1ULL << 56);
+	}
+	a->a = htobe64(zh);
+	a->b = htobe64(zl);
+}
 void crypto_inc(u8 *a, unsigned int n) { while (n-- && !++a[n]) ; }
 int crypto_authenc_extractkeys(struct crypto_authenc_keys *k, const u8 *key, unsigned int len)
 {
@@ -709,6 +904,25 @@ static void openssl_crypt(const char *mode, const u8 *key, int klen, const u8 *i
 	EVP_CIPHER_CTX_set_padding(c, 0);
 	EVP_CipherUpdate(c, out, &l, in, n);
 	EVP_CIPHER_CTX_free(c);
+}
+
+static int openssl_gcm(const u8 *key, int klen, const u8 *iv, const u8 *aad, int al,
+		       const u8 *in, u8 *out, int n, u8 *tag, int auth, bool enc)
+{
+	const EVP_CIPHER *m = klen == 16 ? EVP_aes_128_gcm() : klen == 24 ? EVP_aes_192_gcm() : EVP_aes_256_gcm();
+	EVP_CIPHER_CTX *c = EVP_CIPHER_CTX_new();
+	int l, ok;
+
+	EVP_CipherInit_ex(c, m, NULL, key, iv, enc);
+	EVP_CipherUpdate(c, NULL, &l, aad, al);
+	EVP_CipherUpdate(c, out, &l, in, n);
+	if (!enc)
+		EVP_CIPHER_CTX_ctrl(c, EVP_CTRL_GCM_SET_TAG, auth, tag);
+	ok = EVP_CipherFinal_ex(c, out + l, &l);
+	if (enc)
+		EVP_CIPHER_CTX_ctrl(c, EVP_CTRL_GCM_GET_TAG, auth, tag);
+	EVP_CIPHER_CTX_free(c);
+	return ok ? 0 : -EBADMSG;
 }
 
 /* ---- tests ---- */
@@ -764,7 +978,7 @@ static void hash_one(const char *name, size_t n, int how)
 {
 	struct crypto_ahash *t = crypto_alloc_ahash(name, 0, 0);
 	u8 *data = malloc(n + 1), want[32], key[100];
-	u8 *out = kzalloc(32, 0), *saved = kzalloc(ahash_alg_of(t)->halg.statesize, 0);
+	u8 *out = kzalloc(32, 0), *saved = kzalloc(crypto_ahash_statesize(t), 0);
 	unsigned int l = 0, klen = 1 + rnd(99), ds = crypto_ahash_digestsize(t);
 	struct ahash_request *r = ahash_request_alloc(t, 0);
 	struct scatterlist *sg;
@@ -777,6 +991,17 @@ static void hash_one(const char *name, size_t n, int how)
 		if (crypto_ahash_setkey(t, key, klen))
 			wrong("%s: setkey", name);
 		HMAC(md_of(name), key, klen, data, n, want, &l);
+	} else if (strstr(name, "cmac")) {
+		CMAC_CTX *c = CMAC_CTX_new();
+		size_t cl;
+
+		fill(key, 16);
+		if (crypto_ahash_setkey(t, key, 16))
+			wrong("%s: setkey", name);
+		CMAC_Init(c, key, 16, EVP_aes_128_cbc(), NULL);
+		CMAC_Update(c, data, n);
+		CMAC_Final(c, want, &cl);
+		CMAC_CTX_free(c);
 	} else {
 		EVP_Digest(data, n, want, &l, md_of(name), NULL);
 	}
@@ -935,6 +1160,105 @@ static int aead_one(struct aead_alg *a, size_t n, int parts, bool in_place, bool
 	return err;
 }
 
+/* AES-GCM. spoil: a bit of the sealed message is wrong. Returns how the processor was used. */
+static int gcm_one(size_t n, int al, int auth, int parts, int what, bool in_place, bool spoil, u32 flags)
+{
+	struct crypto_aead *t = crypto_alloc_aead("gcm(aes-eip93)", 0, 0);
+	int klen = 16 + 8 * rnd(3), err, back, soft = soft_used;
+	size_t total = al + n + auth, i;
+	u8 key[32], *iv = kzalloc(12, 0), first[12];
+	u8 *clear = malloc(total), *sealed = malloc(total), *got = malloc(total);
+	struct aead_request *r;
+	struct scatterlist *src, *dst;
+	DECLARE_CRYPTO_WAIT(w);
+
+	fill(key, klen);
+	fill(first, 12);
+	fill(clear, total);
+	memcpy(sealed, clear, al);
+	openssl_gcm(key, klen, first, clear, al, clear + al, sealed + al, n, sealed + al + n, auth, true);
+	if (spoil)
+		sealed[rnd(total)] ^= 1 << rnd(8);
+	/* a second key must replace the first */
+	if (crypto_aead_setkey(t, key + 4, 16) || crypto_aead_setkey(t, key, klen) || crypto_aead_setauthsize(t, auth))
+		wrong("gcm: setkey");
+	r = aead_request_alloc(t, 0);
+	aead_request_set_callback(r, flags, crypto_req_done, &w);
+	for (back = 1; back >= spoil; back--) {
+		src = make_sg(back ? sealed : clear, total, parts, what);
+		dst = in_place ? src : make_sg(NULL, total, 1 + rnd(parts), what);
+		memcpy(iv, first, 12);
+		aead_request_set_crypt(r, src, dst, back ? n + auth : n, iv);
+		aead_request_set_ad(r, al);
+		if (n >= 16)
+			secret = clear + al + (n - 16) / 32 * 16;
+		err = crypto_wait_req(back ? crypto_aead_decrypt(r) : crypto_aead_encrypt(r), &w);
+		secret = NULL;
+		sg_pcopy(dst, got, total, 0, false);
+		if (err != (spoil ? -EBADMSG : 0))
+			wrong("gcm, %zu bytes, %s: error %d", n, back ? "opened" : "sealed", err);
+		if (!err)
+			same(got + al, (back ? clear : sealed) + al, back ? n : n + auth,
+			     back ? "%s, %zu bytes opened" : "%s, %zu bytes sealed", "gcm", n);
+		for (i = al; spoil && i + 16 <= al + n; i += 16)
+			if (!memcmp(got + i, clear + i, 16)) {
+				wrong("gcm, %zu bytes: plain text of a message that is not authentic", n);
+				break;
+			}
+		if (memcmp(iv, first, 12))
+			wrong("gcm: the IV of the caller was changed");
+		nothing_left();
+		if (src != dst)
+			free_sg(dst);
+		free_sg(src);
+	}
+	kfree(r);
+	kfree(iv);
+	crypto_free_aead(t);
+	free(clear); free(sealed); free(got);
+	return soft_used - soft;
+}
+
+/* AES-CMAC in one call */
+static int cmac_one(size_t n, int parts, int what, u32 flags)
+{
+	struct crypto_ahash *t = crypto_alloc_ahash("cmac(aes-eip93)", 0, 0);
+	int klen = 16 + 8 * rnd(3), err, soft = soft_used;
+	u8 key[32], want[16], *out = kzalloc(16, 0), *data = malloc(n + 1);
+	CMAC_CTX *c = CMAC_CTX_new();
+	struct ahash_request *r;
+	struct scatterlist *sg;
+	DECLARE_CRYPTO_WAIT(w);
+	size_t l;
+
+	fill(key, klen);
+	fill(data, n);
+	CMAC_Init(c, key, klen, klen == 16 ? EVP_aes_128_cbc() : klen == 24 ? EVP_aes_192_cbc() : EVP_aes_256_cbc(), NULL);
+	CMAC_Update(c, data, n);
+	CMAC_Final(c, want, &l);
+	CMAC_CTX_free(c);
+	if (crypto_ahash_setkey(t, key, klen))
+		wrong("cmac: setkey");
+	r = ahash_request_alloc(t, 0);
+	sg = make_sg(data, n, parts, what);
+	ahash_request_set_callback(r, flags, crypto_req_done, &w);
+	ahash_request_set_crypt(r, sg, out, n);
+	if (n >= 16)
+		secret = data + (n - 16) / 32 * 16;
+	err = crypto_wait_req(crypto_ahash_digest(r), &w);
+	secret = NULL;
+	if (err)
+		wrong("cmac, %zu bytes: error %d", n, err);
+	same(out, want, 16, "%s, %zu bytes", "cmac", n);
+	nothing_left();
+	free_sg(sg);
+	ahash_request_free(r);
+	kfree(out);
+	crypto_free_ahash(t);
+	free(data);
+	return soft_used - soft;
+}
+
 /* many requests before the engine does the first */
 struct one { struct skcipher_request *r; int ended; u8 iv[16]; };
 static void one_done(void *data, int err)
@@ -1027,6 +1351,9 @@ static void crashed(int sig)
 	_exit(write(1, t, sizeof(t) - 1) < 0 ? 2 : 1);
 }
 
+/* of a long message: is the last piece so short that the driver's cipher gives it to the processor? */
+static int short_end(size_t n) { size_t m = n % SZ_16K; return n > SZ_16K && m && m <= 512; }
+
 extern struct platform_driver *the_driver;
 int main(void)
 {
@@ -1035,6 +1362,7 @@ int main(void)
 	static const int edges[] = { 1, 55, 56, 63, 64, 65, 127, 128, 129, 1000, 4096, 20000 };
 	struct platform_device pdev = { 0 };
 	unsigned int i, j, k;
+	bool gcm, cmac;
 	int start, err;
 
 	signal(SIGSEGV, crashed);
@@ -1047,9 +1375,9 @@ int main(void)
 	EVP_Digest("", 0, sha256_zero_message_hash, NULL, EVP_sha256(), NULL);
 
 	err = the_driver->probe(&pdev);
-	if (err || nalgs != 32)
+	if (err || nalgs < 32)
 		wrong("probe: error %d, %d algorithms", err, nalgs);
-	verdict("the driver starts and offers its 32 algorithms");
+	verdict("the driver starts and offers its algorithms");
 	start = blocks;
 
 	/* page 0 belongs to somebody: what is there must stay */
@@ -1088,6 +1416,61 @@ int main(void)
 				wrong("%s: error %d%s", aeads[i]->base.cra_name, err, spoil ? ", want -EBADMSG" : "");
 		}
 	verdict("authenc (IPsec): sealed, opened, and refused when a bit is wrong");
+
+	gcm = has("gcm(aes-eip93)");
+	cmac = has("cmac(aes-eip93)");
+	for (i = 0; gcm && i < 400; i++) {
+		static const int auths[] = { 4, 8, 12, 13, 14, 15, 16 };
+		static const int near[] = { 0, 1, 16, 512, 513, SZ_16K - 1, SZ_16K, SZ_16K + 1, 2 * SZ_16K, 2 * SZ_16K + 1 };
+		size_t n = i < 100 ? near[i % 10] : i < 300 ? 1 + rnd(3000) : rnd(150000);
+		int al = i % 3 ? 8 + 4 * rnd(7) : rnd(70), want;
+		bool sleep = rnd(4);
+
+		want = n > 512 && (n <= SZ_16K || sleep) ? short_end(n) : 1;
+		k = gcm_one(n, al, auths[rnd(7)], 1 + rnd(6), rnd(3), rnd(2), i % 5 == 4,
+			    sleep ? CRYPTO_TFM_REQ_MAY_SLEEP : 0);
+		/* a wrong tag is seen before the last piece is decrypted */
+		if (i % 5 == 4 ? k > 1 : k != want * 2U)
+			wrong("gcm, %zu bytes: the processor did %u", n, k);
+	}
+	if (gcm) {
+		gcm_one(3000, 1025, 16, 3, 0, true, false, CRYPTO_TFM_REQ_MAY_SLEEP);
+		gcm_one(4 * SZ_1M + 80, 32, 16, 3, 0, true, false, CRYPTO_TFM_REQ_MAY_SLEEP);
+		gcm_one(SZ_1M + 80, 32, 16, 3, 0, false, true, CRYPTO_TFM_REQ_MAY_SLEEP);
+		verdict("gcm: any length, sealed, opened, refused when a bit is wrong, no plain text then");
+	}
+
+	for (i = 0; cmac && i < 400; i++) {
+		static const int near[] = { 0, 1, 15, 16, 17, 1024, 1025, 1040, SZ_16K - 1, SZ_16K, SZ_16K + 1, SZ_16K + 16,
+			2 * SZ_16K - 15, 2 * SZ_16K, 2 * SZ_16K + 1 };
+		size_t n = i < 150 ? near[i % 15] : i < 300 ? 1 + rnd(4000) : rnd(150000);
+		bool sleep = rnd(4);
+
+		k = cmac_one(n, 1 + rnd(6), rnd(3), sleep ? CRYPTO_TFM_REQ_MAY_SLEEP : 0);
+		if (k != (n > 1024 && (n <= SZ_16K || sleep) ? short_end(n) : 1U))
+			wrong("cmac, %zu bytes: the processor did %u", n, k);
+		hash_one("cmac(aes-eip93)", 1 + rnd(3000), 1);
+	}
+	if (cmac) {
+		cmac_one(4 * SZ_1M + 77, 3, 0, CRYPTO_TFM_REQ_MAY_SLEEP);
+		verdict("cmac: any length, in one call and in pieces");
+	}
+
+	eng.at_once = true;
+	for (k = 0; k <= 2; k++) {	/* 1: no memory, 2: only for one buffer */
+		for (j = 1400; j < 120000; j += 50000)
+			for (i = 0; i < 3; i++) {
+				no_pages = k;
+				if (i < 2 && gcm)
+					gcm_one(j, 32, 16, 3, 0, !i, i, CRYPTO_TFM_REQ_MAY_SLEEP);
+				if (i == 2 && cmac)
+					cmac_one(j, 3, 0, CRYPTO_TFM_REQ_MAY_SLEEP);
+			}
+		eng.at_once = false;
+	}
+	no_pages = 0;
+	if (gcm || cmac)
+		verdict("gcm and cmac: an engine that is done at once, and no memory for it");
 
 	for (i = 0; i < PAGE_SIZE; i++)
 		if (ram[i] != 0x11) {

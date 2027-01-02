@@ -24,6 +24,8 @@ typedef uint16_t u16;
 typedef uint32_t u32;
 typedef uint64_t u64;
 typedef uint32_t __be32;
+typedef uint64_t __be64;
+typedef struct { __be64 a, b; } be128;
 typedef unsigned int gfp_t;
 /* 32 bits like on the router: the driver puts addresses into u32 */
 typedef u32 dma_addr_t;
@@ -47,6 +49,10 @@ typedef u32 dma_addr_t;
 #define DIV_ROUND_UP(n, d)		(((n) + (d) - 1) / (d))
 #define min(a, b)			((a) < (b) ? (a) : (b))
 #define max(a, b)			((a) > (b) ? (a) : (b))
+#define swap(a, b)			do { __typeof__(a) t_ = (a); (a) = (b); (b) = t_; } while (0)
+#define SZ_16K				0x4000
+#define cpu_to_be64(x)			htobe64(x)
+#define cond_resched()			do { } while (0)
 #define min3(a, b, c)			min(min(a, b), c)
 #define min_t(t, a, b)			min((t)(a), (t)(b))
 #define max_t(t, a, b)			max((t)(a), (t)(b))
@@ -108,6 +114,8 @@ void *kzalloc(size_t size, gfp_t gfp);
 #define kmalloc(s, g)			kzalloc(s, g)
 #define kcalloc(n, s, g)		kzalloc((size_t)(n) * (s), g)
 void kfree(const void *p);
+#define kfree_sensitive(p)		kfree(p)
+#define memzero_explicit(p, n)		explicit_bzero(p, n)
 int get_order(unsigned long size);
 unsigned long __get_free_pages(gfp_t gfp, int order);
 void free_pages(unsigned long addr, int order);
@@ -130,6 +138,9 @@ struct scatterlist *sg_next(struct scatterlist *sg);
 int sg_nents(struct scatterlist *sg);
 int sg_nents_for_len(struct scatterlist *sg, u64 len);
 size_t sg_pcopy(struct scatterlist *sg, void *buf, size_t len, size_t skip, bool to_sg);
+size_t sg_zero_buffer(struct scatterlist *sg, unsigned int n, size_t len, size_t skip);
+#define memcpy_from_sglist(b, s, k, l)	sg_pcopy(s, b, l, k, false)
+#define memcpy_to_sglist(s, k, b, l)	sg_pcopy(s, (void *)(b), l, k, true)
 #define sg_virt(s)			((s)->addr)
 dma_addr_t sg_phys(struct scatterlist *sg);
 #define sg_dma_address(s)		((s)->dma_address)
@@ -256,8 +267,12 @@ struct crypto_alg {
 	int (*cra_init)(struct crypto_tfm *tfm);
 	void (*cra_exit)(struct crypto_tfm *tfm);
 	struct module *cra_module;
+	/* init_tfm() and exit_tfm() of the type */
+	int (*init)(void *tfm);
+	void (*exit)(void *tfm);
+	bool hash;
 };
-struct crypto_tfm { unsigned int reqsize, authsize; struct crypto_alg *__crt_alg; u8 ctx[] __aligned(16); };
+struct crypto_tfm { unsigned int reqsize, authsize, statesize; struct crypto_tfm *fb; struct crypto_alg *__crt_alg; u8 ctx[] __aligned(16); };
 struct crypto_ahash { struct crypto_tfm base; };
 struct crypto_skcipher { struct crypto_tfm base; };
 struct crypto_aead { struct crypto_tfm base; };
@@ -288,6 +303,8 @@ struct ahash_alg {
 	int (*export)(struct ahash_request *req, void *out);
 	int (*import)(struct ahash_request *req, const void *in);
 	int (*setkey)(struct crypto_ahash *tfm, const u8 *key, unsigned int len);
+	int (*init_tfm)(struct crypto_ahash *tfm);
+	void (*exit_tfm)(struct crypto_ahash *tfm);
 	struct { unsigned int digestsize, statesize; struct crypto_alg base; } halg;
 };
 struct skcipher_alg {
@@ -302,7 +319,9 @@ struct aead_alg {
 	int (*setauthsize)(struct crypto_aead *tfm, unsigned int n);
 	int (*encrypt)(struct aead_request *req);
 	int (*decrypt)(struct aead_request *req);
-	unsigned int ivsize, maxauthsize;
+	int (*init)(struct crypto_aead *tfm);
+	void (*exit)(struct crypto_aead *tfm);
+	unsigned int ivsize, maxauthsize, chunksize;
 	struct crypto_alg base;
 };
 #define alg_of(tfm_, t, m)		container_of((tfm_)->base.__crt_alg, t, m)
@@ -374,7 +393,29 @@ struct aead_request *aead_request_alloc(struct crypto_aead *tfm, gfp_t gfp);
 #define crypto_ahash_final(r)		(ahash_alg_of(crypto_ahash_reqtfm(r))->final(r))
 #define crypto_ahash_finup(r)		(ahash_alg_of(crypto_ahash_reqtfm(r))->finup(r))
 #define crypto_ahash_digest(r)		(ahash_alg_of(crypto_ahash_reqtfm(r))->digest(r))
-#define crypto_ahash_setkey(t, k, n)	(ahash_alg_of(t)->setkey(t, k, n))
+int crypto_ahash_setkey(struct crypto_ahash *tfm, const u8 *key, unsigned int len);
+#define crypto_ahash_export(r, o)	(ahash_alg_of(crypto_ahash_reqtfm(r))->export(r, o))
+#define crypto_ahash_import(r, i)	(ahash_alg_of(crypto_ahash_reqtfm(r))->import(r, i))
+#define crypto_ahash_fb(t)		__crypto_ahash_cast((t)->base.fb)
+#define crypto_ahash_reqsize(t)		((t)->base.reqsize)
+#define crypto_ahash_set_reqsize(t, n)	((t)->base.reqsize = (n))
+#define crypto_ahash_statesize(t)	((t)->base.statesize)
+#define crypto_ahash_set_statesize(t, n) ((t)->base.statesize = (n))
+#define ahash_request_ctx(r)		((void *)(r)->ctx)
+#define ahash_request_flags(r)		((r)->base.flags)
+#define ahash_request_set_tfm(r, t)	((r)->base.tfm = &(t)->base)
+#define crypto_aead_ctx(t)		crypto_tfm_ctx(&(t)->base)
+#define crypto_aead_reqsize(t)		((t)->base.reqsize)
+#define crypto_aead_authsize(t)		((t)->base.authsize)
+int crypto_aead_setauthsize(struct crypto_aead *tfm, unsigned int n);
+#define crypto_aead_setkey(t, k, n)	(aead_alg_of(t)->setkey(t, k, n))
+#define crypto_aead_encrypt(r)		(aead_alg_of(crypto_aead_reqtfm(r))->encrypt(r))
+#define crypto_aead_decrypt(r)		(aead_alg_of(crypto_aead_reqtfm(r))->decrypt(r))
+#define aead_request_flags(r)		((r)->base.flags)
+#define aead_request_set_tfm(r, t)	((r)->base.tfm = &(t)->base)
+#define aead_request_set_ad(r, n)	((r)->assoclen = (n))
+#define aead_request_set_crypt(r, s, d, n, i) \
+	do { (r)->src = (s); (r)->dst = (d); (r)->cryptlen = (n); (r)->iv = (i); } while (0)
 #define crypto_skcipher_setkey(t, k, n)	(skcipher_alg_of(t)->setkey(t, k, n))
 #define crypto_skcipher_encrypt(r)	(skcipher_alg_of(crypto_skcipher_reqtfm(r))->encrypt(r))
 #define crypto_skcipher_decrypt(r)	(skcipher_alg_of(crypto_skcipher_reqtfm(r))->decrypt(r))
@@ -385,9 +426,18 @@ struct crypto_wait { int done, err; };
 void crypto_req_done(void *data, int err);
 int crypto_wait_req(int err, struct crypto_wait *wait);
 
-struct crypto_aes_ctx { int unused; };
+struct crypto_aes_ctx { u8 key[32]; unsigned int len; };
+void aes_encrypt(const struct crypto_aes_ctx *ctx, u8 *out, const u8 *in);
 int aes_expandkey(struct crypto_aes_ctx *ctx, const u8 *key, unsigned int len);
 void crypto_inc(u8 *a, unsigned int size);
+#define GCM_AES_IV_SIZE			12
+struct gf128mul_4k { be128 h; };
+struct gf128mul_4k *gf128mul_init_4k_lle(const be128 *h);
+void gf128mul_4k_lle(be128 *a, const struct gf128mul_4k *key);
+#define gf128mul_free_4k(t)		kfree(t)
+static inline void crypto_xor(u8 *d, const u8 *s, unsigned int n) { while (n--) *d++ ^= *s++; }
+#define crypto_memneq(a, b, n)		(memcmp(a, b, n) != 0)
+static inline void put_unaligned_be32(u32 v, void *p) { v = htobe32(v); memcpy(p, &v, 4); }
 #define verify_skcipher_des_key(t, k)	0
 #define verify_skcipher_des3_key(t, k)	0
 #define verify_aead_des_key(t, k, n)	((n) == DES_KEY_SIZE ? 0 : -EINVAL)
