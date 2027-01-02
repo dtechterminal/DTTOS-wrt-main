@@ -501,13 +501,19 @@ stage_image() {
 	owmake -j"$JOBS" || owmake -j1 V=s
 }
 
-# the G-2425G's slot tools, for the image and the installer
+# package NAME -> the folder of its source
+source_of() {
+	awk -v p="$1" '/^Source-Makefile: / { m = $2 } $0 == "Package: " p { sub(/\/Makefile$/, "", m); print m; exit }' "$OPENWRT_DIR/tmp/.packageinfo" |
+		grep . || die "no source for $1"
+}
+
 # The Cortex packages and what their compiled ones link to, nothing else:
-# libraries with everything they need, the packages themselves with NO_DEPS, as
-# a kernel module they depend on would build the kernel. Its feed and version
-# are the prepare stage's.
+# libraries and the PC's own build tools (LuCI's minifiers, ucode) with
+# everything they need, the packages themselves with NO_DEPS, as a kernel module
+# they depend on would build the kernel. Its feed and version are the prepare
+# stage's.
 stage_cortex() {
-	local feed=$OPENWRT_DIR/feeds/cortex names n d src='' libs='' nokmod
+	local feed=$OPENWRT_DIR/feeds/cortex names n d src libs='' nokmod
 	[ -f "$OPENWRT_DIR/.config" ] || die "run the prepare stage first"
 	names=$("$TOP/ci/cortex.sh" names "$feed" "$OPENWRT_DIR/.config")
 	# the source of each library a compiled package (no PKGARCH all) names
@@ -515,10 +521,16 @@ stage_cortex() {
 		d=$feed/packages/$n/Makefile
 		! grep -q 'PKGARCH:=all' "$d" || continue
 		for n in $(grep -oE '\+lib[a-z0-9-]+' "$d" | tr -d +); do
-			src=$(awk -v p="$n" '/^Source-Makefile: / { m = $2 } $0 == "Package: " p { sub(/\/Makefile$/, "", m); print m; exit }' "$OPENWRT_DIR/tmp/.packageinfo")
-			[ -n "$src" ] || die "no source for $n"
+			src=$(source_of "$n")
 			libs="$libs $src/compile"
 		done
+	done
+	# "luci-base/host", or "LUCI_UTMIN:ucode/host" when that option is on
+	for d in $(awk -v names="$names" 'BEGIN { split(names, a, "\n"); for (i in a) ours["package/feeds/cortex/" a[i] "/Makefile"] }
+		/^Source-Makefile: / { m = $2 } /^Build-Depends: / && m in ours { for (i = 2; i <= NF; i++) if ($i ~ /\/host$/ && !seen[$i]++) print $i }' "$OPENWRT_DIR/tmp/.packageinfo"); do
+		case $d in *:*) grep -qx "CONFIG_${d%%:*}=y" "$OPENWRT_DIR/.config" || continue ;; esac
+		n=${d##*:}; src=$(source_of "${n%/host}")
+		libs="$libs $src/host/compile"
 	done
 	log "Cortex packages"
 	# shellcheck disable=SC2086
@@ -535,6 +547,7 @@ stage_cortex() {
 	"$TOP/ci/cortex.sh" bundle "$feed" "$OPENWRT_DIR" "$DIST"
 }
 
+# the G-2425G's slot tools, for the image and the installer
 image_flash_tools() {
 	log "flash tools (static mipsel)"
 	make -C "$TOP/tools/flash" clean >/dev/null
