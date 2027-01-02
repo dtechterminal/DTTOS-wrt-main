@@ -1,0 +1,478 @@
+Whose logo and whose photo the pages show is one file, maker.json, beside the
+pictures: the theme's says Nokia and G-2425G. The image of another router lays its
+own over it, with its pictures: brand-logo.svg (the top bar and the sign-in page),
+logo.svg (#glyph, #mark), favicon.ico, router.webp and router-sm.webp. header.ut
+alone reads it and compares it with the router's model. A router that it does not
+fit gets a drawn router and its name. A person's own logo wins as before.
+
+diff --git a/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/brand.js b/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/brand.js
+index e909348..99f14a8 100644
+--- a/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/brand.js
++++ b/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/brand.js
+@@ -23,10 +23,9 @@ const LOGO_TYPES = [ 'svg', 'png' ];
+ /* the web directory of the custom files (cortex-brand.uc DIR, header.ut) */
+ const CUSTOM_DIR = 'cortex-custom';
+ const DIR = L.resource(`../${CUSTOM_DIR}`);
+-const SHIPPED = L.resource('../cortex/brand-logo.svg');
+-/* boards the login page's product photo shows (sysauth.ut keeps the same
+-   pattern; tests/brand checks they match) */
+-const PHOTO_MODEL = /G-2425G/;
++/* the theme's answers for this router (header.ut: maker.json) */
++const SHIPPED = L.resource(`../cortex/${document.documentElement.dataset.logo || 'brand-logo.svg'}`);
++const PHOTO = 'photo' in document.documentElement.dataset;
+ const MIME = { svg: 'image/svg+xml', png: 'image/png' };
+ 
+ function b64(buf) {
+@@ -43,7 +42,7 @@ return baseclass.extend({
+ 	LOGO_MAX: LOGO_MAX,
+ 	LOGO_TYPES: LOGO_TYPES,
+ 	CUSTOM_DIR: CUSTOM_DIR,
+-	PHOTO_MODEL: PHOTO_MODEL,
++	PHOTO: PHOTO,
+ 
+ 	/* the control for a set.Form text row */
+ 	control() {
+diff --git a/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/dashboard.js b/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/dashboard.js
+index c8e4d01..179929f 100644
+--- a/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/dashboard.js
++++ b/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/dashboard.js
+@@ -822,7 +822,7 @@ return view.extend({
+ 
+ 		dom.content(this.console, [
+ 			E('section', { 'class': 'u-box u-console' }, [
+-				E('div', { 'class': 'u-dident' }, [ brand.PHOTO_MODEL.test(b.model || '')
++				E('div', { 'class': 'u-dident' }, [ brand.PHOTO
+ 					? E('img', { 'class': 'u-dphoto', 'src': `${L.resource('cortex/router-sm.webp')}?v=${L.env.resource_version}`, 'alt': '', 'width': 46, 'height': 38 })
+ 					: cui.glyph('gateway'), E('strong', {}, [ b.hostname || '?' ]),
+ 					E('a', { 'class': 'u-dset', 'href': L.url('admin/settings'), 'aria-label': _('Settings'), 'data-tip': _('Settings') }, [ cui.icon('settings') ]) ]),
+diff --git a/packages/luci-app-cortex/tests/brand/maker.sh b/packages/luci-app-cortex/tests/brand/maker.sh
+new file mode 100644
+index 0000000..9a8290e
+--- /dev/null
++++ b/packages/luci-app-cortex/tests/brand/maker.sh
+@@ -0,0 +1,53 @@
++#!/bin/sh
++# Whose logo and whose photo the pages show: the real header.ut and sysauth.ut
++# (tests/pages page.uc) with the model of each router and, for a router whose
++# image has its own, a maker.json and a logo before the theme's files.
++set -e
++here=$(cd "$(dirname "$0")" && pwd)
++packages=$(cd "$here/../../.." && pwd)
++export DOCUMENT_ROOT="$packages/luci-theme-cortex/htdocs" THEME_TEMPLATES="$packages/luci-theme-cortex/ucode/template/themes/cortex" HTTP_HOST=127.0.0.1
++work=$(mktemp -d "${TMPDIR:-/tmp}/cortex-maker.XXXXXX"); trap 'rm -rf "$work"' EXIT
++export ROUTER_MODEL_FILE="$work/model" OWN_WWW="$work/www"
++W=$work/www/luci-static
++fail=0 n=0
++page() { "$UCODE" -L "$here/../pages/mods/*.uc" -L "$UCODE_SO/*.so" "$here/../pages/page.uc" cortex/dashboard "$1" ''; }
++# model <name>, own [maker.json text]: the router of the checks that follow
++model() { printf '%s\n' "$1" > "$work/model"; }
++own() {
++	rm -rf "$work/www"; mkdir -p "$W/cortex" "$W/cortex-custom"
++	[ -z "$1" ] || { printf '%s\n' "$1" > "$W/cortex/maker.json"; echo '<svg viewBox="0 0 30 10"/>' > "$W/cortex/brand-logo.svg"; }
++}
++draw() { page admin/dashboard > "$work/dash"; page signin > "$work/signin"; }
++# has|no <file> <text> <what>
++has() { n=$((n + 1)); grep -qF -- "$2" "$work/$1" || { fail=1; echo "FAIL $3: no $2 in the $1 page"; }; }
++no() { n=$((n + 1)); ! grep -qF -- "$2" "$work/$1" || { fail=1; echo "FAIL $3: $2 in the $1 page"; }; }
++# nothing of a maker: the drawn router, no photo, no colour
++neutral() {
++	draw
++	for p in dash signin; do no $p data-maker "$1"; no $p data-photo "$1"; no $p brand-logo.svg "$1"; no $p --u-maker: "$1"; no $p favicon.ico "$1"; has $p 'data-logo="logo-other.svg"' "$1"; done
++	no signin router.webp "$1"; has signin 'logo-other.svg?v=' "$1"; has dash '#glyph' "$1"
++}
++
++own ''; model 'Nokia G-2425G'; draw
++for p in dash signin; do has $p 'data-maker="Nokia"' Nokia; has $p ' data-photo' Nokia; has $p "cortex/brand-logo.svg?v=" Nokia; has $p favicon.ico Nokia; no $p --u-maker: Nokia; done
++has signin router.webp Nokia; has dash 'aria-label="Nokia"' Nokia; no dash logo-other Nokia
++model 'Nokia G-1425G-A'; draw
++has dash 'data-maker="Nokia"' 'another Nokia'; no dash data-photo 'another Nokia'; no signin router.webp 'another Nokia'
++for m in 'GX Group MT41P' 'DASAN H660GM-A (Airtel)' 'Richerlink RH821GWV-DG' 'NokiaX G-2425G' ''; do model "$m"; neutral "'$m' with the theme's files"; done
++
++own '{ "maker": "GX Group", "photo": "MT41P", "color": "#fd6a02" }'; model 'GX Group MT41P'; draw
++for p in dash signin; do has $p 'data-maker="GX Group"' GX; has $p ' data-photo' GX; has $p 'style="--u-maker:#fd6a02;--u-maker-dark:#fd6a02"' GX; has $p 'aspect-ratio:3' GX; done
++has signin router.webp GX
++model 'Nokia G-2425G'; neutral "the GX files on a Nokia"
++own '{ "maker": "GX Group", "color": "red;}", "color_dark": 5 }'; model 'GX Group MT41P'; draw
++no dash --u-maker: 'a colour that is none'; no signin router.webp 'no photo named'
++for t in '{' '[]' '{}' '{ "maker": "" }' '{ "maker": 3 }'; do own "$t"; neutral "maker.json $t"; done
++
++# a person's own logo wins, with every router
++for m in 'Nokia G-2425G' 'DASAN H660GM-A (Airtel)' 'GX Group MT41P'; do
++	own '{ "maker": "DASAN", "photo": "H660GM-A", "color": "#2b4198", "color_dark": "#8fa3f0" }'; model "$m"
++	echo '<svg viewBox="0 0 40 10"/>' > "$W/cortex-custom/logo.svg"; draw
++	for p in dash signin; do has $p 'cortex-custom/logo.svg?v=' "own logo, $m"; has $p 'aspect-ratio:4' "own logo, $m"; no $p 'cortex/brand-logo.svg?v=' "own logo, $m"; done
++done
++echo "whose logo and photo: $n checks, $([ $fail = 0 ] && echo all passed || echo FAILED)"
++exit $fail
+diff --git a/packages/luci-app-cortex/tests/brand/run.sh b/packages/luci-app-cortex/tests/brand/run.sh
+index 9f829ff..8d622ad 100755
+--- a/packages/luci-app-cortex/tests/brand/run.sh
++++ b/packages/luci-app-cortex/tests/brand/run.sh
+@@ -9,8 +9,8 @@ top=$(cd "$pkg/../.." && pwd)
+ UCODE=${UCODE:-$top/openwrt/staging_dir/hostpkg/bin/ucode}
+ [ -x "$UCODE" ] || UCODE=$(command -v ucode)
+ 
+-# the copies of the logo rules (brand.js, the theme header) and of the
+-# login photo's model pattern (sysauth.ut) are checked against the plugin
++# the copies of the logo rules (brand.js, the theme header) are checked against the plugin
+ theme=$top/packages/luci-theme-cortex/ucode/template/themes/cortex
+-exec "$UCODE" -S "$here/test.uc" "$pkg/root/usr/share/rpcd/ucode/cortex-brand.uc" \
+-	"$pkg/htdocs/luci-static/resources/cortex/brand.js" "$theme/header.ut" "$theme/sysauth.ut"
++"$UCODE" -S "$here/test.uc" "$pkg/root/usr/share/rpcd/ucode/cortex-brand.uc" \
++	"$pkg/htdocs/luci-static/resources/cortex/brand.js" "$theme/header.ut"
++UCODE=$UCODE UCODE_SO=${UCODE_SO:-$(dirname "$(dirname "$UCODE")")/lib/ucode} sh "$here/maker.sh"
+diff --git a/packages/luci-app-cortex/tests/brand/test.uc b/packages/luci-app-cortex/tests/brand/test.uc
+index 128955a..40de66f 100644
+--- a/packages/luci-app-cortex/tests/brand/test.uc
++++ b/packages/luci-app-cortex/tests/brand/test.uc
+@@ -86,11 +86,11 @@ check(plugin.logo_set.call({ args: { type: 'png', data: b64enc('not a png') } })
+ /*
+  * The logo rules have one home (cortex-brand.uc MAX, TYPES, DIR); the web
+  * UI (cortex/brand.js) and the theme header keep documented copies that
+- * must agree. The product-photo model pattern is in brand.js and sysauth.ut.
++ * must agree.
+  */
+ if (length(ARGV) > 1) {
+ 	const read = (f) => require('fs').readfile(f) ?? '';
+-	const js = read(ARGV[1]), hdr = read(ARGV[2]), auth = read(ARGV[3]);
++	const js = read(ARGV[1]), hdr = read(ARGV[2]);
+ 	const lst = (s) => map(match(s ?? '', /'[a-z]+'/g) ?? [], (m) => trim(m[0], "'"));
+ 	const info = plugin.logo.call({});
+ 
+@@ -106,10 +106,6 @@ if (length(ARGV) > 1) {
+ 	const dir = match(read(ARGV[0]), /const DIR = '[^']*\/([^\/']+)';/)?.[1];
+ 	check(dir && match(js, /const CUSTOM_DIR = '([^']+)';/)?.[1] == dir, `brand.js CUSTOM_DIR is ${dir}`);
+ 	check(dir && match(hdr, /const cxcustom = '([^']+)'/)?.[1] == dir, `header.ut cxcustom is ${dir}`);
+-
+-	const pjs = match(js, /const PHOTO_MODEL = \/([^\/]+)\//)?.[1];
+-	const put = match(auth, /match\(board\.model \?\? '', \/([^\/]+)\//)?.[1];
+-	check(pjs && pjs == put, `photo model pattern: brand.js ${pjs}, sysauth.ut ${put}`);
+ }
+ 
+ printf('%d passed, %d failed\n', passed, failed);
+diff --git a/packages/luci-app-cortex/tests/pages/look.mjs b/packages/luci-app-cortex/tests/pages/look.mjs
+index 7943b52..510e098 100644
+--- a/packages/luci-app-cortex/tests/pages/look.mjs
++++ b/packages/luci-app-cortex/tests/pages/look.mjs
+@@ -1,4 +1,5 @@
+ // node look.mjs <router> <path> [out.png] [phone] : one page, its picture and its errors (by hand)
++// path signin: the sign-in page; OWN_WWW=<child>/device/files/www: with the router's own pictures
+ // BUSY=1 a full home, FIRST=1 (rh821) the first half hour behind another router (dashdata.mjs), RESTARTED=1 (rh821) the same after two planned restarts, DARK=1, SIZE=2200x1307, EVAL=<script>, WAIT=<ms>
+ import { launch, sleep } from './cdp.mjs';
+ import { serve } from './serve.mjs';
+diff --git a/packages/luci-app-cortex/tests/pages/page.uc b/packages/luci-app-cortex/tests/pages/page.uc
+index 33d3824..6584ae9 100644
+--- a/packages/luci-app-cortex/tests/pages/page.uc
++++ b/packages/luci-app-cortex/tests/pages/page.uc
+@@ -23,13 +23,27 @@ const env = {
+ for (let k, v in env) global[k] = v;
+ /* luci.core is a C library; mods/luci/core.uc can be imported, not required */
+ const load = require;
+-require = (m) => m == 'luci.core' ? {} : load(m);
++/* the router's model, and what lies in its own image (OWN_WWW: a child's device/files/www) before the packages' files */
++const own = (p) => p == '/tmp/sysinfo/model' ? getenv('ROUTER_MODEL_FILE') : index(p, root) == 0 && fs.access(getenv('OWN_WWW') + substr(p, length(root))) ? getenv('OWN_WWW') + substr(p, length(root)) : p;
++const router_fs = { ...fs, readfile: (p, ...a) => fs.readfile(own(p), ...a), stat: (p) => fs.stat(own(p)), open: (p, ...a) => fs.open(own(p), ...a) };
++require = (m) => m == 'luci.core' ? {} : m == 'fs' ? router_fs : load(m);
++
++const L = { media: env.media, resource: env.resource, scriptname: '/cgi-bin/luci', documentroot: root, requestpath: path, dispatchpath: path,
++	pollinterval: 5, ubuspath: '/ubus/', sessionid: env.ctx.authsession, token: 'bench', nodespec: { satisfied: true, readonly: false } };
++
++/* the sign-in page, as the dispatcher shows it to somebody without a session */
++if (ARGV[1] == 'signin') {
++	const show = (name, scope) => render(call, loadfile(`${theme}/${name}.ut`, { raw_mode: false }), null, proto({ ...scope }, global));
++	global.include = (name, scope) => print(show(name, scope));
++	env.ctx.authsession = null;
++	const text = show('sysauth', { duser: 'root' });
++	print(`${headers}\n`, replace(text, '<main class="u-login">', (m) => `<script src="/luci-static/resources/luci.js?v=1"></script><script nonce="${NONCE}">L = new LuCI(${L});</script>${m}`));
++	exit(0);
++}
+ 
+ const head = render(loadfile(theme + '/header.ut', { raw_mode: false }));
+ /* the first line: what the theme adds to the answer's headers */
+ print(`${headers}\n`, head);
+-const L = { media: env.media, resource: env.resource, scriptname: '/cgi-bin/luci', documentroot: root, requestpath: path, dispatchpath: path,
+-	pollinterval: 5, ubuspath: '/ubus/', sessionid: env.ctx.authsession, token: 'bench', nodespec: { satisfied: true, readonly: false } };
+ print(`<script src="/luci-static/resources/luci.js?v=1"></script><script nonce="${NONCE}">L = new LuCI(${L});</script>
+ <div id="view"><div class="spinning">Loading view…</div><script nonce="${NONCE}">L.require('ui').then(function(ui) { ui.instantiateView('${view}'); });</script></div>\n`);
+ print(render(loadfile(theme + '/footer.ut', { raw_mode: false })));
+diff --git a/packages/luci-app-cortex/tests/pages/serve.mjs b/packages/luci-app-cortex/tests/pages/serve.mjs
+index 40f7c92..3bf7bde 100644
+--- a/packages/luci-app-cortex/tests/pages/serve.mjs
++++ b/packages/luci-app-cortex/tests/pages/serve.mjs
+@@ -4,7 +4,8 @@
+  * a small cortex-live: it sends what a test says.
+  */
+ import http from 'node:http';
+-import { readFileSync, readdirSync, existsSync, statSync } from 'node:fs';
++import { readFileSync, readdirSync, existsSync, statSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
++import { tmpdir } from 'node:os';
+ import { execFileSync } from 'node:child_process';
+ import { join, extname, normalize } from 'node:path';
+ import { fileURLToPath } from 'node:url';
+@@ -13,7 +14,9 @@ import { router } from './routers.mjs';
+ const HERE = fileURLToPath(new URL('.', import.meta.url));
+ const TYPES = { '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.woff2': 'font/woff2', '.ico': 'image/x-icon' };
+ const { UCODE, UCODE_SO, CORTEX_PACKAGES, LUCI_WWW } = process.env;
+-const WWW = [ ...process.env.HOME_ROOT ? [ join(process.env.HOME_ROOT, 'www') ] : [], join(CORTEX_PACKAGES, 'luci-app-cortex/htdocs'), join(CORTEX_PACKAGES, 'luci-theme-cortex/htdocs'), LUCI_WWW ];
++/* OWN_WWW: the web files of one router's own image (a child's device/files/www), before the packages' */
++const OWN_WWW = process.env.OWN_WWW || '/nonexistent';
++const WWW = [ OWN_WWW, ...process.env.HOME_ROOT ? [ join(process.env.HOME_ROOT, 'www') ] : [], join(CORTEX_PACKAGES, 'luci-app-cortex/htdocs'), join(CORTEX_PACKAGES, 'luci-theme-cortex/htdocs'), LUCI_WWW ];
+ const THEME = join(CORTEX_PACKAGES, 'luci-theme-cortex/ucode/template/themes/cortex');
+ const MENU = JSON.parse(readFileSync(join(CORTEX_PACKAGES, 'luci-app-cortex/root/usr/share/luci/menu.d/luci-app-cortex.json'), 'utf8'));
+ /* the feeds that are a service's answer: name -> [ call, arguments ], from cortex-live itself */
+@@ -36,11 +39,16 @@ function menu() {
+ 	return tree;
+ }
+ 
+-function page(path) {
+-	if (!pages.has(path))
+-		pages.set(path, execFileSync(UCODE, [ '-L', join(HERE, 'mods/*.uc'), '-L', join(UCODE_SO, '*.so'), join(HERE, 'page.uc'), VIEWS[path] ?? 'cortex/dashboard', path, MENU[path]?.title ?? '' ],
+-			{ env: { ...process.env, DOCUMENT_ROOT: join(CORTEX_PACKAGES, 'luci-theme-cortex/htdocs'), THEME_TEMPLATES: THEME, HTTP_HOST: '127.0.0.1' }, maxBuffer: 1 << 26 }));
+-	const all = pages.get(path), n = all.indexOf(10);
++function page(path, model) {
++	const key = `${model} ${path}`;
++	if (!pages.has(key)) {
++		const dir = mkdtempSync(join(tmpdir(), 'cortex-page-'));
++		writeFileSync(join(dir, 'model'), model);
++		try { pages.set(key, execFileSync(UCODE, [ '-L', join(HERE, 'mods/*.uc'), '-L', join(UCODE_SO, '*.so'), join(HERE, 'page.uc'), VIEWS[path] ?? 'cortex/dashboard', path, MENU[path]?.title ?? '' ],
++			{ env: { ...process.env, OWN_WWW, ROUTER_MODEL_FILE: join(dir, 'model'), DOCUMENT_ROOT: join(CORTEX_PACKAGES, 'luci-theme-cortex/htdocs'), THEME_TEMPLATES: THEME, HTTP_HOST: '127.0.0.1' }, maxBuffer: 1 << 26 })); }
++		finally { rmSync(dir, { recursive: true }); }
++	}
++	const all = pages.get(key), n = all.indexOf(10);
+ 	return { headers: JSON.parse(all.subarray(0, n)), body: all.subarray(n + 1) };
+ }
+ 
+@@ -120,7 +128,7 @@ export async function serve(id, change) {
+ 		}
+ 		if (path == '/cgi-bin/luci/admin/menu') return send(JSON.stringify(menu()));
+ 		if (path.startsWith('/cgi-bin/luci/')) {
+-			const p = page(path.slice(14).replace(/\/$/, ''));
++			const b = r.answers['system.board'], p = page(path.slice(14).replace(/\/$/, ''), String((typeof b == 'function' ? b({}) : b)?.model ?? ''));
+ 			return send(p.body, 'text/html; charset=UTF-8', 200, p.headers);
+ 		}
+ 		send('not found', 'text/plain', 404);
+diff --git a/packages/luci-app-cortex/tests/ssot/rules.d/services.plant b/packages/luci-app-cortex/tests/ssot/rules.d/services.plant
+index e5646e5..6b5c5e0 100644
+--- a/packages/luci-app-cortex/tests/ssot/rules.d/services.plant
++++ b/packages/luci-app-cortex/tests/ssot/rules.d/services.plant
+@@ -23,6 +23,7 @@ const MON = { Jan: 0, Feb: 1, Mar: 2 };
+ const PALETTE = [ '#006eff', '#38cc65' ];
+ const d = Math.floor(s / 86400), h = Math.floor(s / 3600) % 24;
+ E('div', {}, [ /G-2425G/.test(b.model || '') ? photo : glyph ])
++{% const photo = match(board.model ?? '', /G-2425G/) ? 1 : null; %}
+ const what = _('%d ms to Cloudflare').format(ms);
+ export function router_seed(netdir) {
+ grep -v '# cortex-speedtest' $f | crontab -
+diff --git a/packages/luci-app-cortex/tests/ssot/rules.d/services.tsv b/packages/luci-app-cortex/tests/ssot/rules.d/services.tsv
+index c9feeaf..289bde0 100644
+--- a/packages/luci-app-cortex/tests/ssot/rules.d/services.tsv
++++ b/packages/luci-app-cortex/tests/ssot/rules.d/services.tsv
+@@ -26,7 +26,7 @@ month: 'short', day: 'numeric', hour: 'numeric'|hour: 'numeric', minute: '2-digi
+ Jan: *0, *Feb	logread lines: cortex/ui.js parseLog()	cortex/ui.js	packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/dashboard.js,packages/luci-app-cortex/htdocs/luci-static/resources/cortex/dashw.js,packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/clients.js,packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/insights.js,packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/ports.js,packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/logs.js,packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/devices.js,packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/topology.js,packages/luci-app-cortex/htdocs/luci-static/resources/cortex/latency.js,packages/luci-app-cortex/htdocs/luci-static/resources/cortex/speedtest.js,packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/set/storage.js,packages/luci-app-cortex/root/usr/sbin/cortex-live,packages/luci-app-cortex/root/usr/libexec/cortex-health,packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-health.uc,packages/luci-app-cortex/root/lib/upgrade/keep.d/luci-app-cortex,packages/luci-app-cortex/root/usr/share/rpcd/acl.d/luci-app-cortex.json,packages/luci-app-cortex/root/etc/uci-defaults/81_luci-cortex-statistics,packages/cortex-latency/Makefile,packages/cortex-latency/files/cortex-latency.config,packages/cortex-latency/files/cortex-latency.keep,packages/cortex-latency/files/cortex-latency.uc,packages/cortex-latency/files/lib/cortex/latency.uc,packages/cortex-latency/files/rpcd-cortex-latency.uc,packages/cortex-speedtest/Makefile,packages/cortex-speedtest/files/cortex-speedtest.config,packages/cortex-speedtest/files/cortex-speedtest.keep,packages/cortex-speedtest/files/cortex-speedtest.uc,packages/cortex-speedtest/files/lib/cortex/speedtest.uc,packages/cortex-speedtest/files/rpcd-cortex-speedtest.uc,packages/cortex-speedtest/src/cortex_speedtest.c,packages/cortex-clientid/files/cortex-clientid.keep,packages/cortex-clientid/files/cortex-clientid.uc,packages/cortex-clientid/files/lib/cortex/clientid/classify.uc,packages/cortex-clientid/files/lib/cortex/clientid/fingerprint.uc,packages/cortex-clientid/files/lib/cortex/clientid/history.uc,packages/cortex-clientid/files/lib/cortex/clientid/wire.uc,packages/cortex-clientid/files/rpcd-cortex-clientid.uc,packages/cortex-nas/Makefile,packages/cortex-nas/files/cortex-nas.config,packages/cortex-nas/files/cortex-nas.keep,packages/cortex-nas/files/lib/cortex/nas.uc,packages/cortex-nas/files/rpcd-cortex-nas.uc,packages/luci-app-cortex/htdocs/luci-static/resources/cortex/nlbw.js,packages/luci-app-cortex/root/usr/share/ucode/cortex/health.uc,packages/cortex-clientid/files/lib/cortex/clientid/state.uc,packages/cortex-speedtest/src/cortex_speedtest.h
+ [#](006eff|38cc65|f5a524|f0383b|44c6fd|a354e3)\b	theme colours: luci-theme-cortex cascade.css, as var(--u-...)	-	packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/dashboard.js,packages/luci-app-cortex/htdocs/luci-static/resources/cortex/dashw.js,packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/clients.js,packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/insights.js,packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/ports.js,packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/logs.js,packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/devices.js,packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/topology.js,packages/luci-app-cortex/htdocs/luci-static/resources/cortex/latency.js,packages/luci-app-cortex/htdocs/luci-static/resources/cortex/speedtest.js,packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/set/storage.js,packages/luci-app-cortex/root/usr/sbin/cortex-live,packages/luci-app-cortex/root/usr/libexec/cortex-health,packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-health.uc,packages/luci-app-cortex/root/lib/upgrade/keep.d/luci-app-cortex,packages/luci-app-cortex/root/usr/share/rpcd/acl.d/luci-app-cortex.json,packages/luci-app-cortex/root/etc/uci-defaults/81_luci-cortex-statistics,packages/cortex-latency/Makefile,packages/cortex-latency/files/cortex-latency.config,packages/cortex-latency/files/cortex-latency.keep,packages/cortex-latency/files/cortex-latency.uc,packages/cortex-latency/files/lib/cortex/latency.uc,packages/cortex-latency/files/rpcd-cortex-latency.uc,packages/cortex-speedtest/Makefile,packages/cortex-speedtest/files/cortex-speedtest.config,packages/cortex-speedtest/files/cortex-speedtest.keep,packages/cortex-speedtest/files/cortex-speedtest.uc,packages/cortex-speedtest/files/lib/cortex/speedtest.uc,packages/cortex-speedtest/files/rpcd-cortex-speedtest.uc,packages/cortex-speedtest/src/cortex_speedtest.c,packages/cortex-clientid/files/cortex-clientid.keep,packages/cortex-clientid/files/cortex-clientid.uc,packages/cortex-clientid/files/lib/cortex/clientid/classify.uc,packages/cortex-clientid/files/lib/cortex/clientid/fingerprint.uc,packages/cortex-clientid/files/lib/cortex/clientid/history.uc,packages/cortex-clientid/files/lib/cortex/clientid/wire.uc,packages/cortex-clientid/files/rpcd-cortex-clientid.uc,packages/cortex-nas/Makefile,packages/cortex-nas/files/cortex-nas.config,packages/cortex-nas/files/cortex-nas.keep,packages/cortex-nas/files/lib/cortex/nas.uc,packages/cortex-nas/files/rpcd-cortex-nas.uc,packages/luci-app-cortex/htdocs/luci-static/resources/cortex/nlbw.js,packages/luci-app-cortex/root/usr/share/ucode/cortex/health.uc,packages/cortex-clientid/files/lib/cortex/clientid/state.uc,packages/cortex-speedtest/src/cortex_speedtest.h
+ / 3600\) % 24	durations: cortex/data.js fmtDuration()	cortex/data.js	packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/dashboard.js,packages/luci-app-cortex/htdocs/luci-static/resources/cortex/dashw.js,packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/clients.js,packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/insights.js,packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/ports.js,packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/logs.js,packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/devices.js,packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/topology.js,packages/luci-app-cortex/htdocs/luci-static/resources/cortex/latency.js,packages/luci-app-cortex/htdocs/luci-static/resources/cortex/speedtest.js,packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/set/storage.js,packages/luci-app-cortex/root/usr/sbin/cortex-live,packages/luci-app-cortex/root/usr/libexec/cortex-health,packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-health.uc,packages/luci-app-cortex/root/lib/upgrade/keep.d/luci-app-cortex,packages/luci-app-cortex/root/usr/share/rpcd/acl.d/luci-app-cortex.json,packages/luci-app-cortex/root/etc/uci-defaults/81_luci-cortex-statistics,packages/cortex-latency/Makefile,packages/cortex-latency/files/cortex-latency.config,packages/cortex-latency/files/cortex-latency.keep,packages/cortex-latency/files/cortex-latency.uc,packages/cortex-latency/files/lib/cortex/latency.uc,packages/cortex-latency/files/rpcd-cortex-latency.uc,packages/cortex-speedtest/Makefile,packages/cortex-speedtest/files/cortex-speedtest.config,packages/cortex-speedtest/files/cortex-speedtest.keep,packages/cortex-speedtest/files/cortex-speedtest.uc,packages/cortex-speedtest/files/lib/cortex/speedtest.uc,packages/cortex-speedtest/files/rpcd-cortex-speedtest.uc,packages/cortex-speedtest/src/cortex_speedtest.c,packages/cortex-clientid/files/cortex-clientid.keep,packages/cortex-clientid/files/cortex-clientid.uc,packages/cortex-clientid/files/lib/cortex/clientid/classify.uc,packages/cortex-clientid/files/lib/cortex/clientid/fingerprint.uc,packages/cortex-clientid/files/lib/cortex/clientid/history.uc,packages/cortex-clientid/files/lib/cortex/clientid/wire.uc,packages/cortex-clientid/files/rpcd-cortex-clientid.uc,packages/cortex-nas/Makefile,packages/cortex-nas/files/cortex-nas.config,packages/cortex-nas/files/cortex-nas.keep,packages/cortex-nas/files/lib/cortex/nas.uc,packages/cortex-nas/files/rpcd-cortex-nas.uc,packages/luci-app-cortex/htdocs/luci-static/resources/cortex/nlbw.js,packages/luci-app-cortex/root/usr/share/ucode/cortex/health.uc,packages/cortex-clientid/files/lib/cortex/clientid/state.uc,packages/cortex-speedtest/src/cortex_speedtest.h
+-/G-2425G/	the product photo model: cortex/brand.js PHOTO_MODEL	cortex/brand.js	packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/dashboard.js,packages/luci-app-cortex/htdocs/luci-static/resources/cortex/dashw.js,packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/clients.js,packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/insights.js,packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/ports.js,packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/logs.js,packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/devices.js,packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/topology.js,packages/luci-app-cortex/htdocs/luci-static/resources/cortex/latency.js,packages/luci-app-cortex/htdocs/luci-static/resources/cortex/speedtest.js,packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/set/storage.js,packages/luci-app-cortex/root/usr/sbin/cortex-live,packages/luci-app-cortex/root/usr/libexec/cortex-health,packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-health.uc,packages/luci-app-cortex/root/lib/upgrade/keep.d/luci-app-cortex,packages/luci-app-cortex/root/usr/share/rpcd/acl.d/luci-app-cortex.json,packages/luci-app-cortex/root/etc/uci-defaults/81_luci-cortex-statistics,packages/cortex-latency/Makefile,packages/cortex-latency/files/cortex-latency.config,packages/cortex-latency/files/cortex-latency.keep,packages/cortex-latency/files/cortex-latency.uc,packages/cortex-latency/files/lib/cortex/latency.uc,packages/cortex-latency/files/rpcd-cortex-latency.uc,packages/cortex-speedtest/Makefile,packages/cortex-speedtest/files/cortex-speedtest.config,packages/cortex-speedtest/files/cortex-speedtest.keep,packages/cortex-speedtest/files/cortex-speedtest.uc,packages/cortex-speedtest/files/lib/cortex/speedtest.uc,packages/cortex-speedtest/files/rpcd-cortex-speedtest.uc,packages/cortex-speedtest/src/cortex_speedtest.c,packages/cortex-clientid/files/cortex-clientid.keep,packages/cortex-clientid/files/cortex-clientid.uc,packages/cortex-clientid/files/lib/cortex/clientid/classify.uc,packages/cortex-clientid/files/lib/cortex/clientid/fingerprint.uc,packages/cortex-clientid/files/lib/cortex/clientid/history.uc,packages/cortex-clientid/files/lib/cortex/clientid/wire.uc,packages/cortex-clientid/files/rpcd-cortex-clientid.uc,packages/cortex-nas/Makefile,packages/cortex-nas/files/cortex-nas.config,packages/cortex-nas/files/cortex-nas.keep,packages/cortex-nas/files/lib/cortex/nas.uc,packages/cortex-nas/files/rpcd-cortex-nas.uc,packages/luci-app-cortex/htdocs/luci-static/resources/cortex/nlbw.js,packages/luci-app-cortex/root/usr/share/ucode/cortex/health.uc,packages/cortex-clientid/files/lib/cortex/clientid/state.uc,packages/cortex-speedtest/src/cortex_speedtest.h
++match\([^)]*model[^)]*, */|/(\^?Nokia|G-2425G)[^/]*/\.test|PHOTO_MODEL	whose logo and photo: luci-theme-cortex maker.json, read by header.ut	-	packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/dashboard.js,packages/luci-app-cortex/htdocs/luci-static/resources/cortex/dashw.js,packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/clients.js,packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/insights.js,packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/ports.js,packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/logs.js,packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/devices.js,packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/topology.js,packages/luci-app-cortex/htdocs/luci-static/resources/cortex/latency.js,packages/luci-app-cortex/htdocs/luci-static/resources/cortex/speedtest.js,packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/set/storage.js,packages/luci-app-cortex/root/usr/sbin/cortex-live,packages/luci-app-cortex/root/usr/libexec/cortex-health,packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-health.uc,packages/luci-app-cortex/root/lib/upgrade/keep.d/luci-app-cortex,packages/luci-app-cortex/root/usr/share/rpcd/acl.d/luci-app-cortex.json,packages/luci-app-cortex/root/etc/uci-defaults/81_luci-cortex-statistics,packages/cortex-latency/Makefile,packages/cortex-latency/files/cortex-latency.config,packages/cortex-latency/files/cortex-latency.keep,packages/cortex-latency/files/cortex-latency.uc,packages/cortex-latency/files/lib/cortex/latency.uc,packages/cortex-latency/files/rpcd-cortex-latency.uc,packages/cortex-speedtest/Makefile,packages/cortex-speedtest/files/cortex-speedtest.config,packages/cortex-speedtest/files/cortex-speedtest.keep,packages/cortex-speedtest/files/cortex-speedtest.uc,packages/cortex-speedtest/files/lib/cortex/speedtest.uc,packages/cortex-speedtest/files/rpcd-cortex-speedtest.uc,packages/cortex-speedtest/src/cortex_speedtest.c,packages/cortex-clientid/files/cortex-clientid.keep,packages/cortex-clientid/files/cortex-clientid.uc,packages/cortex-clientid/files/lib/cortex/clientid/classify.uc,packages/cortex-clientid/files/lib/cortex/clientid/fingerprint.uc,packages/cortex-clientid/files/lib/cortex/clientid/history.uc,packages/cortex-clientid/files/lib/cortex/clientid/wire.uc,packages/cortex-clientid/files/rpcd-cortex-clientid.uc,packages/cortex-nas/Makefile,packages/cortex-nas/files/cortex-nas.config,packages/cortex-nas/files/cortex-nas.keep,packages/cortex-nas/files/lib/cortex/nas.uc,packages/cortex-nas/files/rpcd-cortex-nas.uc,packages/luci-app-cortex/htdocs/luci-static/resources/cortex/nlbw.js,packages/luci-app-cortex/root/usr/share/ucode/cortex/health.uc,packages/cortex-clientid/files/lib/cortex/clientid/state.uc,packages/cortex-speedtest/src/cortex_speedtest.h
+ good: _\('Excellent'\)|ms to Cloudflare|ping .*1\.1\.1\.1	latency words and the health target: cortex/latency.js fmt.label, cortex.health TARGET	-	packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/dashboard.js,packages/luci-app-cortex/htdocs/luci-static/resources/cortex/dashw.js,packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/clients.js,packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/insights.js,packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/ports.js,packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/logs.js,packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/devices.js,packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/topology.js,packages/luci-app-cortex/htdocs/luci-static/resources/cortex/latency.js,packages/luci-app-cortex/htdocs/luci-static/resources/cortex/speedtest.js,packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/set/storage.js,packages/luci-app-cortex/root/usr/sbin/cortex-live,packages/luci-app-cortex/root/usr/libexec/cortex-health,packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-health.uc,packages/luci-app-cortex/root/lib/upgrade/keep.d/luci-app-cortex,packages/luci-app-cortex/root/usr/share/rpcd/acl.d/luci-app-cortex.json,packages/luci-app-cortex/root/etc/uci-defaults/81_luci-cortex-statistics,packages/cortex-latency/Makefile,packages/cortex-latency/files/cortex-latency.config,packages/cortex-latency/files/cortex-latency.keep,packages/cortex-latency/files/cortex-latency.uc,packages/cortex-latency/files/lib/cortex/latency.uc,packages/cortex-latency/files/rpcd-cortex-latency.uc,packages/cortex-speedtest/Makefile,packages/cortex-speedtest/files/cortex-speedtest.config,packages/cortex-speedtest/files/cortex-speedtest.keep,packages/cortex-speedtest/files/cortex-speedtest.uc,packages/cortex-speedtest/files/lib/cortex/speedtest.uc,packages/cortex-speedtest/files/rpcd-cortex-speedtest.uc,packages/cortex-speedtest/src/cortex_speedtest.c,packages/cortex-clientid/files/cortex-clientid.keep,packages/cortex-clientid/files/cortex-clientid.uc,packages/cortex-clientid/files/lib/cortex/clientid/classify.uc,packages/cortex-clientid/files/lib/cortex/clientid/fingerprint.uc,packages/cortex-clientid/files/lib/cortex/clientid/history.uc,packages/cortex-clientid/files/lib/cortex/clientid/wire.uc,packages/cortex-clientid/files/rpcd-cortex-clientid.uc,packages/cortex-nas/Makefile,packages/cortex-nas/files/cortex-nas.config,packages/cortex-nas/files/cortex-nas.keep,packages/cortex-nas/files/lib/cortex/nas.uc,packages/cortex-nas/files/rpcd-cortex-nas.uc,packages/luci-app-cortex/htdocs/luci-static/resources/cortex/nlbw.js,packages/luci-app-cortex/root/usr/share/ucode/cortex/health.uc,packages/cortex-clientid/files/lib/cortex/clientid/state.uc,packages/cortex-speedtest/src/cortex_speedtest.h
+ cortex-crontab\.lock|function (router_seed|spread|parse_time)\(	schedule seed, HH:MM and crontab: cortex-common common.uc	cortex-common/files/lib/cortex/common.uc	packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/dashboard.js,packages/luci-app-cortex/htdocs/luci-static/resources/cortex/dashw.js,packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/clients.js,packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/insights.js,packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/ports.js,packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/logs.js,packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/devices.js,packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/topology.js,packages/luci-app-cortex/htdocs/luci-static/resources/cortex/latency.js,packages/luci-app-cortex/htdocs/luci-static/resources/cortex/speedtest.js,packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/set/storage.js,packages/luci-app-cortex/root/usr/sbin/cortex-live,packages/luci-app-cortex/root/usr/libexec/cortex-health,packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-health.uc,packages/luci-app-cortex/root/lib/upgrade/keep.d/luci-app-cortex,packages/luci-app-cortex/root/usr/share/rpcd/acl.d/luci-app-cortex.json,packages/luci-app-cortex/root/etc/uci-defaults/81_luci-cortex-statistics,packages/cortex-latency/Makefile,packages/cortex-latency/files/cortex-latency.config,packages/cortex-latency/files/cortex-latency.keep,packages/cortex-latency/files/cortex-latency.uc,packages/cortex-latency/files/lib/cortex/latency.uc,packages/cortex-latency/files/rpcd-cortex-latency.uc,packages/cortex-speedtest/Makefile,packages/cortex-speedtest/files/cortex-speedtest.config,packages/cortex-speedtest/files/cortex-speedtest.keep,packages/cortex-speedtest/files/cortex-speedtest.uc,packages/cortex-speedtest/files/lib/cortex/speedtest.uc,packages/cortex-speedtest/files/rpcd-cortex-speedtest.uc,packages/cortex-speedtest/src/cortex_speedtest.c,packages/cortex-clientid/files/cortex-clientid.keep,packages/cortex-clientid/files/cortex-clientid.uc,packages/cortex-clientid/files/lib/cortex/clientid/classify.uc,packages/cortex-clientid/files/lib/cortex/clientid/fingerprint.uc,packages/cortex-clientid/files/lib/cortex/clientid/history.uc,packages/cortex-clientid/files/lib/cortex/clientid/wire.uc,packages/cortex-clientid/files/rpcd-cortex-clientid.uc,packages/cortex-nas/Makefile,packages/cortex-nas/files/cortex-nas.config,packages/cortex-nas/files/cortex-nas.keep,packages/cortex-nas/files/lib/cortex/nas.uc,packages/cortex-nas/files/rpcd-cortex-nas.uc,packages/luci-app-cortex/htdocs/luci-static/resources/cortex/nlbw.js,packages/luci-app-cortex/root/usr/share/ucode/cortex/health.uc,packages/cortex-clientid/files/lib/cortex/clientid/state.uc,packages/cortex-speedtest/src/cortex_speedtest.h
+ [#] cortex-speedtest'	the speed test crontab marker: speedtest.uc TAG	cortex-speedtest/files/lib/cortex/speedtest.uc	packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/dashboard.js,packages/luci-app-cortex/htdocs/luci-static/resources/cortex/dashw.js,packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/clients.js,packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/insights.js,packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/ports.js,packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/logs.js,packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/devices.js,packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/topology.js,packages/luci-app-cortex/htdocs/luci-static/resources/cortex/latency.js,packages/luci-app-cortex/htdocs/luci-static/resources/cortex/speedtest.js,packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/set/storage.js,packages/luci-app-cortex/root/usr/sbin/cortex-live,packages/luci-app-cortex/root/usr/libexec/cortex-health,packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-health.uc,packages/luci-app-cortex/root/lib/upgrade/keep.d/luci-app-cortex,packages/luci-app-cortex/root/usr/share/rpcd/acl.d/luci-app-cortex.json,packages/luci-app-cortex/root/etc/uci-defaults/81_luci-cortex-statistics,packages/cortex-latency/Makefile,packages/cortex-latency/files/cortex-latency.config,packages/cortex-latency/files/cortex-latency.keep,packages/cortex-latency/files/cortex-latency.uc,packages/cortex-latency/files/lib/cortex/latency.uc,packages/cortex-latency/files/rpcd-cortex-latency.uc,packages/cortex-speedtest/Makefile,packages/cortex-speedtest/files/cortex-speedtest.config,packages/cortex-speedtest/files/cortex-speedtest.keep,packages/cortex-speedtest/files/cortex-speedtest.uc,packages/cortex-speedtest/files/lib/cortex/speedtest.uc,packages/cortex-speedtest/files/rpcd-cortex-speedtest.uc,packages/cortex-speedtest/src/cortex_speedtest.c,packages/cortex-clientid/files/cortex-clientid.keep,packages/cortex-clientid/files/cortex-clientid.uc,packages/cortex-clientid/files/lib/cortex/clientid/classify.uc,packages/cortex-clientid/files/lib/cortex/clientid/fingerprint.uc,packages/cortex-clientid/files/lib/cortex/clientid/history.uc,packages/cortex-clientid/files/lib/cortex/clientid/wire.uc,packages/cortex-clientid/files/rpcd-cortex-clientid.uc,packages/cortex-nas/Makefile,packages/cortex-nas/files/cortex-nas.config,packages/cortex-nas/files/cortex-nas.keep,packages/cortex-nas/files/lib/cortex/nas.uc,packages/cortex-nas/files/rpcd-cortex-nas.uc,packages/luci-app-cortex/htdocs/luci-static/resources/cortex/nlbw.js,packages/luci-app-cortex/root/usr/share/ucode/cortex/health.uc,packages/cortex-clientid/files/lib/cortex/clientid/state.uc,packages/cortex-speedtest/src/cortex_speedtest.h
+diff --git a/packages/luci-theme-cortex/Makefile b/packages/luci-theme-cortex/Makefile
+index 04adfd7..31e7c3c 100644
+--- a/packages/luci-theme-cortex/Makefile
++++ b/packages/luci-theme-cortex/Makefile
+@@ -14,7 +14,7 @@ include $(TOPDIR)/rules.mk
+ PKG_NAME:=luci-theme-cortex
+ LUCI_NAME:=luci-theme-cortex
+ PKG_VERSION:=1.0.0
+-PKG_RELEASE:=10
++PKG_RELEASE:=11
+ 
+ LUCI_TITLE:=Cortex theme
+ LUCI_DESCRIPTION:=Card-based LuCI theme with a dark icon rail, section \
+diff --git a/packages/luci-theme-cortex/htdocs/luci-static/cortex/cascade.css b/packages/luci-theme-cortex/htdocs/luci-static/cortex/cascade.css
+index 557535c..2dc7f76 100644
+--- a/packages/luci-theme-cortex/htdocs/luci-static/cortex/cascade.css
++++ b/packages/luci-theme-cortex/htdocs/luci-static/cortex/cascade.css
+@@ -71,7 +71,7 @@
+ 	--u-up: #a354e3;
+ 
+ 	--u-header: var(--u-n02);
+-	--u-logo-c: #005aff;
++	--u-logo-c: var(--u-maker, #005aff);
+ 	--u-panel: var(--u-n01);
+ 	--u-card: #fff;
+ 	--u-cap-on: #fff;
+@@ -166,7 +166,7 @@
+ }
+ 
+ :root[data-darkmode="true"] {
+-	--u-logo-c: #5c9bff;
++	--u-logo-c: var(--u-maker-dark, #5c9bff);
+ 	--u-ink: 249, 250, 250;
+ 	--u-page: #131416;
+ 	--u-n01: #1c1e21;
+@@ -350,7 +350,7 @@ form.inline { display: inline; margin-bottom: 0; }
+ 	flex: none;
+ 	width: 50px;
+ 	height: 50px;
+-	background: #005aff;	/* nokia.com favicon blue */
++	background: var(--u-maker, #005aff);	/* nokia.com favicon blue */
+ 	color: #fff;
+ }
+ 
+diff --git a/packages/luci-theme-cortex/htdocs/luci-static/cortex/logo-other.svg b/packages/luci-theme-cortex/htdocs/luci-static/cortex/logo-other.svg
+new file mode 100644
+index 0000000..c54c0be
+--- /dev/null
++++ b/packages/luci-theme-cortex/htdocs/luci-static/cortex/logo-other.svg
+@@ -0,0 +1,12 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
++<symbol id="glyph" viewBox="0 0 32 32">
++<!-- a router with two antennas: for a router whose maker has no logo here (maker.json) -->
++<path d="M9 7v11M23 7v11" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>
++<path fill-rule="evenodd" d="M7.5 17h17a2.5 2.5 0 0 1 2.5 2.5v4a2.5 2.5 0 0 1-2.5 2.5h-17A2.5 2.5 0 0 1 5 23.500v-4A2.5 2.5 0 0 1 7.500 17zM9.500 20a1.500 1.500 0 1 0 0 3 1.500 1.500 0 0 0 0-3zM14.500 20a1.500 1.500 0 1 0 0 3 1.500 1.500 0 0 0 0-3z" fill="currentColor"/>
++</symbol>
++<symbol id="mark" viewBox="0 0 32 32">
++<rect width="32" height="32" rx="8" fill="#005aff"/>
++<use href="#glyph" color="#fff"/>
++</symbol>
++<use href="#mark"/>
++</svg>
+diff --git a/packages/luci-theme-cortex/htdocs/luci-static/cortex/maker.json b/packages/luci-theme-cortex/htdocs/luci-static/cortex/maker.json
+new file mode 100644
+index 0000000..9ef7561
+--- /dev/null
++++ b/packages/luci-theme-cortex/htdocs/luci-static/cortex/maker.json
+@@ -0,0 +1 @@
++{ "maker": "Nokia", "photo": "G-2425G" }
+diff --git a/packages/luci-theme-cortex/htdocs/luci-static/resources/menu-cortex.js b/packages/luci-theme-cortex/htdocs/luci-static/resources/menu-cortex.js
+index e207a13..b9e0221 100644
+--- a/packages/luci-theme-cortex/htdocs/luci-static/resources/menu-cortex.js
++++ b/packages/luci-theme-cortex/htdocs/luci-static/resources/menu-cortex.js
+@@ -122,8 +122,10 @@ function store(k, v) {
+ /* the device section's heading: the board model without its vendor
+    ("Nokia G-2425G" -> "G-2425G"), as 11.1 shows "UDM SE" */
+ function modelName(m) {
+-	/* the vendor is the first word, but for GX Group */
+-	return String(m || '').trim().replace(/^(GX Group|\S+)\s+(?=\S)/, '');
++	const maker = document.documentElement.dataset.maker;	/* header.ut; GX Group is two words */
++
++	m = String(m || '').trim();
++	return maker && m.startsWith(`${maker} `) ? m.slice(maker.length + 1) : m.replace(/^\S+\s+(?=\S)/, '');
+ }
+ const SETUP_SEEN = 'cortex.setup.checked';
+ 
+diff --git a/packages/luci-theme-cortex/ucode/template/themes/cortex/header.ut b/packages/luci-theme-cortex/ucode/template/themes/cortex/header.ut
+index df54f37..bf31a53 100644
+--- a/packages/luci-theme-cortex/ucode/template/themes/cortex/header.ut
++++ b/packages/luci-theme-cortex/ucode/template/themes/cortex/header.ut
+@@ -29,15 +29,38 @@
+ 
+ 	const cxv = `${pkgs_update_time ?? 0}-${sprintf('%x', filestamp(...map(cxassets, (p) => docroot + p)))}`;
+ 
++	/* Whose logo and whose photo lie in this directory: maker.json, in an
++	   image of another router its own, next to its own pictures.
++	     maker   the first words of the router's model name
++	     photo   the model in the photo
++	     color, color_dark   the logo's colour, where it is not Nokia's
++	   A router they do not fit gets the drawn one and its name. This is the
++	   one place that looks: the sign-in page reads cx_out, scripts the
++	   attributes of <html>. */
++	const cxmodel = trim(fs.readfile('/tmp/sysinfo/model') ?? '');
++	const cxmaker = ((text) => {
++		let m;
++
++		try { m = json(text); } catch (e) {}
++
++		if (type(m?.maker) != 'string' || index(cxmodel, `${m.maker} `) != 0)
++			return null;
++
++		const color = (c) => match(c ?? '', /^#[0-9a-f]{6}$/) ? c : null;
++
++		return { name: m.maker, photo: !!m.photo && index(cxmodel, m.photo) >= 0, color: color(m.color), dark: color(m.color_dark) ?? color(m.color) };
++	})(fs.readfile(`${docroot}${media}/maker.json`) ?? '');
++	const cxmark = cxmaker ? 'logo.svg' : 'logo-other.svg';
++
+ 	/* Header logo: an uploaded one (Settings > System > Appearance) wins,
+-	   then the theme's shipped wordmark, then the built-in glyph tile. The
++	   then the maker's shipped wordmark, then the built-in glyph tile. The
+ 	   URL carries the file's mtime so a new upload shows at once; the width
+ 	   follows the image's aspect ratio at the CSS height. */
+ 	/* the custom files' web directory and the logo types in order of
+ 	   preference: cortex-brand.uc DIR and TYPES (tests/brand checks) */
+ 	const cxcustom = 'cortex-custom', cxlogo_types = [ 'svg', 'png' ];
+ 	const cxbrand = ((root) => {
+-		for (let c in [ ...map(cxlogo_types, (t) => [ `${root}/${cxcustom}/logo.${t}`, t ]), [ `${media}/brand-logo.svg`, 'svg' ] ]) {
++		for (let c in [ ...map(cxlogo_types, (t) => [ `${root}/${cxcustom}/logo.${t}`, t ]), ...(cxmaker ? [ [ `${media}/brand-logo.svg`, 'svg' ] ] : []) ]) {
+ 			const st = fs.stat(docroot + c[0]);
+ 
+ 			if (st?.type != 'file' || !st.size)
+@@ -68,6 +91,8 @@
+ 	/* the login page (sysauth.ut) reads the logo through this object */
+ 	if (type(cx_out) == 'object') {
+ 		cx_out.brand = cxbrand;
++		cx_out.mark = `${media}/${cxmark}`;
++		cx_out.photo = cxmaker?.photo;
+ 		cx_out.v = cxv;
+ 	}
+ 
+@@ -202,7 +227,10 @@
+ -%}
+ 
+ <!DOCTYPE html>
+-<html lang="{{ dispatcher.lang }}" data-theme-default="{{ darkpref }}">
++<html lang="{{ dispatcher.lang }}" data-theme-default="{{ darkpref }}" data-logo="{{ cxmaker ? 'brand-logo.svg' : cxmark }}"
++	{%- if (cxmaker): %} data-maker="{{ entityencode(cxmaker.name, true) }}"{% endif %}
++	{%- if (cxmaker?.photo): %} data-photo{% endif %}
++	{%- if (cxmaker?.color): %} style="--u-maker:{{ cxmaker.color }};--u-maker-dark:{{ cxmaker.dark }}"{% endif %}>
+ 	<head>
+ 		<meta charset="utf-8">
+ 		<title>{{ entityencode(`${hostname}${dispatched?.title ? ` | ${_(dispatched.title)}` : ''}`, true) }}</title>
+@@ -382,6 +410,8 @@
+ 		<link rel="stylesheet" href="{{ media }}/cascade.css?v={{ cxv }}">
+ 		{% if (cxfav?.type == 'file'): %}
+ 		<link rel="icon" href="{{ replace(media, /\/[^\/]*$/, '') }}/{{ cxcustom }}/favicon.svg?v={{ cxfav.mtime }}" sizes="any">
++		{% elif (!cxmaker): %}
++		<link rel="icon" href="{{ media }}/{{ cxmark }}?v={{ cxv }}" sizes="any" type="image/svg+xml">
+ 		{% else %}
+ 		<link rel="icon" href="{{ media }}/favicon.ico?v={{ cxv }}" sizes="16x16 32x32 48x48" type="image/x-icon">
+ 		{% endif %}
+@@ -402,11 +432,11 @@
+ 			    in nokia.com's favicon; never a UniFi mark), then the app label: the brand wordmark (shipped
+ 			    Nokia logo or an upload) and the router's name. -#}
+ 			<a class="u-brand" href="{{ url('admin') }}" aria-label="{{ _('Dashboard') }}">
+-				<svg viewBox="0 0 32 32" aria-hidden="true"><use href="{{ media }}/logo.svg?v={{ cxv }}#glyph"/></svg>
++				<svg viewBox="0 0 32 32" aria-hidden="true"><use href="{{ media }}/{{ cxmark }}?v={{ cxv }}#glyph"/></svg>
+ 			</a>
+ 			<span class="u-appname" title="{{ entityencode(boardinfo.model ?? '', true) }}">
+ 				{% if (cxbrand?.svg): %}
+-				<span class="u-logo" style="aspect-ratio:{{ cxbrand.r }};--u-logo-src:url('{{ cxbrand.url }}')" role="img" aria-label="{{ cxbrand.custom ? _('Logo') : 'Nokia' }}"></span>
++				<span class="u-logo" style="aspect-ratio:{{ cxbrand.r }};--u-logo-src:url('{{ cxbrand.url }}')" role="img" aria-label="{{ cxbrand.custom ? _('Logo') : entityencode(cxmaker.name, true) }}"></span>
+ 				{% elif (cxbrand): %}
+ 				<img class="u-logo" src="{{ cxbrand.url }}" style="aspect-ratio:{{ cxbrand.r }}" alt="">
+ 				{% endif %}
+diff --git a/packages/luci-theme-cortex/ucode/template/themes/cortex/sysauth.ut b/packages/luci-theme-cortex/ucode/template/themes/cortex/sysauth.ut
+index 202081a..ed02857 100644
+--- a/packages/luci-theme-cortex/ucode/template/themes/cortex/sysauth.ut
++++ b/packages/luci-theme-cortex/ucode/template/themes/cortex/sysauth.ut
+@@ -7,9 +7,8 @@
+ {# late: LuCI starts at the end of this page; a sign-in plugin's scripts may want it at once #}
+ {% const cx = { late: !length(auth_assets) }; include('header', { blank_page: true, cx_out: cx }) %}
+ {% const board = ubus.call('system', 'board') ?? {}; %}
+-{# the product photo is of the G-2425G with external antennas; other boards get the name alone
+-   (the pattern is cortex/brand.js PHOTO_MODEL too; tests/brand checks they match) #}
+-{% const photo = match(board.model ?? '', /G-2425G/) ? `${media}/router.webp?v=${cx.v}` : null; %}
++{# the router's photo, when the one here is of this model (header.ut, maker.json); otherwise the name alone #}
++{% const photo = cx.photo ? `${media}/router.webp?v=${cx.v}` : null; %}
+ 
+ <link rel="stylesheet" href="{{ media }}/login.css?v={{ cx.v }}">
+ <main class="u-login">
+@@ -20,7 +19,7 @@
+ 		{% elif (cx.brand): %}
+ 		<img class="u-login-logo" src="{{ cx.brand.url }}" style="aspect-ratio:{{ cx.brand.r }}" alt="{{ _('Logo') }}">
+ 		{% else %}
+-		<svg class="u-login-mark" viewBox="0 0 32 32" aria-hidden="true"><use href="{{ media }}/logo.svg#mark"/></svg>
++		<svg class="u-login-mark" viewBox="0 0 32 32" aria-hidden="true"><use href="{{ cx.mark }}?v={{ cx.v }}#mark"/></svg>
+ 		{% endif %}
+ 		{# the router's name; on wide screens it moves under the photo #}
+ 		<h1 class="u-login-ver">{{ entityencode(board.hostname ?? '', true) }}</h1>
