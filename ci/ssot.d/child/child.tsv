@@ -5,3 +5,6 @@
 # ci/sqlite.sh) and its build options.
 [Ss][Qq][Ll]ite[^0-9]{0,24}3\.[0-9]{2}\.[0-9]|sqlite-(autoconf|amalgamation|src)-3[0-9]{6}	the version of SQLite: the packages feed (configs/feeds.conf), or configs/sqlite.pin while that is behind (ci/sqlite.sh)	-	-	PKG_SOURCE:=sqlite-autoconf-3990100.tar.gz
 SQLITE3_(FTS|RTREE|SESSION|DYNAMIC|COLUMN|BATCH)[A-Z0-9_]*[= ]|-DSQLITE_(ENABLE|OMIT|DEFAULT|MAX)_	SQLite's build options: CONFIG_SQLITE3_* in configs/g2425g-test.diffconfig	-	-	TARGET_CFLAGS += -DSQLITE_ENABLE_FTS5
+<sqlite3\.h>|sqlite3_(open|exec|prepare|step)|[^a-z_]sqlite3? +[-$./]|[^a-z_]sqlite3?["' ]*(;|import|-cli|\.connect)|import sqlite3	databases: only through cortex.store (luci-cortex packages/cortex-store/src/store.c)	-	-	#include <sqlite3.h>
+# A name, an address or an error text is shown as it is written, never read as HTML.
+(inner|outer)HTML|insertAdjacentHTML|createContextualFragment|setHTMLUnsafe|parseFromString|document\.write|srcdoc *[=:]	strings are text: E() and dom.content() of luci-cortex (cortex/e.js, cortex/dom.js)	-	-	node.innerHTML = name;
