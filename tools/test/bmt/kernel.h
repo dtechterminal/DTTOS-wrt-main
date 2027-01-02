@@ -14,6 +14,9 @@ typedef uint32_t u32;
 typedef uint64_t u64;
 typedef uint32_t __be32;
 typedef long long loff_t_;
+/* as in the kernel: with one argument, which C has only since C23 */
+#undef static_assert
+#define static_assert(expr, ...) _Static_assert(expr, #expr)
 #define loff_t loff_t_
 
 #define GFP_KERNEL 0
