@@ -1,0 +1,128 @@
+Subject: luci: every page has a key for its own scripts
+
+A page's own inline scripts carry a random key (script_nonce), new for every
+request. A theme can then tell the browser in a header which scripts belong
+to the page: luci-theme-cortex does, and only asks for reports. Without such
+a header nothing changes. The link back on the page for a wrong form token
+gets its click from a script instead of an attribute.
+
+---
+ modules/luci-base/ucode/dispatcher.uc                        | 1 +
+ modules/luci-base/ucode/template/csrftoken.ut                | 4 +++-
+ modules/luci-base/ucode/template/footer.ut                   | 4 ++--
+ modules/luci-base/ucode/template/header.ut                   | 2 +-
+ modules/luci-base/ucode/template/sysauth.ut                  | 2 +-
+ modules/luci-base/ucode/template/view.ut                     | 2 +-
+ modules/luci-mod-status/ucode/template/admin_status/index.ut | 4 ++--
+ 7 files changed, 11 insertions(+), 8 deletions(-)
+
+diff --git a/modules/luci-base/ucode/dispatcher.uc b/modules/luci-base/ucode/dispatcher.uc
+index a2df5f9..2f7218a 100644
+--- a/modules/luci-base/ucode/dispatcher.uc
++++ b/modules/luci-base/ucode/dispatcher.uc
+@@ -988,6 +988,7 @@ dispatch = function(_http, path) {
+ 		let resolved = resolve_page(menu, path);
+ 
+ 		runtime.env.ctx = resolved.ctx;
++		runtime.env.script_nonce = randomid(16);
+ 		runtime.env.dispatched = resolved.node;
+ 		runtime.env.requested ??= resolved.node;
+ 
+diff --git a/modules/luci-base/ucode/template/csrftoken.ut b/modules/luci-base/ucode/template/csrftoken.ut
+index 4e96eeb..b1046d6 100644
+--- a/modules/luci-base/ucode/template/csrftoken.ut
++++ b/modules/luci-base/ucode/template/csrftoken.ut
+@@ -18,7 +18,9 @@
+ <hr />
+ 
+ <p class="right">
+-	<strong><a href="#" onclick="window.history.back();">Continue »</a></strong>
++	<strong><a href="#" id="back">Continue »</a></strong>
+ </p>
+ 
++<script nonce="{{ script_nonce }}">document.getElementById('back').addEventListener('click', function() { window.history.back(); });</script>
++
+ {% include('footer') %}
+diff --git a/modules/luci-base/ucode/template/footer.ut b/modules/luci-base/ucode/template/footer.ut
+index cbd14aa..db55d2c 100644
+--- a/modules/luci-base/ucode/template/footer.ut
++++ b/modules/luci-base/ucode/template/footer.ut
+@@ -5,7 +5,7 @@
+ 
+ {% const rollback = dispatcher.rollback_pending() %}
+ {% if (rollback || trigger_apply || trigger_revert): %}
+-	<script>
++	<script nonce="{{ script_nonce }}">
+ 		document.addEventListener("luci-loaded", function() {
+ 			L.require('ui').then(function(ui) {
+ 				{% if (trigger_apply): %}
+@@ -21,7 +21,7 @@
+ {% endif %}
+ 
+ {% if (media_error): %}
+-	<script>
++	<script nonce="{{ script_nonce }}">
+ 		L.require('ui').then(function(ui) {
+ 			ui.showIndicator('media_error', _('Theme fallback'), function(ev) {
+ 				ui.showModal(_('Error loading theme'), [
+diff --git a/modules/luci-base/ucode/template/header.ut b/modules/luci-base/ucode/template/header.ut
+index f23e5e4..2ef210a 100644
+--- a/modules/luci-base/ucode/template/header.ut
++++ b/modules/luci-base/ucode/template/header.ut
+@@ -8,7 +8,7 @@
+ -%}
+ 
+ <script src="{{ resource }}/luci.js?v={# PKG_VERSION #}-{{ pkgs_update_time }}"></script>
+-<script>
++<script nonce="{{ script_nonce }}">
+ 	L = new LuCI({{ replace(`${ {
+ 		media          : media,
+ 		resource       : resource,
+diff --git a/modules/luci-base/ucode/template/sysauth.ut b/modules/luci-base/ucode/template/sysauth.ut
+index b3d625b..c94717a 100644
+--- a/modules/luci-base/ucode/template/sysauth.ut
++++ b/modules/luci-base/ucode/template/sysauth.ut
+@@ -88,7 +88,7 @@
+ 	));
+ %}
+ 
+-<script>
++<script nonce="{{ script_nonce }}">
+ 	var input = document.getElementsByName('luci_password')[0];
+ 
+ 	if (input)
+diff --git a/modules/luci-base/ucode/template/view.ut b/modules/luci-base/ucode/template/view.ut
+index a856284..b7320e3 100644
+--- a/modules/luci-base/ucode/template/view.ut
++++ b/modules/luci-base/ucode/template/view.ut
+@@ -2,7 +2,7 @@
+ 
+ <div id="view">
+ 	<div class="spinning">{{ _('Loading view…') }}</div>
+-	<script>
++	<script nonce="{{ script_nonce }}">
+ 		L.require('ui').then(function(ui) {
+ 			ui.instantiateView('{{ view }}');
+ 		});
+diff --git a/modules/luci-mod-status/ucode/template/admin_status/index.ut b/modules/luci-mod-status/ucode/template/admin_status/index.ut
+index ee61736..4e23558 100644
+--- a/modules/luci-mod-status/ucode/template/admin_status/index.ut
++++ b/modules/luci-mod-status/ucode/template/admin_status/index.ut
+@@ -12,7 +12,7 @@
+ 	<div class="spinning">{{ _('Loading view…') }}</div>
+ </div>
+ 
+-<script>
++<script nonce="{{ script_nonce }}">
+ let statusUI = null;
+ 
+ function progressbar(query, value, max, byte)
+@@ -62,7 +62,7 @@ function renderBadge(icon, title) {
+ %}
+ </div>
+ 
+-<script>
++<script nonce="{{ script_nonce }}">
+ 	L.require('ui').then(function(ui) {
+ 		statusUI = ui;
+ 		ui.instantiateView('status/index');
