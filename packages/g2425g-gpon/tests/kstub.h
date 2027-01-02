@@ -267,13 +267,6 @@ static inline void *memchr_inv(const void *p, int c, size_t n)
 			return (void *)b;
 	return NULL;
 }
-static inline int hex2bin(u8 *dst, const char *src, size_t n)
-{
-	for (; n--; src += 2)
-		if (strspn(src, "0123456789abcdefABCDEF") < 2 || sscanf(src, "%2hhx", dst++) != 1)
-			return -EINVAL;
-	return 0;
-}
 static inline int kstrtobool(const char *s, bool *v)
 {
 	*v = *s == '1';

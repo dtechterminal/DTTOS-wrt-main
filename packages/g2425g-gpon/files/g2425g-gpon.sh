@@ -14,9 +14,8 @@
 #
 # Extra module options for the PHY: PHY_OPTS="pon_pinmux=1" g2425g-gpon load phy
 # (routes pads 17-20 to the PHY, GPIO18 included: only with the owner's OK)
-# For bosa-rx: OPTICS_OPTS="chip=gn25l98" (its ID is not known to us),
-# "startup_key=1" (out of its safe mode, the laser still held off) or "code=..."
-# (a MACOM chip's access code).
+# For bosa-rx: OPTICS_OPTS="chip=gn25l98" (its ID is not known to us) or
+# "startup_key=1" (out of its safe mode, the laser still held off).
 # The modules are built RX-only (g2425g_rx_only.h): no code path in them can
 # enable the laser, and gpon-rxmon refuses to start unless GPIO21 is driven
 # high and the optics report TX disabled.
@@ -123,8 +122,7 @@ rxinit() {
 
 ins() {
 	local m=$1; shift
-	# an access code stays out of the log, which people send us
-	mark "insmod $m $(echo "$*" | sed 's/code=[^ ]*/code=.../')"
+	mark "insmod $m $*"
 	grep -q "^$(echo "$m" | tr - _) " /proc/modules && return 0
 	insmod "$MODDIR/$m.ko" "$@" || die "insmod $m failed"
 }

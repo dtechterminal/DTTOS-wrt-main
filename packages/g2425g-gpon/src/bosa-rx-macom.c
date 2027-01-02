@@ -10,7 +10,6 @@
  * read from the disassembly of those drivers; nothing here has met the chip yet.
  */
 #include <linux/err.h>
-#include <linux/hex.h>
 #include <linux/i2c.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
@@ -25,9 +24,12 @@
 #define MACOM_APD_MODE		0x97	/* settings bank */
 #define MACOM_APD_BY_TABLE	0x14	/* voltage by temperature, from the EEPROM */
 
-static char *code;
-module_param(code, charp, 0400);
-MODULE_PARM_DESC(code, "access code of a MACOM chip, 8 hex digits; used only if it wants one");
+/*
+ * The access code is the same in every chip of this kind: Nokia's drivers for
+ * both models send these four bytes to whatever unit they run on. It is no secret
+ * of one router, and all it does is open the chip's settings pages.
+ */
+static const u8 macom_code[BOSA_CODE_LEN] = { 0x53, 0x60, 0x67, 0x73 };
 
 static int macom_setup(struct bosa_rx *b);
 
@@ -55,20 +57,14 @@ static u8 macom_settings_bank(const char *name)
 	return strcmp(name, bosa_rx_m02180->name) ? 0x80 : 2;
 }
 
-/* the one place the access code comes from; no code: nothing is sent */
+/* only for a chip that names itself, or that the factory or the user named */
 static int macom_send_code(struct bosa_rx *b)
 {
-	static u8 bytes[BOSA_CODE_LEN];
-	int i, ret;
+	int i, ret = bosa_rx_bank(b, 0);
 
-	if (!code)
-		return 0;
-	if (strlen(code) != 2 * sizeof(bytes) || hex2bin(bytes, code, sizeof(bytes)))
-		return -EINVAL;
-	b->code = bytes;
-	ret = bosa_rx_bank(b, 0);
+	b->code = macom_code;
 	for (i = 0; !ret && i < BOSA_CODE_LEN; i++)
-		ret = bosa_rx_write(b, BOSA_CODE + i, bytes[i]);
+		ret = bosa_rx_write(b, BOSA_CODE + i, macom_code[i]);
 	return ret;
 }
 
@@ -122,9 +118,9 @@ static int macom_soft_off(struct bosa_rx *b, const struct bosa_rx_chip *chip, bo
 
 /*
  * @chip: the model as the chip, the factory's mark or the option names it; NULL
- * for one that is at the address only these chips use. Finds out whether it can
- * be read and held off, with its access code if it must be, and so how much we
- * can do with it.
+ * for one that only sits at the second address, which is no reason to send it the
+ * code. Finds out whether the chip can be read and held off, with its access code
+ * if it must be, and so how much we can do with it.
  */
 const struct bosa_rx_chip *bosa_rx_macom_open(struct bosa_rx *b, const struct bosa_rx_chip *chip)
 {
@@ -132,30 +128,30 @@ const struct bosa_rx_chip *bosa_rx_macom_open(struct bosa_rx *b, const struct bo
 	bool held = false;
 	int ret = 0;
 
-	if (!seen) {
+	if (!seen && chip) {
 		ret = macom_send_code(b);
 		if (ret)
 			return ERR_PTR(ret);
-		seen = b->code ? macom_signs(b) : NULL;
+		seen = macom_signs(b);
 	}
 	if (IS_ERR(seen))
 		return seen;
 	if (!seen) {
-		dev_warn(&b->client->dev, "%s: its name can't be read (locked? option code=)\n",
+		dev_warn(&b->client->dev, "%s: its name can't be read\n",
 			 chip ? chip->name : "chip at 0x4f");
 		return chip;
 	}
 	ret = macom_soft_off(b, seen, &held);
 	if (!ret && !held && !b->code) {
 		ret = macom_send_code(b);
-		if (!ret && b->code)
+		if (!ret)
 			ret = macom_soft_off(b, seen, &held);
 	}
 	b->chip = NULL;
 	if (ret)
 		return ERR_PTR(ret);
 	if (!held) {
-		dev_warn(&b->client->dev, "%s takes no soft TX disable (locked? option code=)\n",
+		dev_warn(&b->client->dev, "%s takes no soft TX disable\n",
 			 seen->name);
 		return &seen[BOSA_LEVEL_NONE];
 	}

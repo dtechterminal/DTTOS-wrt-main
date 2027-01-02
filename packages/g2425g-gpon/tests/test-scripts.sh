@@ -222,7 +222,6 @@ KEEP=1 OTHER_CHIP=GN25L98:receive run other-load-again g2425g-gpon load mac
 KEEP=1 run other-onu-refused g2425g-gpon-onu load
 KEEP=1 run other-unload g2425g-gpon unload
 OTHER_CHIP=GN25L98:receive OPTICS_OPTS=startup_key=1 run other-load-key g2425g-gpon load optics
-OTHER_CHIP=M02181C:receive OPTICS_OPTS="chip=m02181c code=a1b2c3d4" run other-load-code g2425g-gpon load optics
 OTHER_CHIP=GN25L98:receive SOFT=0 run other-not-held-off g2425g-gpon load mac
 OTHER_CHIP=unknown:none run other-unknown g2425g-gpon load mac
 OTHER_CHIP=nothing run other-nothing g2425g-gpon load mac
