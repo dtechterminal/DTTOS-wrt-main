@@ -1,0 +1,5 @@
+# topic names-as-text: a name, an address or an error text is shown as it is
+# written, never read as HTML. luci-cortex has the same rules for its pages
+# (tests/ssot); these are for what we ship or patch here.
+(inner|outer)HTML|insertAdjacentHTML|createContextualFragment|setHTMLUnsafe|parseFromString|document\.write|srcdoc *[=:]	strings are text: E() and dom.content() of luci-cortex (cortex/e.js, cortex/dom.js)	-	-	node.innerHTML = name;
+^\+'require (dom|ui)( as |')	our pages ask for 'cortex.dom as dom' and 'cortex.modal as ui' (luci-cortex)	-	configs/feed-patches/cortex/*	+'require dom';
