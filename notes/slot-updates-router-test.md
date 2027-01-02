@@ -16,6 +16,14 @@ and logged, before slot A is written for the first time. There is one moment in
 which a power cut leaves nothing that starts (see "The dead moment"), and only the
 bootloader's serial console gets a router out of that.
 
+**Exception of 2027-01-02, for one router.** The owner was told about that moment and
+asked "Shall we do the six tests without the serial cable?". The answer, before 15:47
+IST: "Yes, without the cable: I accept that small risk". It holds for the owner's
+home G-2425G only; on every other router the cable stays a must. Done instead: a
+checked copy of the whole flash in two places, the slot A part of it accepted by
+`slotcompose --check-stock`, and nobody touches the plug while slot A is written. If the
+first page is reported missing: no restart, write the slot again from the running system.
+
 **Not for this test:** a G-2425G-A with 41.5 MiB slots, or one with the flag
 format of issue #67, needs its own run by somebody who owns one. Until then
 `g2425g-slots` never offers slot A there (`why=untested`, function `tested`). In such a
