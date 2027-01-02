@@ -1,0 +1,1313 @@
+From 4706cef8a5566b075e0a8af8aeb70e8e5c7f2308 Mon Sep 17 00:00:00 2001
+From: Ankur Pandey <ankurpandeyvns@gmail.com>
+Date: Sat, 2 Jan 2027 22:14:22 +0530
+Subject: [PATCH] net: count what the hardware and the flowtable forward
+
+pon0, VLAN, PPPoE and bridge devices only counted the frames that the
+processor passed through them. Dashboard, charts and every other program read
+those counters, so they stood still during a fast download.
+
+generic 710: a flow knows the devices above its ports, and the software path
+adds its packets to those it does not pass through.
+
+econet-eth 127: the fibre port's own counters for pon0, and the accounting
+groups of the PPE for the devices above the ports. Connections without a group
+of their own share one per path, so that no byte is lost.
+---
+ package/kernel/econet-eth/Makefile            |   2 +-
+ ...27-count-everything-the-ppe-forwards.patch | 953 ++++++++++++++++++
+ ...ble-count-the-devices-above-the-port.patch | 309 ++++++
+ 3 files changed, 1263 insertions(+), 1 deletion(-)
+ create mode 100644 package/kernel/econet-eth/patches/127-count-everything-the-ppe-forwards.patch
+ create mode 100644 target/linux/generic/pending-6.18/710-netfilter-flowtable-count-the-devices-above-the-port.patch
+
+diff --git a/package/kernel/econet-eth/Makefile b/package/kernel/econet-eth/Makefile
+index 48573c2..0b92683 100644
+--- a/package/kernel/econet-eth/Makefile
++++ b/package/kernel/econet-eth/Makefile
+@@ -1,7 +1,7 @@
+ include $(TOPDIR)/rules.mk
+ 
+ PKG_NAME:=econet-eth
+-PKG_RELEASE:=4
++PKG_RELEASE:=5
+ 
+ PKG_SOURCE_PROTO:=git
+ PKG_SOURCE_URL:=https://github.com/cjdelisle/econet_eth.git
+diff --git a/package/kernel/econet-eth/patches/127-count-everything-the-ppe-forwards.patch b/package/kernel/econet-eth/patches/127-count-everything-the-ppe-forwards.patch
+new file mode 100644
+index 0000000..1a49a95
+--- /dev/null
++++ b/package/kernel/econet-eth/patches/127-count-everything-the-ppe-forwards.patch
+@@ -0,0 +1,953 @@
++From: Ankur Pandey <ankurpandeyvns@gmail.com>
++Subject: [PATCH] econet-eth: count everything that the PPE forwards
++
++The fibre port's own counters for pon0 (en75_pon_get_stats64), read by
++difference as they have 32 bits.
++
++The accounting groups for the PPPoE, VLAN and bridge devices above the
++ports: flows without a group of their own share one per path instead of
++group 0, and five times a second what the groups counted goes to the
++devices. Devices that can not be counted in full are named in the module
++parameter "uncounted".
++
++Signed-off-by: Ankur Pandey <ankurpandeyvns@gmail.com>
++---
++--- a/econet_eth.c
+++++ b/econet_eth.c
++@@ -388,6 +388,93 @@
++ 	return eth->qdma[1];
++ }
++ 
+++/*
+++ * The fibre port's own counters. GDM2 counts every frame between the PON MAC
+++ * and the router, also those that the PPE forwards and no netdev sees. The
+++ * registers have 32 bits (14 s of bytes at 2.5 Gbit/s), so they are read by
+++ * difference every two seconds and never cleared. A PPE flush or a fibre that
+++ * goes down does not touch them.
+++ */
+++#define EN75_PON_STATS_INTERVAL	(2 * HZ)
+++
+++enum { PON_RX_PKTS, PON_RX_BYTES, PON_TX_PKTS, PON_TX_BYTES, PON_STATS };
+++
+++static void en75_pon_stats_work(struct work_struct *work);
+++
+++static struct en75_pon_stats {
+++	spinlock_t lock;
+++	u32 last[PON_STATS];
+++	u64 sum[PON_STATS];
+++	struct delayed_work work;
+++} en75_pon_stats = {
+++	.lock = __SPIN_LOCK_UNLOCKED(en75_pon_stats.lock),
+++	.work = __DELAYED_WORK_INITIALIZER(en75_pon_stats.work,
+++					   en75_pon_stats_work, 0),
+++};
+++
+++static void en75_pon_stats_read(struct en75_eth_pvt *eth, u32 *now)
+++{
+++	struct gdm_counters __iomem *c = &eth->regs->port1.regs.counters;
+++
+++	now[PON_RX_PKTS] = en75_rreg(&c->rx.pkts);
+++	now[PON_RX_BYTES] = en75_rreg(&c->rx.bytes);
+++	now[PON_TX_PKTS] = en75_rreg(&c->tx.tx_pkts);
+++	now[PON_TX_BYTES] = en75_rreg(&c->tx.bytes);
+++}
+++
+++static void en75_pon_stats_update(struct en75_eth_pvt *eth)
+++{
+++	struct en75_pon_stats *s = &en75_pon_stats;
+++	u32 now[PON_STATS];
+++	int i;
+++
+++	lockdep_assert_held(&s->lock);
+++	en75_pon_stats_read(eth, now);
+++	for (i = 0; i < PON_STATS; i++)
+++		en75_acct_add32(&s->sum[i], &s->last[i], now[i]);
+++}
+++
+++static void en75_pon_stats_work(struct work_struct *work)
+++{
+++	struct en75_eth_pvt *eth = READ_ONCE(en75_pon_eth);
+++
+++	if (!eth)
+++		return;
+++	scoped_guard(spinlock_irqsave, &en75_pon_stats.lock)
+++		en75_pon_stats_update(eth);
+++	schedule_delayed_work(&en75_pon_stats.work, EN75_PON_STATS_INTERVAL);
+++}
+++
+++/* Once, in probe, when GDM2 has no netdev of its own. */
+++static void en75_pon_stats_start(struct en75_eth_pvt *eth)
+++{
+++	if (eth->ports[1])
+++		return;
+++	en75_pon_stats_read(eth, en75_pon_stats.last);
+++	memset(en75_pon_stats.sum, 0, sizeof(en75_pon_stats.sum));
+++	schedule_delayed_work(&en75_pon_stats.work, EN75_PON_STATS_INTERVAL);
+++}
+++
+++/* rx and tx packets and bytes of the fibre port since this driver started, for
+++ * the client's ndo_get_stats64. Atomic. Leaves @s alone on an error.
+++ */
+++int en75_pon_get_stats64(struct rtnl_link_stats64 *s)
+++{
+++	struct en75_eth_pvt *eth = READ_ONCE(en75_pon_eth);
+++
+++	if (!eth || eth->ports[1])
+++		return -ENODEV;
+++
+++	guard(spinlock_irqsave)(&en75_pon_stats.lock);
+++	en75_pon_stats_update(eth);
+++	s->rx_packets = en75_pon_stats.sum[PON_RX_PKTS];
+++	s->rx_bytes = en75_pon_stats.sum[PON_RX_BYTES];
+++	s->tx_packets = en75_pon_stats.sum[PON_TX_PKTS];
+++	s->tx_bytes = en75_pon_stats.sum[PON_TX_BYTES];
+++	return 0;
+++}
+++EXPORT_SYMBOL_GPL(en75_pon_get_stats64);
+++
++ int en75_pon_attach(void (*rx)(void *arg, struct sk_buff *skb,
++ 			       const u32 *msg), void *arg)
++ {
++@@ -508,6 +595,8 @@
++ 	if (eth->ppe)
++ 		en75_ppe_pon_set(eth->ppe, NULL, NULL, NULL);
++ 	WRITE_ONCE(en75_pon_eth, NULL);
+++	if (!eth->ports[1])
+++		cancel_delayed_work_sync(&en75_pon_stats.work);
++ 
++ 	if (eth->ppe)
++ 		for (i = 0; i < ARRAY_SIZE(eth->ports); i++)
++@@ -633,6 +722,7 @@
++ 	}
++ 
++ 	eth->debug = en75_debugfs_init(&debug_conf);
+++	en75_pon_stats_start(eth);
++ 	WRITE_ONCE(en75_pon_eth, eth);
++ 
++ 	/* Whatever ran before this probe (an earlier instance of this
++--- a/econet_eth.h
+++++ b/econet_eth.h
++@@ -232,6 +232,8 @@
++ 		      int (*egress)(void *arg, u16 vid, struct en75_pon_egress *e),
++ 		      void *arg);
++ void en75_pon_flow_flush(void);
+++struct rtnl_link_stats64;
+++int en75_pon_get_stats64(struct rtnl_link_stats64 *s);
++ 
++ 
++ struct net_device *en75_alloc_gdm_port(struct en75_eth *eth,
++--- a/econet_ppe_acct.h
+++++ b/econet_ppe_acct.h
++@@ -0,0 +1,343 @@
+++/* SPDX-License-Identifier: GPL-2.0-only */
+++/*
+++ * What the PPE forwarded, counted once and for everybody who asks.
+++ *
+++ * The 64 accounting groups are the only counters of the engine. A bound flow
+++ * has one of its own (its bytes go to conntrack) or, with more flows than
+++ * groups, uses the shared group of its path. A path is the PPPoE, VLAN and
+++ * bridge devices a flow comes in through and goes out through: those never
+++ * see its frames, so what any group of the path counted is added to their
+++ * counters. The groups clear on read; en75_acnt_read() is the only reader,
+++ * so a byte is added to a flow and to a path exactly once. Frames that the
+++ * processor forwards are in no group.
+++ *
+++ * A path without a shared group can not be counted in full. Its devices are
+++ * named in /sys/module/econet_eth/parameters/uncounted.
+++ *
+++ * Everything here runs under ppe->foe_lock unless it says otherwise. Included
+++ * by econet_ppe_offload.c only.
+++ */
+++#ifndef _ECONET_PPE_ACCT_H
+++#define _ECONET_PPE_ACCT_H
+++
+++/* Shared groups at most; the rest stays for single flows. */
+++#define EN75_ACCT_SHARED	31
+++#define EN75_ACCT_INTERVAL	(HZ / 5)
+++/* So long a device stays in "uncounted": who counts asks once a minute. */
+++#define EN75_ACCT_REMEMBER	(150 * HZ)
+++
+++struct en75_acct_path {
+++	struct list_head node;		/* in ppe->acct_paths */
+++	struct flow_path in;
+++	struct flow_path out;
+++	u16 l2_len;			/* per frame, see en75_acnt_l2_len() */
+++	u8 group;			/* shared one, EN75_PPE_ACNT_NONE: none */
+++	unsigned int flows;
+++	unsigned long missed;		/* jiffies, 0: everything was counted */
+++	u64 bytes;			/* IP bytes not added to the devices yet */
+++	u64 packets;
+++};
+++
+++/* Note it when the devices of @path do not get everything. */
+++static void en75_acct_check(struct en75_acct_path *path)
+++{
+++	if (path->flows && (path->group == EN75_PPE_ACNT_NONE ||
+++			    path->in.cut || path->out.cut))
+++		path->missed = jiffies ?: 1;
+++}
+++
+++/* True when they did not, now or a moment ago. */
+++static bool en75_acct_incomplete(const struct en75_acct_path *path)
+++{
+++	return path->missed &&
+++	       time_before(jiffies, path->missed + EN75_ACCT_REMEMBER);
+++}
+++
+++/* The group a flow's table entry names: its own, else its path's. */
+++static u8 en75_acnt_live(const struct en75_flow_entry *entry)
+++{
+++	if (entry->acnt != EN75_PPE_ACNT_NONE || !entry->path)
+++		return entry->acnt;
+++
+++	return entry->path->group;
+++}
+++
+++/* Read @group and add it to @entry and @path, either of which may be NULL. */
+++static void en75_acnt_read(struct en75_ppe *ppe, u8 group,
+++			   struct en75_flow_entry *entry,
+++			   struct en75_acct_path *path)
+++{
+++	u64 bytes, packets, l2;
+++
+++	en75_ppe_acnt_read(ppe, group, &bytes, &packets);
+++
+++	/* The engine counts the egress frame; report the IP packet. */
+++	l2 = packets * (path ? path->l2_len : entry ? entry->acnt_l2_len : 0);
+++	bytes = bytes > l2 ? bytes - l2 : 0;
+++
+++	if (entry) {
+++		entry->acnt_bytes += bytes;
+++		entry->acnt_packets += packets;
+++	}
+++	if (path) {
+++		path->bytes += bytes;
+++		path->packets += packets;
+++	}
+++}
+++
+++/* Point the flow's prebuilt entry, and its live slot if it is bound there,
+++ * at its own group @group, or with EN75_PPE_ACNT_NONE at its path's.
+++ */
+++static void en75_acnt_set_group(struct en75_ppe *ppe,
+++				struct en75_flow_entry *entry, u8 group)
+++{
+++	u32 *ib2;
+++
+++	entry->acnt = group;
+++	en75_foe_entry_set_acnt(&entry->foe, en75_acnt_live(entry));
+++
+++	if (entry->state != EN75_FLOW_COMMITTED ||
+++	    !en75_ppe_slot_matches(ppe, entry->hash, &entry->foe,
+++				   EN75_FOE_STATE_BIND))
+++		return;
+++
+++	ib2 = en75_foe_entry_ib2(&entry->foe);
+++	__en75_ppe_foe_write_word(ppe, entry->hash,
+++				  ib2 - (u32 *)&entry->foe, *ib2);
+++}
+++
+++static unsigned int en75_acct_shared(const struct en75_ppe *ppe)
+++{
+++	unsigned int g, n = 0;
+++
+++	for (g = 1; g < EN75_PPE_ACNT_GROUPS; g++)
+++		n += !!ppe->acnt_path[g];
+++
+++	return n;
+++}
+++
+++/* Make the free @group the shared one of @path. */
+++static void en75_acct_share(struct en75_ppe *ppe, struct en75_acct_path *path,
+++			    u8 group)
+++{
+++	struct en75_flow_entry *e;
+++
+++	ppe->acnt_path[group] = path;
+++	path->group = group;
+++
+++	list_for_each_entry(e, &ppe->acnt_wait, acnt_node)
+++		if (e->path == path)
+++			en75_acnt_set_group(ppe, e, EN75_PPE_ACNT_NONE);
+++}
+++
+++/* Give the free @group to a path that has none, else to the oldest waiting
+++ * flow, if any.
+++ */
+++static void en75_acnt_give(struct en75_ppe *ppe, u8 group)
+++{
+++	struct en75_acct_path *path;
+++	struct en75_flow_entry *next;
+++
+++	if (en75_acct_shared(ppe) < EN75_ACCT_SHARED) {
+++		list_for_each_entry(path, &ppe->acct_paths, node) {
+++			if (path->group == EN75_PPE_ACNT_NONE && path->flows) {
+++				en75_acct_share(ppe, path, group);
+++				return;
+++			}
+++		}
+++	}
+++
+++	if (group > ppe->acnt_groups)
+++		return;
+++
+++	next = list_first_entry_or_null(&ppe->acnt_wait,
+++					struct en75_flow_entry, acnt_node);
+++	ppe->acnt_owner[group] = next;
+++	if (!next)
+++		return;
+++
+++	list_del_init(&next->acnt_node);
+++	en75_acnt_set_group(ppe, next, group);
+++}
+++
+++/* Take the flow's own group away, with everything it counted. The slot is
+++ * unhooked first so nothing more lands in the group.
+++ */
+++static u8 en75_acnt_take(struct en75_ppe *ppe, struct en75_flow_entry *entry)
+++{
+++	u8 group = entry->acnt;
+++
+++	en75_acnt_set_group(ppe, entry, EN75_PPE_ACNT_NONE);
+++	en75_acnt_read(ppe, group, entry, entry->path);
+++	ppe->acnt_owner[group] = NULL;
+++
+++	return group;
+++}
+++
+++/* A flow was bound: give it a free group or queue it for one. */
+++static void en75_acnt_bound(struct en75_ppe *ppe, struct en75_flow_entry *entry)
+++{
+++	unsigned int g;
+++
+++	if (entry->acnt != EN75_PPE_ACNT_NONE || !list_empty(&entry->acnt_node))
+++		return;
+++
+++	for (g = 1; g <= ppe->acnt_groups; g++) {
+++		if (!ppe->acnt_owner[g] && !ppe->acnt_path[g]) {
+++			/* frames that were still on their way belong to no one */
+++			en75_acnt_read(ppe, g, NULL, NULL);
+++			ppe->acnt_owner[g] = entry;
+++			en75_acnt_set_group(ppe, entry, g);
+++			return;
+++		}
+++	}
+++
+++	en75_acnt_set_group(ppe, entry, EN75_PPE_ACNT_NONE);
+++	list_add_tail(&entry->acnt_node, &ppe->acnt_wait);
+++}
+++
+++/* The flow is no longer bound: hand its group on and leave the queue. */
+++static void en75_acnt_release(struct en75_ppe *ppe,
+++			      struct en75_flow_entry *entry)
+++{
+++	list_del_init(&entry->acnt_node);
+++	if (entry->acnt != EN75_PPE_ACNT_NONE)
+++		en75_acnt_give(ppe, en75_acnt_take(ppe, entry));
+++}
+++
+++/* FLOW_CLS_STATS: collect the flow's traffic, rotate its group if it was idle. */
+++static void en75_acnt_stats(struct en75_ppe *ppe, struct en75_flow_entry *entry,
+++			    u64 *bytes, u64 *packets)
+++{
+++	if (entry->acnt != EN75_PPE_ACNT_NONE) {
+++		en75_acnt_read(ppe, entry->acnt, entry, entry->path);
+++
+++		if (!entry->acnt_packets && !list_empty(&ppe->acnt_wait)) {
+++			en75_acnt_give(ppe, en75_acnt_take(ppe, entry));
+++			list_add_tail(&entry->acnt_node, &ppe->acnt_wait);
+++			ppe->diag[EN75_DIAG_ACNT_ROTATE]++;
+++		}
+++	}
+++
+++	*bytes = entry->acnt_bytes;
+++	*packets = entry->acnt_packets;
+++	entry->acnt_bytes = 0;
+++	entry->acnt_packets = 0;
+++}
+++
+++/* A group for a new path: a free one, else that of a flow, which then counts
+++ * in its own path's shared group and waits.
+++ */
+++static void en75_acct_path_group(struct en75_ppe *ppe,
+++				 struct en75_acct_path *path)
+++{
+++	struct en75_flow_entry *e;
+++	unsigned int g;
+++
+++	if (en75_acct_shared(ppe) >= EN75_ACCT_SHARED)
+++		return;
+++
+++	for (g = EN75_PPE_ACNT_GROUPS - 1; g; g--) {
+++		if (!ppe->acnt_owner[g] && !ppe->acnt_path[g]) {
+++			en75_acnt_read(ppe, g, NULL, NULL);
+++			en75_acct_share(ppe, path, g);
+++			return;
+++		}
+++	}
+++
+++	for (g = EN75_PPE_ACNT_GROUPS - 1; g; g--) {
+++		e = ppe->acnt_owner[g];
+++		if (!e)
+++			continue;
+++		en75_acnt_take(ppe, e);
+++		list_add_tail(&e->acnt_node, &ppe->acnt_wait);
+++		en75_acct_share(ppe, path, g);
+++		return;
+++	}
+++}
+++
+++/* The path @new describes, for one more flow. @new is used or left alone:
+++ * the caller frees it when it gets another one back.
+++ */
+++static struct en75_acct_path *en75_acct_path_get(struct en75_ppe *ppe,
+++						 struct en75_acct_path *new)
+++{
+++	struct en75_acct_path *path;
+++
+++	list_for_each_entry(path, &ppe->acct_paths, node) {
+++		if (path->l2_len == new->l2_len &&
+++		    !memcmp(&path->in, &new->in, sizeof(path->in)) &&
+++		    !memcmp(&path->out, &new->out, sizeof(path->out))) {
+++			path->flows++;
+++			if (path->group == EN75_PPE_ACNT_NONE)
+++				en75_acct_path_group(ppe, path);
+++			en75_acct_check(path);
+++			return path;
+++		}
+++	}
+++
+++	new->flows = 1;
+++	new->group = EN75_PPE_ACNT_NONE;
+++	list_add_tail(&new->node, &ppe->acct_paths);
+++	en75_acct_path_group(ppe, new);
+++	en75_acct_check(new);
+++
+++	return new;
+++}
+++
+++/* One flow less. en75_acct_next() frees the path after its last bytes. */
+++static void en75_acct_path_put(struct en75_acct_path *path)
+++{
+++	if (!path)
+++		return;
+++
+++	en75_acct_check(path);
+++	path->flows--;
+++}
+++
+++/* Read @group for the devices. */
+++static void en75_acct_collect(struct en75_ppe *ppe, u8 group)
+++{
+++	if (ppe->acnt_owner[group])
+++		en75_acnt_read(ppe, group, ppe->acnt_owner[group],
+++			       ppe->acnt_owner[group]->path);
+++	else if (ppe->acnt_path[group])
+++		en75_acnt_read(ppe, group, NULL, ppe->acnt_path[group]);
+++}
+++
+++/* Take the bytes of the next path that has some into @got. False when there
+++ * are none left; the paths nobody uses any more are gone then, those that
+++ * missed something a while later.
+++ */
+++static bool en75_acct_next(struct en75_ppe *ppe, struct en75_acct_path *got)
+++{
+++	struct en75_acct_path *path, *tmp;
+++	u8 group;
+++
+++	list_for_each_entry_safe(path, tmp, &ppe->acct_paths, node) {
+++		if (path->packets) {
+++			*got = *path;
+++			path->bytes = 0;
+++			path->packets = 0;
+++			return true;
+++		}
+++		en75_acct_check(path);
+++		if (path->flows)
+++			continue;
+++
+++		group = path->group;
+++		if (group != EN75_PPE_ACNT_NONE) {
+++			path->group = EN75_PPE_ACNT_NONE;
+++			ppe->acnt_path[group] = NULL;
+++			en75_acnt_give(ppe, group);
+++		}
+++		if (en75_acct_incomplete(path))
+++			continue;
+++		list_del(&path->node);
+++		kfree(path);
+++	}
+++
+++	return false;
+++}
+++
+++#endif
++--- a/econet_ppe.h
+++++ b/econet_ppe.h
++@@ -223,6 +223,15 @@
++ 	u8 rsv[2];
++ };
++ 
+++/* A 32-bit counter that is never cleared: add what it moved since @last. */
+++static inline void en75_acct_add32(u64 *sum, u32 *last, u32 now)
+++{
+++	*sum += (u32)(now - *last);
+++	*last = now;
+++}
+++
+++struct en75_acct_path;
+++
++ struct en75_ppe {
++ 	struct device		*dev;
++ 	/* GDM1's netdev (LAN, the MT7530 behind it) and GDM2's (WAN/PON), the
++@@ -259,6 +268,12 @@
++ 	struct en75_flow_entry	*acnt_owner[EN75_PPE_ACNT_GROUPS];
++ 	struct list_head	acnt_wait;
++ 	unsigned int		acnt_groups;
+++	/* The ways through the router (econet_ppe_acct.h), the one that
+++	 * shares each group, and the work that adds them to the devices.
+++	 */
+++	struct list_head	acct_paths;
+++	struct en75_acct_path	*acnt_path[EN75_PPE_ACNT_GROUPS];
+++	struct delayed_work	acct_work;
++ 	/* Deferred full-table scans for flows the O(1) probes miss: the
++ 	 * flows waiting for one, oldest request first (under foe_lock), the
++ 	 * work item that serves them, and the earliest jiffies the next scan
++--- a/econet_ppe_offload.c
+++++ b/econet_ppe_offload.c
++@@ -35,6 +35,7 @@
++ #include <linux/slab.h>
++ #include <linux/workqueue.h>
++ #include <net/flow_offload.h>
+++#include <net/flow_path.h>
++ #include <net/pkt_cls.h>
++ 
++ #include "econet_ppe.h"
++@@ -120,6 +121,8 @@
++ 	EN75_FLOW_STALE,	/* GPON path changed: never bound again */
++ };
++ 
+++struct en75_acct_path;
+++
++ struct en75_flow_entry {
++ 	struct rhash_head node;		/* keyed by cookie */
++ 	struct rhash_head tuple_node;	/* keyed by tuple */
++@@ -146,6 +149,7 @@
++ 	u64 acnt_bytes;
++ 	u64 acnt_packets;
++ 	u16 acnt_l2_len;
+++	struct en75_acct_path *path;	/* or NULL: no device above */
++ };
++ 
++ static const struct rhashtable_params en75_flow_ht_params = {
++@@ -456,137 +460,7 @@
++ 				  const struct en75_foe_entry *want,
++ 				  u32 state);
++ 
++-/*
++- * Per-flow counters from the PPE accounting groups.
++- *
++- * A flow gets a group when it is bound. With more bound flows than groups,
++- * the rest wait in ppe->acnt_wait (their traffic is counted in the shared
++- * group 0 and not reported). On each FLOW_CLS_STATS a flow whose group
++- * counted nothing since the previous query hands it to the oldest waiter, and
++- * goes to the back of the queue itself. Busy flows keep their group; idle
++- * ones rotate. Everything below runs under ppe->foe_lock.
++- */
++-
++-/* Point the flow's prebuilt entry, and its live slot if it is bound there,
++- * at @group.
++- */
++-static void en75_acnt_set_group(struct en75_ppe *ppe,
++-				struct en75_flow_entry *entry, u8 group)
++-{
++-	u32 *ib2;
++-
++-	entry->acnt = group;
++-	en75_foe_entry_set_acnt(&entry->foe, group);
++-
++-	if (entry->state != EN75_FLOW_COMMITTED ||
++-	    !en75_ppe_slot_matches(ppe, entry->hash, &entry->foe,
++-				   EN75_FOE_STATE_BIND))
++-		return;
++-
++-	ib2 = en75_foe_entry_ib2(&entry->foe);
++-	__en75_ppe_foe_write_word(ppe, entry->hash,
++-				  ib2 - (u32 *)&entry->foe, *ib2);
++-}
++-
++-/* Move what @group counted since its last read into @entry's pending totals. */
++-static void en75_acnt_collect(struct en75_ppe *ppe,
++-			      struct en75_flow_entry *entry)
++-{
++-	u64 bytes, packets, l2;
++-
++-	en75_ppe_acnt_read(ppe, entry->acnt, &bytes, &packets);
++-
++-	/* The engine counts the egress frame; report the IP packet. */
++-	l2 = packets * entry->acnt_l2_len;
++-	entry->acnt_bytes += bytes > l2 ? bytes - l2 : 0;
++-	entry->acnt_packets += packets;
++-}
++-
++-/* Give the free @group to the oldest waiting flow, if any. */
++-static void en75_acnt_give(struct en75_ppe *ppe, u8 group)
++-{
++-	struct en75_flow_entry *next;
++-	u64 bytes, packets;
++-
++-	/* Whatever the group counted before belongs to no one now. */
++-	en75_ppe_acnt_read(ppe, group, &bytes, &packets);
++-
++-	next = list_first_entry_or_null(&ppe->acnt_wait,
++-					struct en75_flow_entry, acnt_node);
++-	ppe->acnt_owner[group] = next;
++-	if (!next)
++-		return;
++-
++-	list_del_init(&next->acnt_node);
++-	en75_acnt_set_group(ppe, next, group);
++-}
++-
++-/* A flow was bound: give it a free group or queue it for one. */
++-static void en75_acnt_bound(struct en75_ppe *ppe, struct en75_flow_entry *entry)
++-{
++-	unsigned int g;
++-
++-	if (entry->acnt != EN75_PPE_ACNT_NONE || !list_empty(&entry->acnt_node))
++-		return;
++-
++-	for (g = 1; g <= ppe->acnt_groups; g++) {
++-		if (!ppe->acnt_owner[g]) {
++-			u64 bytes, packets;
++-
++-			en75_ppe_acnt_read(ppe, g, &bytes, &packets);
++-			ppe->acnt_owner[g] = entry;
++-			en75_foe_entry_set_acnt(&entry->foe, g);
++-			entry->acnt = g;
++-			return;
++-		}
++-	}
++-
++-	if (ppe->acnt_groups)
++-		list_add_tail(&entry->acnt_node, &ppe->acnt_wait);
++-}
++-
++-/* The flow is going away: hand its group on and leave the queue. */
++-static void en75_acnt_release(struct en75_ppe *ppe,
++-			      struct en75_flow_entry *entry)
++-{
++-	u8 group = entry->acnt;
++-
++-	list_del_init(&entry->acnt_node);
++-	if (group == EN75_PPE_ACNT_NONE)
++-		return;
++-
++-	entry->acnt = EN75_PPE_ACNT_NONE;
++-	en75_acnt_give(ppe, group);
++-}
++-
++-/* FLOW_CLS_STATS: collect the flow's traffic, rotate its group if it was idle. */
++-static void en75_acnt_stats(struct en75_ppe *ppe, struct en75_flow_entry *entry,
++-			    u64 *bytes, u64 *packets)
++-{
++-	u8 group = entry->acnt;
++-
++-	if (group != EN75_PPE_ACNT_NONE) {
++-		u64 before = entry->acnt_packets;
++-
++-		en75_acnt_collect(ppe, entry);
++-
++-		if (entry->acnt_packets == before &&
++-		    !list_empty(&ppe->acnt_wait)) {
++-			/* Idle: unhook the slot first so nothing more lands
++-			 * in the group, then pass it on and queue up again.
++-			 */
++-			en75_acnt_set_group(ppe, entry, EN75_PPE_ACNT_NONE);
++-			en75_acnt_give(ppe, group);
++-			list_add_tail(&entry->acnt_node, &ppe->acnt_wait);
++-			ppe->diag[EN75_DIAG_ACNT_ROTATE]++;
++-		}
++-	}
++-
++-	*bytes = entry->acnt_bytes;
++-	*packets = entry->acnt_packets;
++-	entry->acnt_bytes = 0;
++-	entry->acnt_packets = 0;
++-}
+++#include "econet_ppe_acct.h"
++ 
++ /* L2 bytes the engine counts per frame on top of the IP packet: Ethernet
++  * header, pushed VLAN tags and PPPoE session header, and the 4-byte MTK
++@@ -614,8 +488,10 @@
++ 	struct en75_flow_tuple keytuple;
++ 	struct net_device *odev = NULL;
++ 	struct flow_action_entry *act;
+++	struct en75_acct_path *path = NULL, *new = NULL;
++ 	struct en75_flow_entry *entry;
++ 	struct en75_foe_entry foe;
+++	unsigned long flags;
++ 	int offload_type = 0;
++ 	int pse_port;
++ 	int dsa_port;
++@@ -868,6 +744,26 @@
++ 	INIT_LIST_HEAD(&entry->acnt_node);
++ 	INIT_LIST_HEAD(&entry->scan_node);
++ 	entry->acnt_l2_len = en75_acnt_l2_len(&data, dsa_port);
+++
+++	if (f->path_in && f->path_out && (f->path_in->num || f->path_out->num)) {
+++		new = kzalloc(sizeof(*new), GFP_KERNEL);
+++		if (!new) {
+++			kfree(entry);
+++			return -ENOMEM;
+++		}
+++		new->in = *f->path_in;
+++		new->out = *f->path_out;
+++		new->l2_len = entry->acnt_l2_len;
+++
+++		spin_lock_irqsave(&ppe->foe_lock, flags);
+++		path = en75_acct_path_get(ppe, new);
+++		spin_unlock_irqrestore(&ppe->foe_lock, flags);
+++		if (path != new)
+++			kfree(new);
+++		entry->path = path;
+++		schedule_delayed_work(&ppe->acct_work, EN75_ACCT_INTERVAL);
+++	}
+++
++ 	entry->hash = ~0u;
++ 	entry->state = EN75_FLOW_PENDING;
++ 	entry->lastused = jiffies;
++@@ -880,18 +776,15 @@
++ 	 */
++ 	err = rhashtable_insert_fast(&ppe->flow_table, &entry->node,
++ 				     en75_flow_ht_params);
++-	if (err < 0) {
++-		kfree(entry);
++-		return err;
++-	}
+++	if (err < 0)
+++		goto free;
++ 
++ 	err = rhashtable_insert_fast(&ppe->tuple_table, &entry->tuple_node,
++ 				     en75_tuple_ht_params);
++ 	if (err < 0) {
++ 		rhashtable_remove_fast(&ppe->flow_table, &entry->node,
++ 				       en75_flow_ht_params);
++-		kfree(entry);
++-		return err;
+++		goto free;
++ 	}
++ 
++ 	ppe->diag[keytuple.is_v6 ? EN75_DIAG_REPL_OK6 : EN75_DIAG_REPL_OK4]++;
++@@ -899,6 +792,13 @@
++ 		ppe->diag[EN75_DIAG_REPL_PON]++;
++ 
++ 	return 0;
+++
+++free:
+++	spin_lock_irqsave(&ppe->foe_lock, flags);
+++	en75_acct_path_put(path);
+++	spin_unlock_irqrestore(&ppe->foe_lock, flags);
+++	kfree(entry);
+++	return err;
++ }
++ 
++ static int
++@@ -926,6 +826,8 @@
++ 	entry->state = EN75_FLOW_DEAD;
++ 	list_del_init(&entry->scan_node);
++ 	en75_acnt_release(ppe, entry);
+++	en75_acct_path_put(entry->path);
+++	entry->path = NULL;
++ 	spin_unlock_irqrestore(&ppe->foe_lock, flags);
++ 
++ 	kfree_rcu(entry, rcu);
++@@ -1401,7 +1303,7 @@
++ 				e.ib1 |= FIELD_PREP(EN75_FOE_IB1_STATE, EN75_FOE_STATE_BIND);
++ 				e.ib1 |= en75_ppe_timestamp(ppe);
++ 				en75_acnt_bound(ppe, entry);
++-				en75_foe_entry_set_acnt(&e, entry->acnt);
+++				en75_foe_entry_set_acnt(&e, en75_acnt_live(entry));
++ 				__en75_ppe_foe_commit(ppe, slot, &e);
++ 				entry->hash = slot;
++ 				entry->state = EN75_FLOW_COMMITTED;
++@@ -1690,17 +1592,114 @@
++ 	[EN75_DIAG_PON_FLUSHED]	  = "pon_flushed",
++ };
++ 
+++/* The one in the SoC, for the parameter below. */
+++static struct en75_ppe *en75_acct_ppe;
+++static DEFINE_MUTEX(en75_acct_mutex);
+++
+++/* Add what the engine forwarded to the devices above the ports. */
+++static void en75_acct_work(struct work_struct *work)
+++{
+++	struct en75_ppe *ppe = container_of(to_delayed_work(work),
+++					    struct en75_ppe, acct_work);
+++	struct en75_acct_path got;
+++	struct net *net = &init_net;
+++	unsigned long flags;
+++	unsigned int g;
+++	bool more;
+++
+++	for (g = 1; g < EN75_PPE_ACNT_GROUPS; g++) {
+++		spin_lock_irqsave(&ppe->foe_lock, flags);
+++		en75_acct_collect(ppe, g);
+++		spin_unlock_irqrestore(&ppe->foe_lock, flags);
+++	}
+++
+++	do {
+++		spin_lock_irqsave(&ppe->foe_lock, flags);
+++		more = en75_acct_next(ppe, &got);
+++		spin_unlock_irqrestore(&ppe->foe_lock, flags);
+++		if (!more)
+++			break;
+++
+++		local_bh_disable();
+++		rcu_read_lock();
+++		flow_path_rx(net, &got.in, got.packets, got.bytes);
+++		flow_path_tx(net, &got.out, got.out.num, got.packets, got.bytes);
+++		rcu_read_unlock();
+++		local_bh_enable();
+++	} while (1);
+++
+++	spin_lock_irqsave(&ppe->foe_lock, flags);
+++	more = !list_empty(&ppe->acct_paths);
+++	spin_unlock_irqrestore(&ppe->foe_lock, flags);
+++	if (more)
+++		schedule_delayed_work(&ppe->acct_work, EN75_ACCT_INTERVAL);
+++}
+++
+++static int en75_acct_names(char *buf, int len, const struct flow_path *path)
+++{
+++	struct net_device *dev;
+++	unsigned int i;
+++
+++	for (i = 0; i < path->num; i++) {
+++		dev = dev_get_by_index_rcu(&init_net, path->dev[i].ifindex);
+++		if (dev)
+++			len += scnprintf(buf + len, PAGE_SIZE - len, "%s\n",
+++					 dev->name);
+++	}
+++
+++	return len;
+++}
+++
+++/* The devices whose counters miss hardware traffic, or did a moment ago, one
+++ * per line (a name can come more than once).
+++ */
+++static int en75_acct_uncounted(char *buf, const struct kernel_param *kp)
+++{
+++	struct en75_acct_path *path;
+++	struct en75_ppe *ppe;
+++	unsigned long flags;
+++	int len = 0;
+++
+++	guard(mutex)(&en75_acct_mutex);
+++	ppe = en75_acct_ppe;
+++	if (!ppe)
+++		return 0;
+++
+++	spin_lock_irqsave(&ppe->foe_lock, flags);
+++	rcu_read_lock();
+++	list_for_each_entry(path, &ppe->acct_paths, node) {
+++		if (!en75_acct_incomplete(path))
+++			continue;
+++		len = en75_acct_names(buf, len, &path->in);
+++		len = en75_acct_names(buf, len, &path->out);
+++	}
+++	rcu_read_unlock();
+++	spin_unlock_irqrestore(&ppe->foe_lock, flags);
+++
+++	return len;
+++}
+++
+++static const struct kernel_param_ops en75_acct_uncounted_ops = {
+++	.get = en75_acct_uncounted,
+++};
+++module_param_cb(uncounted, &en75_acct_uncounted_ops, NULL, 0444);
+++MODULE_PARM_DESC(uncounted, "devices whose counters miss traffic that the PPE forwards (read-only)");
+++
++ static int en75_diag_show(struct seq_file *m, void *v)
++ {
++ 	struct en75_ppe *ppe = m->private;
++ 	struct en75_flow_entry *entry;
++-	unsigned int used = 0, waiting = 0;
+++	unsigned int used = 0, waiting = 0, shared, paths = 0;
+++	struct en75_acct_path *path;
++ 	unsigned long flags;
++ 	int i;
++ 
++ 	spin_lock_irqsave(&ppe->foe_lock, flags);
++ 	for (i = 1; i < EN75_PPE_ACNT_GROUPS; i++)
++ 		used += !!ppe->acnt_owner[i];
+++	shared = en75_acct_shared(ppe);
+++	list_for_each_entry(path, &ppe->acct_paths, node)
+++		paths++;
++ 	list_for_each_entry(entry, &ppe->acnt_wait, acnt_node)
++ 		waiting++;
++ 	spin_unlock_irqrestore(&ppe->foe_lock, flags);
++@@ -1709,6 +1708,7 @@
++ 		seq_printf(m, "%-16s %u\n", en75_diag_names[i], ppe->diag[i]);
++ 	seq_printf(m, "%-16s %u/%u\n", "acnt_groups", used, ppe->acnt_groups);
++ 	seq_printf(m, "%-16s %u\n", "acnt_waiting", waiting);
+++	seq_printf(m, "%-16s %u/%u\n", "acct_paths", shared, paths);
++ 	for (i = 0; i < 32; i++)
++ 		if (ppe->diag_crsn[i])
++ 			seq_printf(m, "crsn_%02x          %u\n", i,
++@@ -1723,6 +1723,8 @@
++ 
++ 	INIT_LIST_HEAD(&ppe->indr_block_list);
++ 	INIT_LIST_HEAD(&ppe->scan_wait);
+++	INIT_LIST_HEAD(&ppe->acct_paths);
+++	INIT_DELAYED_WORK(&ppe->acct_work, en75_acct_work);
++ 	INIT_DELAYED_WORK(&ppe->scan_work, en75_ppe_scan_work);
++ 	ppe->scan_next = jiffies;
++ 	ppe->acnt_groups = min(en75_ppe_acnt, EN75_PPE_ACNT_GROUPS - 1);
++@@ -1746,6 +1748,8 @@
++ 
++ 	ppe->flow_table_ready = true;
++ 	ppe->tuple_table_ready = true;
+++	scoped_guard(mutex, &en75_acct_mutex)
+++		en75_acct_ppe = ppe;
++ 
++ 	debugfs_create_file("diag", 0444, ppe->debugfs, ppe,
++ 			    &en75_diag_fops);
++@@ -1760,11 +1764,15 @@
++ 
++ void en75_ppe_offload_deinit(struct en75_ppe *ppe)
++ {
+++	struct en75_acct_path *path, *tmp;
++ 	unsigned long flags;
++ 
++ 	if (!ppe->flow_table_ready)
++ 		return;
++ 
+++	scoped_guard(mutex, &en75_acct_mutex)
+++		en75_acct_ppe = NULL;
+++
++ 	ppe->flow_table_ready = false;
++ 	ppe->tuple_table_ready = false;
++ 	flow_indr_dev_unregister(en75_setup_indr_cb, ppe, en75_setup_indr_rel);
++@@ -1772,6 +1780,7 @@
++ 	synchronize_rcu();
++ 	/* No RX hint can queue a scan any more; wait out a running one. */
++ 	cancel_delayed_work_sync(&ppe->scan_work);
+++	cancel_delayed_work_sync(&ppe->acct_work);
++ 	/* Drop the tuple index first so no RX commit can find an entry while
++ 	 * the cookie table is being torn down and the entries freed.
++ 	 */
++@@ -1780,9 +1789,13 @@
++ 	/* The entries are freed next: forget the group owners and waiters. */
++ 	spin_lock_irqsave(&ppe->foe_lock, flags);
++ 	memset(ppe->acnt_owner, 0, sizeof(ppe->acnt_owner));
+++	memset(ppe->acnt_path, 0, sizeof(ppe->acnt_path));
++ 	INIT_LIST_HEAD(&ppe->acnt_wait);
++ 	INIT_LIST_HEAD(&ppe->scan_wait);
++ 	spin_unlock_irqrestore(&ppe->foe_lock, flags);
++ 
++ 	rhashtable_free_and_destroy(&ppe->flow_table, en75_flow_free_cb, NULL);
+++	list_for_each_entry_safe(path, tmp, &ppe->acct_paths, node)
+++		kfree(path);
+++	INIT_LIST_HEAD(&ppe->acct_paths);
++ }
+diff --git a/target/linux/generic/pending-6.18/710-netfilter-flowtable-count-the-devices-above-the-port.patch b/target/linux/generic/pending-6.18/710-netfilter-flowtable-count-the-devices-above-the-port.patch
+new file mode 100644
+index 0000000..de5108e
+--- /dev/null
++++ b/target/linux/generic/pending-6.18/710-netfilter-flowtable-count-the-devices-above-the-port.patch
+@@ -0,0 +1,309 @@
++From: Ankur Pandey <ankurpandeyvns@gmail.com>
++Subject: [PATCH] netfilter: flowtable: count the devices above the port
++
++A flow that the flowtable or the hardware forwards goes from port to port.
++The PPPoE, VLAN and bridge devices on top of a port never see its packets,
++so their counters stand still while the line is busy.
++
++Each flow keeps the list of these devices, as the forward path gave it. The
++software path adds every packet to those it does not pass through: all of
++them where the packet comes in, and a bridge above the port it goes to (the
++VLAN and PPPoE devices there send the packet themselves). A driver gets the
++lists with FLOW_CLS_REPLACE and adds what the hardware forwarded with
++flow_path_rx() and flow_path_tx().
++
++Signed-off-by: Ankur Pandey <ankurpandeyvns@gmail.com>
++---
++--- a/include/net/flow_offload.h
+++++ b/include/net/flow_offload.h
++@@ -691,6 +691,8 @@
++ 	struct netlink_ext_ack *extack;
++ };
++ 
+++struct flow_path;
+++
++ struct flow_cls_offload {
++ 	struct flow_cls_common_offload common;
++ 	enum flow_cls_command command;
++@@ -699,6 +701,9 @@
++ 	struct flow_rule *rule;
++ 	struct flow_stats stats;
++ 	u32 classid;
+++	/* FLOW_CLS_REPLACE from the flowtable: the devices above the ports */
+++	const struct flow_path *path_in;
+++	const struct flow_path *path_out;
++ };
++ 
++ enum offload_act_command  {
++--- a/include/net/flow_path.h
+++++ b/include/net/flow_path.h
++@@ -0,0 +1,41 @@
+++/* SPDX-License-Identifier: GPL-2.0-only */
+++#ifndef _NET_FLOW_PATH_H
+++#define _NET_FLOW_PATH_H
+++
+++#include <linux/types.h>
+++#include <linux/netdevice.h>
+++
+++/*
+++ * The devices that stand on top of the port a flow uses: PPPoE, VLAN and
+++ * bridge devices, topmost first. A flow that the flowtable or the hardware
+++ * forwards does not pass through them, so whoever forwards it adds its frames
+++ * to their counters with flow_path_rx() and flow_path_tx().
+++ */
+++#define FLOW_PATH_DEVS	4
+++
+++struct flow_path_dev {
+++	u32	ifindex;
+++	u8	l2_len;		/* what it counts per frame besides the IP packet */
+++	u8	eth;		/* and the Ethernet header when it sends */
+++	u8	pad[2];
+++};
+++
+++struct flow_path {
+++	struct flow_path_dev	dev[FLOW_PATH_DEVS];
+++	u8	num;
+++	u8	skipped;	/* the software path sends below the first ones */
+++	u8	pppoe;		/* headers pushed so far, while it is built */
+++	u8	vlans;
+++	u8	cut;		/* there were more than FLOW_PATH_DEVS */
+++	u8	pad[3];
+++};
+++
+++void flow_path_push(struct flow_path *path, enum net_device_path_type type,
+++		    const struct net_device *dev, bool skipped);
+++/* @bytes: whole IP packets. Under rcu_read_lock() with softirqs off. */
+++void flow_path_rx(struct net *net, const struct flow_path *path,
+++		  u64 packets, u64 bytes);
+++void flow_path_tx(struct net *net, const struct flow_path *path,
+++		  unsigned int num, u64 packets, u64 bytes);
+++
+++#endif
++--- a/include/net/netfilter/nf_flow_table.h
+++++ b/include/net/netfilter/nf_flow_table.h
++@@ -9,6 +9,7 @@
++ #include <linux/netfilter.h>
++ #include <linux/netfilter/nf_conntrack_tuple_common.h>
++ #include <net/flow_offload.h>
+++#include <net/flow_path.h>
++ #include <net/dst.h>
++ #include <linux/if_pppox.h>
++ #include <linux/ppp_defs.h>
++@@ -189,6 +190,8 @@
++ 	u16					type;
++ 	u32					timeout;
++ 	u32					priority;
+++	/* what stands above the port it leaves through, per direction */
+++	struct flow_path			path[FLOW_OFFLOAD_DIR_MAX];
++ 	struct rcu_head				rcu_head;
++ };
++ 
++@@ -222,6 +225,7 @@
++ 			u8			bridge_path:1,
++ 						bridge_vlan:1,
++ 						port_vlans:2;
+++			struct flow_path	path;
++ 		} out;
++ 		enum flow_offload_xmit_type	xmit_type;
++ 	} tuple[FLOW_OFFLOAD_DIR_MAX];
++--- a/net/core/flow_offload.c
+++++ b/net/core/flow_offload.c
++@@ -3,6 +3,12 @@
++ #include <linux/slab.h>
++ #include <net/act_api.h>
++ #include <net/flow_offload.h>
+++#include <net/flow_path.h>
+++#include <linux/export.h>
+++#include <linux/if_arp.h>
+++#include <linux/if_ether.h>
+++#include <linux/if_pppox.h>
+++#include <linux/if_vlan.h>
++ #include <linux/rtnetlink.h>
++ #include <linux/mutex.h>
++ #include <linux/rhashtable.h>
++@@ -636,3 +642,85 @@
++ 	return !list_empty(&flow_block_indr_dev_list);
++ }
++ EXPORT_SYMBOL(flow_indr_dev_exists);
+++
+++/*
+++ * Counters of the PPPoE, VLAN and bridge devices for the frames of a flow
+++ * that did not pass through them (flowtable, hardware offload).
+++ */
+++/* The next device of a flow's way down to its port. */
+++void flow_path_push(struct flow_path *path, enum net_device_path_type type,
+++		    const struct net_device *dev, bool skipped)
+++{
+++	struct flow_path_dev *d;
+++
+++	if (path->num == FLOW_PATH_DEVS) {
+++		path->cut = 1;
+++		return;
+++	}
+++
+++	d = &path->dev[path->num++];
+++	d->ifindex = dev->ifindex;
+++	d->eth = dev->type == ARPHRD_ETHER;
+++	/* A bridge keeps the tag of a VLAN beside the frame. */
+++	d->l2_len = path->pppoe * PPPOE_SES_HLEN +
+++		    (type == DEV_PATH_VLAN ? path->vlans * VLAN_HLEN : 0);
+++	path->skipped += skipped;
+++
+++	if (type == DEV_PATH_PPPOE)
+++		path->pppoe++;
+++	else if (type == DEV_PATH_VLAN)
+++		path->vlans++;
+++}
+++EXPORT_SYMBOL_GPL(flow_path_push);
+++
+++static void flow_path_dev_add(struct net *net, u32 ifindex, bool tx,
+++			      u64 packets, u64 bytes)
+++{
+++	struct net_device *dev = dev_get_by_index_rcu(net, ifindex);
+++
+++	if (!dev)
+++		return;
+++
+++	if (is_vlan_dev(dev)) {
+++		struct vlan_pcpu_stats *s;
+++
+++		s = this_cpu_ptr(vlan_dev_priv(dev)->vlan_pcpu_stats);
+++		u64_stats_update_begin(&s->syncp);
+++		u64_stats_add(tx ? &s->tx_packets : &s->rx_packets, packets);
+++		u64_stats_add(tx ? &s->tx_bytes : &s->rx_bytes, bytes);
+++		u64_stats_update_end(&s->syncp);
+++	} else if (dev->pcpu_stat_type == NETDEV_PCPU_STAT_TSTATS) {
+++		struct pcpu_sw_netstats *s = this_cpu_ptr(dev->tstats);
+++
+++		u64_stats_update_begin(&s->syncp);
+++		u64_stats_add(tx ? &s->tx_packets : &s->rx_packets, packets);
+++		u64_stats_add(tx ? &s->tx_bytes : &s->rx_bytes, bytes);
+++		u64_stats_update_end(&s->syncp);
+++	}
+++}
+++
+++/* Frames that came in through @path. */
+++void flow_path_rx(struct net *net, const struct flow_path *path,
+++		  u64 packets, u64 bytes)
+++{
+++	unsigned int i;
+++
+++	for (i = 0; i < path->num; i++)
+++		flow_path_dev_add(net, path->dev[i].ifindex, false, packets,
+++				  bytes + packets * path->dev[i].l2_len);
+++}
+++EXPORT_SYMBOL_GPL(flow_path_rx);
+++
+++/* Frames that went out through the first @num devices of @path. */
+++void flow_path_tx(struct net *net, const struct flow_path *path,
+++		  unsigned int num, u64 packets, u64 bytes)
+++{
+++	unsigned int i, l2;
+++
+++	for (i = 0; i < num && i < path->num; i++) {
+++		l2 = path->dev[i].l2_len + (path->dev[i].eth ? ETH_HLEN : 0);
+++		flow_path_dev_add(net, path->dev[i].ifindex, true, packets,
+++				  bytes + packets * l2);
+++	}
+++}
+++EXPORT_SYMBOL_GPL(flow_path_tx);
++--- a/net/netfilter/nf_flow_table_core.c
+++++ b/net/netfilter/nf_flow_table_core.c
++@@ -144,6 +144,7 @@
++ 		break;
++ 	}
++ 	flow_tuple->xmit_type = route->tuple[dir].xmit_type;
+++	flow->path[dir] = route->tuple[dir].out.path;
++ 
++ 	return 0;
++ }
++--- a/net/netfilter/nf_flow_table_ip.c
+++++ b/net/netfilter/nf_flow_table_ip.c
++@@ -376,6 +376,19 @@
++ 	return flow_offload_lookup(flow_table, &tuple);
++ }
++ 
+++/* The PPPoE, VLAN and bridge devices that this packet does not pass through:
+++ * all of them where it came in, and the bridge above the port it goes to.
+++ */
+++static void nf_flow_path_count(struct net *net, struct flow_offload *flow,
+++			       enum flow_offload_tuple_dir dir,
+++			       const struct sk_buff *skb)
+++{
+++	const struct flow_path *out = &flow->path[dir];
+++
+++	flow_path_rx(net, &flow->path[!dir], 1, skb->len);
+++	flow_path_tx(net, out, out->skipped, 1, skb->len);
+++}
+++
++ static int nf_flow_offload_forward(struct nf_flowtable_ctx *ctx,
++ 				   struct nf_flowtable *flow_table,
++ 				   struct flow_offload_tuple_rhash *tuplehash,
++@@ -427,6 +440,8 @@
++ 	if (flow_table->flags & NF_FLOWTABLE_COUNTER)
++ 		nf_ct_acct_update(flow->ct, tuplehash->tuple.dir, skb->len);
++ 
+++	nf_flow_path_count(dev_net(skb->dev), flow, dir, skb);
+++
++ 	return 1;
++ }
++ 
++@@ -719,6 +734,8 @@
++ 	if (flow_table->flags & NF_FLOWTABLE_COUNTER)
++ 		nf_ct_acct_update(flow->ct, tuplehash->tuple.dir, skb->len);
++ 
+++	nf_flow_path_count(dev_net(skb->dev), flow, dir, skb);
+++
++ 	return 1;
++ }
++ 
++--- a/net/netfilter/nf_flow_table_offload.c
+++++ b/net/netfilter/nf_flow_table_offload.c
++@@ -928,8 +928,11 @@
++ 
++ 	nf_flow_offload_init(&cls_flow, proto, priority, cmd,
++ 			     &flow->tuplehash[dir].tuple, &extack);
++-	if (cmd == FLOW_CLS_REPLACE)
+++	if (cmd == FLOW_CLS_REPLACE) {
++ 		cls_flow.rule = flow_rule->rule;
+++		cls_flow.path_in = &flow->path[!dir];
+++		cls_flow.path_out = &flow->path[dir];
+++	}
++ 
++ 	down_read(&flowtable->flow_block_lock);
++ 	list_for_each_entry(block_cb, block_cb_list, list) {
++--- a/net/netfilter/nf_flow_table_path.c
+++++ b/net/netfilter/nf_flow_table_path.c
++@@ -96,6 +96,7 @@
++ 	   bridge_vlan:1,
++ 	   port_vlans:2;
++ 	enum flow_offload_xmit_type xmit_type;
+++	struct flow_path path;
++ };
++ 
++ static int nft_dev_path_info(const struct net_device_path_stack *stack,
++@@ -133,6 +134,7 @@
++ 
++ 			if (!info->outdev)
++ 				info->outdev = path->dev;
+++			flow_path_push(&info->path, path->type, path->dev, false);
++ 			info->encap[info->num_encaps].id = path->encap.id;
++ 			info->encap[info->num_encaps].proto = path->encap.proto;
++ 			info->num_encaps++;
++@@ -169,6 +171,8 @@
++ 			case DEV_PATH_BR_VLAN_KEEP:
++ 				break;
++ 			}
+++			flow_path_push(&info->path, path->type, path->dev,
+++				       !info->outdev);
++ 			info->bridge_path = 1;
++ 			info->port_vlans = 0;
++ 			n = info->num_encaps;
++@@ -232,6 +236,7 @@
++ 
++ 	if (info.outdev)
++ 		route->tuple[dir].out.ifindex = info.outdev->ifindex;
+++	route->tuple[dir].out.path = info.path;
++ 
++ 	route->tuple[!dir].in.ifindex = info.indev->ifindex;
++ 	for (i = 0; i < info.num_encaps; i++) {
+-- 
+2.56.1
+
