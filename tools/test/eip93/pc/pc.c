@@ -62,6 +62,8 @@ static void fill(u8 *p, size_t n) { while (n--) *p++ = rnd(256); }
 static u8 ram[PAGES * PAGE_SIZE] __aligned(PAGE_SIZE);
 static struct { size_t size; int pages; bool kept; } block[PAGES];
 static bool used[PAGES];
+/* what the driver did, for costs() */
+static struct { u64 copied, flushed, taken, maps, reads, writes, irqs, locks, numbers; } did;
 static int blocks, no_pages;	/* bounce buffers can't be had: 1 none, 2 only the first */
 
 static bool in_ram(const void *p) { return (const u8 *)p >= ram && (const u8 *)p < ram + sizeof(ram); }
@@ -103,6 +105,7 @@ static void *get_pages(size_t size, bool kept, int at)
 		block[first].pages = n;
 		block[first].kept = kept;
 		blocks += !kept;
+		did.taken += !kept;
 		next = first + n;
 		memset(ram + first * PAGE_SIZE + size, TAIL, n * PAGE_SIZE - size);
 		return ram + first * PAGE_SIZE;
@@ -162,8 +165,9 @@ void free_pages(unsigned long p, int order)
 
 /* ---- what the engine may touch ---- */
 
-static struct { dma_addr_t a; size_t len; bool live, kept; } map[70000];
-static int maps, map_top;
+/* seen: what was in memory when the driver last gave it to the engine */
+static struct { dma_addr_t a; size_t len; bool live, kept; u8 seen[256]; } map[70000];
+static int maps, tfm_maps, map_top;
 
 static dma_addr_t add_map(dma_addr_t a, size_t len, bool kept)
 {
@@ -174,7 +178,11 @@ static dma_addr_t add_map(dma_addr_t a, size_t len, bool kept)
 	if (i == map_top)
 		map_top++;
 	map[i].a = a; map[i].len = len; map[i].live = true; map[i].kept = kept;
+	if (len <= sizeof(map[i].seen))
+		memcpy(map[i].seen, ram + a, len);
 	maps += !kept;
+	did.maps += !kept;
+	did.flushed += kept ? 0 : len;
 	return a;
 }
 static void del_map(dma_addr_t a, size_t len)
@@ -193,6 +201,29 @@ dma_addr_t dma_map_single(struct device *d, void *p, size_t len, enum dma_data_d
 { (void)d; (void)dir; return add_map(phys(p), len, false); }
 void dma_unmap_single(struct device *d, dma_addr_t a, size_t len, enum dma_data_direction dir)
 { (void)d; (void)dir; del_map(a, len); }
+void dma_sync_single_for_device(struct device *d, dma_addr_t a, size_t len, enum dma_data_direction dir)
+{
+	int i;
+
+	(void)d; (void)dir;
+	for (i = 0; i < map_top; i++)
+		if (map[i].live && map[i].a == a && map[i].len == len) {
+			memcpy(map[i].seen, ram + a, min(len, sizeof(map[i].seen)));
+			return;
+		}
+	wrong("synced what is not mapped: 0x%x, %zu bytes", a, len);
+}
+/* keys: changed by the driver, and the engine still sees the old ones in memory? */
+static void fresh(dma_addr_t a, size_t len)
+{
+	int i;
+
+	for (i = 0; i < map_top; i++)
+		if (map[i].live && !map[i].kept && a >= map[i].a && a + len <= map[i].a + map[i].len &&
+		    map[i].len <= sizeof(map[i].seen) && !memcmp(map[i].seen + (a - map[i].a), ram + a, len))
+			return;
+	wrong("a security association changed and was not written back");
+}
 int dma_mapping_error(struct device *d, dma_addr_t a) { (void)d; (void)a; return 0; }
 void *dmam_alloc_coherent(struct device *d, size_t size, dma_addr_t *a, gfp_t gfp)
 { void *p = devm_kzalloc(d, size, gfp); *a = add_map(phys(p), size, true); return p; }
@@ -248,6 +279,7 @@ size_t sg_pcopy(struct scatterlist *sg, void *buf, size_t len, size_t skip, bool
 		else
 			memcpy((u8 *)buf + done, (u8 *)sg->addr + skip, n);
 		done += n;
+		did.copied += n;
 		skip = 0;
 	}
 	return done;
@@ -282,6 +314,9 @@ static struct {
 	void *irq_data;
 	bool at_once;		/* works while the driver is still in writel() */
 	bool busy;
+	int fail;		/* this many descriptors from now one fails */
+	/* what it stores as digest: the right one, nothing, the inner hash */
+	enum { DIGEST_RIGHT, DIGEST_NONE, DIGEST_INNER } digest;
 } eng;
 static u8 regs[0x1000] __aligned(16);
 
@@ -416,10 +451,11 @@ static u32 engine_work(const struct eip93_descriptor *c)
 	u32 cmd0 = sa->sa_cmd0_word, cmd1 = sa->sa_cmd1_word;
 	u32 len = FIELD_GET(EIP93_PE_LENGTH_LENGTH, c->pe_length_word), op = cmd0 & EIP93_SA_CMD_OPCODE, auth;
 	struct sa_state *state = (void *)engine_ptr(c->state_addr, sizeof(*state), "reads"), st = *state;
-	u8 *src, *dst, *in, *out, digest[32];
-	struct hash h;
+	u8 *src, *dst, *in, *out;
+	struct hash h, inner;
 	u32 err = 0;
 
+	fresh(c->sa_addr, sizeof(*sa));
 	if (!len)
 		return EIP93_PE_CTRL_PE_EXT_ERR |
 		       FIELD_PREP(EIP93_PE_CTRL_PE_EXT_ERR_CODE, EIP93_PE_CTRL_PE_EXT_ERR_ZERO_LENGTH);
@@ -453,10 +489,17 @@ static u32 engine_work(const struct eip93_descriptor *c)
 		do_cipher(sa, (u8 *)st.state_iv, in + skip, out + skip, len - skip);
 		hash_start(&h, cmd0, sa->sa_i_digest);
 		hash_data(&h, dec ? in : out, len, 64, true);
+		inner = h;
 		hash_outer(&h, cmd0, sa->sa_o_digest);
-		hash_bytes(&h, digest);
-		if (dec && memcmp(engine_ptr(c->src_addr + len, auth, "reads"), digest, auth))
-			err = EIP93_PE_CTRL_PE_AUTH_ERR;
+		/*
+		 * The engine does not compare the tag, the driver has to (seen
+		 * on the EN7528, 2027-01-02). Until then this place did it, so
+		 * the test could not see that the driver did not.
+		 */
+		if ((cmd0 & EIP93_SA_CMD_SAVE_HASH) && eng.digest == DIGEST_RIGHT)
+			memcpy(st.state_i_digest, h.h, 32);
+		if ((cmd0 & EIP93_SA_CMD_SAVE_HASH) && eng.digest == DIGEST_INNER)
+			memcpy(st.state_i_digest, inner.h, 32);
 		memcpy(dst, out, len);
 		if (tag)
 			memcpy(dst + len, h.h, auth);
@@ -468,16 +511,38 @@ static u32 engine_work(const struct eip93_descriptor *c)
 		*state = st;
 	free(in);
 	free(out);
+	if (eng.fail && !--eng.fail)
+		err = EIP93_PE_CTRL_PE_EXT_ERR;	/* bus error */
 	return err;
 }
 
 static struct tasklet_struct *tasklet(void) { return &((struct eip93_device *)eng.irq_data)->ring->done_task; }
-static void engine_run(void)
+static int locks;
+/* not while a lock is held: these locks keep softirqs away */
+static void run_tasklet(void)
+{
+	static bool running;
+
+	if (!eng.irq_data || locks || running)
+		return;
+	running = true;
+	while (tasklet()->scheduled) {
+		tasklet()->scheduled = false;
+		tasklet()->fn(tasklet()->data);
+	}
+	running = false;
+}
+/* more results than the driver wants to wait for; there is no timer here that helps */
+static bool irq_due(void)
+{
+	return eng.irq_on && eng.results > FIELD_GET(EIPR93_PE_RDR_THRESH, *(u32 *)(regs + EIP93_REG_PE_RING_THRESH));
+}
+static void engine_jobs(u32 most)
 {
 	if (eng.busy)
 		return;
 	eng.busy = true;
-	while (eng.waiting) {
+	while (eng.waiting && most--) {
 		struct eip93_descriptor *c = (void *)(ram + eng.cdr), *r = (void *)(ram + eng.rdr);
 		struct eip93_descriptor d;
 		u32 err;
@@ -492,26 +557,27 @@ static void engine_run(void)
 		eng.next = (eng.next + 1) % eng.size;
 		eng.waiting--;
 		eng.results++;
-	}
-	eng.busy = false;
-	if (eng.results && eng.irq_on) {
-		eng.irq(1, eng.irq_data);
-		if (tasklet()->scheduled) {
-			tasklet()->scheduled = false;
-			tasklet()->fn(tasklet()->data);
+		if (irq_due()) {
+			eng.irq(1, eng.irq_data);
+			did.irqs++;
+			run_tasklet();
 		}
 	}
+	eng.busy = false;
 }
+static void engine_run(void) { engine_jobs(~0U); }
+static void engine_step(void) { engine_jobs(1); }
 
 u32 readl(const void *reg)
 {
 	u32 r = (const u8 *)reg - regs;
 
+	did.reads++;
 	switch (r) {
 	case EIP93_REG_PE_OPTION_1:	return 0x000fe007;	/* as read on EN7528 */
 	case EIP93_REG_PE_REVISION:	return 0x0301a25d;
 	case EIP93_REG_PE_RD_COUNT:	return eng.results;
-	case EIP93_REG_INT_MASK_STAT:	return eng.results && eng.irq_on ? EIP93_INT_RDR_THRESH : 0;
+	case EIP93_REG_INT_MASK_STAT:	return irq_due() ? EIP93_INT_RDR_THRESH : 0;
 	}
 	return *(const u32 *)reg;
 }
@@ -519,6 +585,7 @@ void writel(u32 v, void *reg)
 {
 	u32 r = (u8 *)reg - regs;
 
+	did.writes++;
 	switch (r) {
 	case EIP93_REG_PE_CDR_BASE:	eng.cdr = v; break;
 	case EIP93_REG_PE_RDR_BASE:	eng.rdr = v; break;
@@ -539,12 +606,14 @@ int devm_request_threaded_irq(struct device *d, int irq, irq_handler_t fn, irq_h
 			      unsigned long f, const char *n, void *data)
 { (void)d; (void)irq; (void)th; (void)f; (void)n; eng.irq = fn; eng.irq_data = data; return 0; }
 
-static int locks;
-void lock(spinlock_t *l) { if (l->held) wrong("a lock is taken twice"); l->held = 1; locks++; }
-void unlock(spinlock_t *l) { l->held = 0; locks--; }
+static bool no_sleep;
+void lock(spinlock_t *l) { if (l->held) wrong("a lock is taken twice"); l->held = 1; locks++; did.locks++; }
+void unlock(spinlock_t *l) { l->held = 0; locks--; run_tasklet(); }
 void usleep_range(unsigned long lo, unsigned long hi)
 {
 	(void)lo; (void)hi;
+	if (no_sleep)
+		wrong("slept in a request that must not");
 	if (locks)
 		wrong("slept with a lock");
 	engine_run();
@@ -552,6 +621,7 @@ void usleep_range(unsigned long lo, unsigned long hi)
 int idr_alloc(struct idr *idr, void *p, int start, int end, gfp_t gfp)
 {
 	(void)gfp;
+	did.numbers++;
 	for (; start < end; start++)
 		if (!idr->slot[start]) {
 			idr->slot[start] = p;
@@ -588,22 +658,31 @@ int crypto_register_aead(struct aead_alg *a)
 }
 
 static struct ahash_alg soft_cmac;
+static bool cmac_made;
+struct crypto_shash *crypto_alloc_shash(const char *n, u32 t, u32 m)
+{ (void)t; (void)m; cmac_made |= !strcmp(n, "cmac(aes)"); return NULL; }
 static void *alloc_tfm(struct crypto_alg *a)
 {
 	struct crypto_tfm *t = kzalloc(sizeof(*t) + a->cra_ctxsize, GFP_KERNEL);
+	int before = maps;
 
 	t->__crt_alg = a;
 	if (a->hash)
 		t->statesize = container_of(a, struct ahash_alg, halg.base)->halg.statesize;
 	/* the crypto API gives a hash its fallback */
+	if (!strcmp(a->cra_driver_name, "cmac(aes-eip93)") && !cmac_made)
+		wrong("cmac: no software behind it: -EINVAL");
 	if (!strcmp(a->cra_driver_name, "cmac(aes-eip93)"))
 		t->fb = alloc_tfm(&soft_cmac.halg.base);
 	if ((a->cra_init && a->cra_init(t)) || (a->init && a->init(t)))
 		wrong("%s: no transform", a->cra_driver_name);
+	t->maps = maps - before;
+	tfm_maps += t->maps;
 	return t;
 }
 void free_tfm(struct crypto_tfm *t)
 {
+	tfm_maps -= t->maps;
 	if (t->__crt_alg->cra_exit)
 		t->__crt_alg->cra_exit(t);
 	if (t->__crt_alg->exit)
@@ -969,9 +1048,9 @@ static void same(const u8 *a, const u8 *b, size_t n, const char *fmt, const char
 }
 static void nothing_left(void)
 {
-	if (maps)
-		wrong("%d mappings for the engine are left", maps);
-	maps = 0;
+	if (maps != tfm_maps)
+		wrong("%d mappings for the engine are left", maps - tfm_maps);
+	maps = tfm_maps;
 }
 
 static void hash_one(const char *name, size_t n, int how)
@@ -1160,6 +1239,86 @@ static int aead_one(struct aead_alg *a, size_t n, int parts, bool in_place, bool
 	return err;
 }
 
+/*
+ * Changed messages, in the header, the IV, the data, the tag or the length,
+ * among good ones, in the ring at once. Every changed one must be refused,
+ * every good one taken.
+ * @broken: an engine whose digest is of no use: then nothing may be taken.
+ */
+enum change { GOOD, HEADER, IV, DATA, TAG, TAG_LAST, NO_TAG, CUT, CHANGES };
+struct msg { struct aead_request *r; struct scatterlist *src, *dst; u8 *iv, *clear; enum change f; int ended, err; size_t n; };
+static void msg_done(void *data, int err) { struct msg *m = data; m->ended++; m->err = err; }
+static void changed(struct aead_alg *a, int auth, int ekey, bool in_place, int parts, bool quiet, bool broken)
+{
+	static const char *what[] = { "a good message", "a changed header", "a changed IV", "changed data", "a changed tag",
+		"a changed last bit of the tag", "a tag of zeros", "a message cut by a block" };
+	const char *name = a->base.cra_name;
+	struct crypto_aead *t = alloc_tfm(&a->base);
+	struct msg m[2 * CHANGES];
+	u8 key[2 + 32 + 40] = { 32, ekey };
+	int i, al = 24, ivs = min_t(int, a->ivsize, 16);
+	unsigned int l;
+
+	fill(key + 2, 72);
+	if (crypto_aead_setauthsize(t, auth) || a->setkey(t, key, 2 + 32 + ekey))
+		wrong("%s: setkey", name);
+	for (i = 0; i < 2 * CHANGES; i++) {
+		size_t n = 32 * (1 + rnd(i % 3 ? 46 : 2)), total = al + n + auth;
+		u8 *sealed = malloc(total), mac[32];
+
+		m[i] = (struct msg){ .r = aead_request_alloc(t, 0), .iv = kzalloc(16, 0), .clear = malloc(total), .n = n,
+				     .f = i % 2 ? i / 2 : GOOD };
+		fill(m[i].iv, ivs);
+		fill(m[i].clear, total);
+		memcpy(sealed, m[i].clear, al);
+		/* IPsec: the IV is part of what is hashed, before the data */
+		memcpy(sealed + al - ivs, m[i].iv, ivs);
+		openssl_crypt(strchr(name, ','), key + 34, ekey, m[i].iv, m[i].clear + al, sealed + al, n, true);
+		HMAC(md_of(name), key + 2, 32, sealed, al + n, mac, &l);
+		memcpy(sealed + al + n, mac, auth);
+		switch (m[i].f) {
+		case HEADER: sealed[rnd(al - ivs)] ^= 1 << rnd(8); break;
+		case IV: sealed[al - 1 - rnd(ivs)] ^= 1 << rnd(8); break;
+		case DATA: sealed[al + rnd(n)] ^= 1 << rnd(8); break;
+		case TAG: sealed[al + n + rnd(auth)] ^= 1 << rnd(8); break;
+		case TAG_LAST: sealed[total - 1] ^= 1; break;
+		case NO_TAG: memset(sealed + al + n, 0, auth); break;
+		case CUT: memmove(sealed + al + n - 16, sealed + al + n, auth); total -= 16; break;
+		default: break;
+		}
+		m[i].src = make_sg(sealed, total, parts, 1);
+		m[i].dst = in_place ? m[i].src : make_sg(NULL, total - auth, 1, 1);
+		aead_request_set_callback(m[i].r, quiet ? CRYPTO_TFM_REQ_DMA_QUIET : 0, msg_done, &m[i]);
+		aead_request_set_crypt(m[i].r, m[i].src, m[i].dst, total - al, m[i].iv);
+		aead_request_set_ad(m[i].r, al);
+		free(sealed);
+		l = a->decrypt(m[i].r);
+		if ((int)l != -EINPROGRESS)
+			wrong("%s: %s: error %d", name, what[m[i].f], (int)l);
+	}
+	engine_run();
+	for (i = 0; i < 2 * CHANGES; i++) {
+		int want = m[i].f || broken ? -EBADMSG : 0;
+		u8 *got = malloc(m[i].n + al);
+
+		if (m[i].ended != 1)
+			wrong("%s: %s ended %d times", name, what[m[i].f], m[i].ended);
+		else if (m[i].err != want)
+			wrong("%s, tag of %d bytes: %s: error %d, want %d", name, auth, what[m[i].f], m[i].err, want);
+		if (!m[i].err) {
+			sg_pcopy(m[i].dst, got, m[i].n, al, false);
+			same(got, m[i].clear + al, m[i].n, "%s, %zu bytes opened", name, m[i].n);
+		}
+		free(got);
+		if (m[i].dst != m[i].src)
+			free_sg(m[i].dst);
+		free_sg(m[i].src);
+		kfree(m[i].iv); kfree(m[i].r); free(m[i].clear);
+	}
+	nothing_left();
+	crypto_free_aead(t);
+}
+
 /* AES-GCM. spoil: a bit of the sealed message is wrong. Returns how the processor was used. */
 static int gcm_one(size_t n, int al, int auth, int parts, int what, bool in_place, bool spoil, u32 flags)
 {
@@ -1269,7 +1428,7 @@ static void one_done(void *data, int err)
 	if (err)
 		wrong("error %d", err);
 }
-static void many(int n)
+static void many(int n, int parts, u32 flags)
 {
 	struct crypto_skcipher *t = crypto_alloc_skcipher("cbc(aes-eip93)", 0, 0);
 	struct one *o = kzalloc(n * sizeof(*o), 0);
@@ -1281,17 +1440,20 @@ static void many(int n)
 	fill(pt, 1024);
 	crypto_skcipher_setkey(t, key, 16);
 	for (i = 0; i < n; i++) {
-		sg[i] = make_sg(pt, 1024, 1, 2);
+		sg[i] = make_sg(pt, 1024, parts, 2);
 		fill(o[i].iv, 16);
 		o[i].r = skcipher_request_alloc(t, 0);
-		skcipher_request_set_callback(o[i].r, CRYPTO_TFM_REQ_MAY_SLEEP, one_done, &o[i]);
+		skcipher_request_set_callback(o[i].r, flags, one_done, &o[i]);
 		openssl_crypt("cbc(aes)", key, 16, o[i].iv, pt, ct, 1024, true);
 		skcipher_request_set_crypt(o[i].r, sg[i], sg[i], 1024, o[i].iv);
+		no_sleep = !flags;
 		err = crypto_skcipher_encrypt(o[i].r);
+		no_sleep = false;
 		if (err != -EINPROGRESS) {
+			if (err)
+				wrong("request %d: error %d", i, err);
 			refused++;
 			o[i].ended++;
-			memcpy(sg[i]->addr, ct, 1024);
 		}
 	}
 	engine_run();
@@ -1302,7 +1464,7 @@ static void many(int n)
 		kfree(o[i].r);
 		free_sg(sg[i]);
 	}
-	if (refused > n - EIP93_RING_NUM / 2)
+	if (refused > n - EIP93_RING_NUM / 2 / parts)
 		wrong("%d of %d requests refused", refused, n);
 	nothing_left();
 	kfree(o);
@@ -1311,6 +1473,158 @@ static void many(int n)
 }
 
 /* the caller frees its request as soon as it has the result */
+/* packets of a VPN: the network's code must not sleep. What does not fit the
+   ring is refused at once, before anything of it is queued */
+struct packet { struct aead_request *r; struct scatterlist *sg; u8 iv[16]; bool sent; int ended; };
+static void packet_done(void *data, int err)
+{
+	struct packet *p = data;
+
+	p->ended++;
+	if (err)
+		wrong("packet: error %d", err);
+}
+static void packets(struct aead_alg *a, int n, bool fast)
+{
+	struct crypto_aead *t = alloc_tfm(&a->base);
+	struct packet *p = kzalloc(n * sizeof(*p), 0);
+	u8 key[2 + 32 + 16] = { 32, 16 }, clear[16 + 1408 + 16];
+	int i, err, sent = 0;
+
+	fill(key + 2, 48);
+	fill(clear, sizeof(clear));
+	a->setauthsize(t, 16);
+	if (a->setkey(t, key, sizeof(key)))
+		wrong("setkey");
+	no_sleep = true;
+	for (i = 0; i < n; i++) {
+		p[i].sg = make_sg(clear, sizeof(clear), 1 + i % 3, 1);
+		fill(p[i].iv, 16);
+		p[i].r = aead_request_alloc(t, 0);
+		aead_request_set_callback(p[i].r, 0, packet_done, &p[i]);
+		p[i].r->src = p[i].r->dst = p[i].sg;
+		p[i].r->assoclen = 16; p[i].r->cryptlen = 1408; p[i].r->iv = p[i].iv;
+		err = a->encrypt(p[i].r);
+		p[i].sent = err == -EINPROGRESS;
+		sent += p[i].sent;
+		if (!p[i].sent && err != -ENOSPC)
+			wrong("packet %d: error %d", i, err);
+		if (fast && i % 100 == 99)
+			engine_run();
+	}
+	no_sleep = false;
+	engine_run();
+	engine_run();
+	for (i = 0; i < n; i++) {
+		if (p[i].ended != p[i].sent)
+			wrong("packet %d of %d ended %d times", i, n, p[i].ended);
+		kfree(p[i].r);
+		free_sg(p[i].sg);
+	}
+	if (fast ? sent != n : sent < EIP93_RING_NUM / 8 || sent >= EIP93_RING_NUM)
+		wrong("%d of %d packets were taken", sent, n);
+	nothing_left();
+	kfree(p);
+	crypto_free_aead(t);
+}
+
+/*
+ * A packet as IPsec has it, in the middle of a page with other things before
+ * and behind it: sealed or opened in place, @quiet or not. Returns what was
+ * copied for it.
+ */
+static u64 vpn_one(struct aead_alg *a, size_t n, int off, int auth, bool back, bool quiet, bool spoil)
+{
+	struct crypto_aead *t = alloc_tfm(&a->base);
+	int al = back ? 24 : 8, err;
+	size_t total = al + n + auth, i;
+	u8 key[2 + 32 + 32] = { 32, 32 }, *iv = kzalloc(16, 0), first[16], mac[32], *page = kzalloc(PAGE_SIZE, 0), before[PAGE_SIZE];
+	u8 *clear = malloc(total), *sealed = malloc(total);
+	struct aead_request *r = aead_request_alloc(t, 0);
+	struct scatterlist sg;
+	DECLARE_CRYPTO_WAIT(w);
+	unsigned int l;
+	u64 copied;
+
+	fill(key + 2, 64); fill(first, 16); fill(clear, total); fill(page, PAGE_SIZE);
+	memcpy(sealed, clear, al);
+	openssl_crypt("cbc(aes)", key + 34, 32, first, clear + al, sealed + al, n, true);
+	HMAC(md_of(a->base.cra_name), key + 2, 32, sealed, al + n, mac, &l);
+	memcpy(sealed + al + n, mac, auth);
+	if (spoil)
+		sealed[rnd(total)] ^= 1;
+	memcpy(page + off, back ? sealed : clear, total);
+	memcpy(before, page, PAGE_SIZE);
+	a->setkey(t, key, sizeof(key));
+	crypto_aead_setauthsize(t, auth);
+	sg_init_one(&sg, page + off, total);
+	aead_request_set_callback(r, quiet ? CRYPTO_TFM_REQ_DMA_QUIET : 0, crypto_req_done, &w);
+	memcpy(iv, first, 16);
+	aead_request_set_crypt(r, &sg, &sg, back ? n + auth : n, iv);
+	aead_request_set_ad(r, al);
+	copied = did.copied;
+	no_sleep = true;
+	err = crypto_wait_req(back ? a->decrypt(r) : a->encrypt(r), &w);
+	no_sleep = false;
+	copied = did.copied - copied;
+	if (err != (spoil ? -EBADMSG : 0))
+		wrong("%s: a packet of %zu bytes: error %d", a->base.cra_name, n, err);
+	if (!spoil)
+		same(page + off, back ? clear : sealed, back ? al + n : total, back ? "%s, %zu bytes opened" : "%s, %zu bytes sealed",
+		     a->base.cra_name, n);
+	for (i = 0; i < PAGE_SIZE; i++)
+		if ((i < (size_t)off || i >= off + total) && page[i] != before[i]) {
+			wrong("byte %zd beside the packet was changed", (ssize_t)i - off);
+			break;
+		}
+	nothing_left();
+	kfree(page); kfree(iv); kfree(r);
+	crypto_free_aead(t);
+	free(clear); free(sealed);
+	return copied;
+}
+
+/* what one packet of 1,400 bytes costs the processor, with @deep of them in the ring all the time */
+static void costs(struct aead_alg *a, int deep, int rounds)
+{
+	struct crypto_aead *t = alloc_tfm(&a->base);
+	struct packet *p = kzalloc(deep * sizeof(*p), 0);
+	struct scatterlist *sg = kzalloc(deep * sizeof(*sg), 0);
+	u8 key[2 + 32 + 16] = { 32, 16 }, *buf = kzalloc(deep * PAGE_SIZE, 0);
+	int i, n = deep * rounds;
+
+	a->setkey(t, key, sizeof(key));
+	crypto_aead_setauthsize(t, 16);
+	for (i = 0; i < deep; i++) {
+		sg_init_one(&sg[i], buf + i * PAGE_SIZE + 60, 8 + 1424 + 16);
+		p[i].r = aead_request_alloc(t, 0);
+		aead_request_set_callback(p[i].r, CRYPTO_TFM_REQ_DMA_QUIET, packet_done, &p[i]);
+		aead_request_set_crypt(p[i].r, &sg[i], &sg[i], 1424, p[i].iv);
+		aead_request_set_ad(p[i].r, 8);
+	}
+	memset(&did, 0, sizeof(did));
+	for (i = 0; i < n; i++) {
+		if (a->encrypt(p[i % deep].r) != -EINPROGRESS)
+			wrong("packet %d was not taken", i);
+		/* half a ring of them ahead, then one comes for each that goes */
+		if (i >= deep / 2)
+			engine_step();
+	}
+	engine_run();
+	for (i = 0; i < deep; i++) {
+		if (p[i].ended != rounds)
+			wrong("packet %d ended %d times of %d", i, p[i].ended, rounds);
+		kfree(p[i].r);
+	}
+	printf("     one packet, %2d waiting: %.0f bytes copied, %.1f allocations, %.1f numbers given, %.1f buffers of %.0f bytes flushed,\n"
+	       "     %.2f registers read, %.2f written, %.2f interrupts, %.1f locks\n", deep / 2,
+	       1. * did.copied / n, 1. * did.taken / n, 1. * did.numbers / n, 1. * did.maps / n, 1. * did.flushed / n,
+	       1. * did.reads / n, 1. * did.writes / n, 1. * did.irqs / n, 1. * did.locks / n);
+	nothing_left();
+	kfree(p); kfree(sg); kfree(buf);
+	crypto_free_aead(t);
+}
+
 static void freed(void *data, int err) { (void)err; kfree(*(void **)data); *(void **)data = NULL; }
 static void free_at_once(const char *name, size_t n, bool update)
 {
@@ -1417,6 +1731,68 @@ int main(void)
 		}
 	verdict("authenc (IPsec): sealed, opened, and refused when a bit is wrong");
 
+	for (k = DIGEST_RIGHT; k <= DIGEST_INNER; k++) {
+		eng.digest = k;
+		for (i = 0; i < (unsigned int)naeads; i++) {
+			static const int tags[] = { 12, 16, 20, 24, 28, 32 };
+			const char *name = aeads[i]->base.cra_name;
+			int rfc = strstr(name, "rfc3686") ? 4 : 0;
+
+			for (j = 0; j < 6 * 3 * 8; j++) {
+				int auth = tags[j % 6], ekey = 16 + 8 * (j / 6 % 3) + rfc;
+
+				if (auth > (int)aeads[i]->maxauthsize)
+					continue;
+				if (strstr(name, "des"))
+					ekey = strstr(name, "des3") ? 24 : 8;
+				changed(aeads[i], auth, ekey, j / 18 & 1, j / 18 & 2 ? 3 : 1, j / 18 & 4, k);
+			}
+		}
+		verdict(k == DIGEST_RIGHT ? "changed messages are refused: header, IV, data, tag; every tag and key length, among good ones" :
+			k == DIGEST_NONE ? "an engine that stores no digest: nothing is taken, no tag of zeros either" :
+			"an engine that stores another digest: nothing is taken");
+	}
+	eng.digest = DIGEST_RIGHT;
+
+	for (i = 0; i < (unsigned int)naeads; i++) {
+		struct crypto_aead *t = alloc_tfm(&aeads[i]->base);
+		struct aead_request *r = aead_request_alloc(t, 0);
+		u8 key[2 + 20 + 24] = { 20, strstr(aeads[i]->base.cra_name, "des3") ? 24 : strstr(aeads[i]->base.cra_name, "des") ? 8 : 24 };
+		static const int odd[] = { 0, 1, 11, 13 };
+		u8 iv[16] = { 0 };
+		struct scatterlist *sg = make_sg(NULL, 64, 1, 1);
+
+		if (strstr(aeads[i]->base.cra_name, "rfc"))
+			key[1] = 20;
+		for (j = 0; j < ARRAY_SIZE(odd); j++)
+			if (crypto_aead_setauthsize(t, odd[j]) != -EINVAL)
+				wrong("%s takes a tag of %d bytes", aeads[i]->base.cra_name, odd[j]);
+		crypto_aead_setauthsize(t, 12);
+		aeads[i]->setkey(t, key, 2 + 20 + key[1]);
+		for (j = 0; j < 12; j++) {
+			aead_request_set_callback(r, 0, msg_done, NULL);
+			aead_request_set_crypt(r, sg, sg, j, iv);
+			aead_request_set_ad(r, 8);
+			err = aeads[i]->decrypt(r);
+			if (err != -EINVAL && err != -EBADMSG)
+				wrong("%s: a message of %u bytes with a tag of 12: error %d", aeads[i]->base.cra_name, j, err);
+		}
+		kfree(r);
+		free_sg(sg);
+		crypto_free_aead(t);
+		nothing_left();
+	}
+	verdict("a message shorter than its tag is refused, and so is a tag the engine cannot make");
+
+	for (j = 1; j <= 8; j++) {
+		eng.fail = j;
+		err = cipher_one("cbc(aes-eip93)", 6 * PAGE_SIZE, 6, 2, true, -1);
+		if (!eng.fail && err != -EIO)	/* some are in two pieces only */
+			wrong("piece %u failed, and the request ended with %d", j, err);
+		eng.fail = 0;
+	}
+	verdict("an error in any piece of a request is the request's error");
+
 	gcm = has("gcm(aes-eip93)");
 	cmac = has("cmac(aes-eip93)");
 	for (i = 0; gcm && i < 400; i++) {
@@ -1513,9 +1889,46 @@ int main(void)
 	}
 	verdict("a refused request ends once, and nothing stays behind");
 
-	many(300);
-	many(1300);
+	many(300, 1, CRYPTO_TFM_REQ_MAY_SLEEP);
+	many(1300, 1, CRYPTO_TFM_REQ_MAY_SLEEP);
+	many(1300, 4, CRYPTO_TFM_REQ_MAY_SLEEP);
 	verdict("more requests at once than the ring has places");
+
+	for (i = 0; i < (unsigned int)naeads; i++)
+		if (strstr(aeads[i]->base.cra_name, "sha256") && strstr(aeads[i]->base.cra_name, "cbc(aes")) {
+			packets(aeads[i], 1300, false);
+			packets(aeads[i], 1300, true);
+			k = 0xface;
+		}
+	if (k != 0xface)
+		wrong("no authenc(hmac(sha256),cbc(aes))");
+	many(1300, 1, 0);
+	many(1300, 4, 0);
+	verdict("packets of a VPN never wait for the engine, a full ring refuses them");
+
+	for (i = 0; i < (unsigned int)naeads; i++) {
+		const char *name = aeads[i]->base.cra_name;
+
+		if (!strstr(name, "cbc(aes"))
+			continue;
+		for (j = 0; j < 200; j++) {
+			bool quiet = j % 4, back = rnd(2);
+			/* room for other things on both sides, in the same cache lines */
+			int off = j % 5 ? 4 * (1 + rnd(200)) : 1 + rnd(800), auth = rnd(2) ? 12 : 16;
+			u64 copied = vpn_one(aeads[i], 16 * (1 + rnd(180)), off, auth, back, quiet, back && j % 7 == 6);
+
+			/* only the tag to compare with */
+			if (quiet && !(off % 4) && copied > (back ? auth : 0))
+				wrong("%s: %llu bytes of a packet were copied", name, (unsigned long long)copied);
+			if (!quiet && !copied && off % ARCH_DMA_MINALIGN)
+				wrong("%s: the engine wrote beside other people's data", name);
+		}
+		if (strstr(name, "sha256")) {
+			costs(aeads[i], 8, 200);
+			costs(aeads[i], 64, 50);
+		}
+	}
+	verdict("packets of a VPN are not copied, and what lies beside them stays");
 
 	for (i = 0; i < ARRAY_SIZE(ciphers); i++)
 		for (j = 0; j < 4; j++) {

@@ -1,0 +1,1356 @@
+From c6da05d5bb2aa3a827f7b624a62b23d4bc9256ec Mon Sep 17 00:00:00 2001
+From: Ankur Pandey <ankurpandeyvns@gmail.com>
+Date: Sat, 2 Jan 2027 19:00:00 +0530
+Subject: [PATCH] econet: en7528: EIP-93: VPN packets without copies, several
+ at a time
+
+339 Several results for one interrupt and one register write, no IDR.
+340 IPsec's packets are encrypted where they are, and told to the engine in
+batches.
+
+Run on an H660GM-A with packets made by a test module, not with a real VPN
+yet. Figures: notes/research/hw-accel.md, 7.2e.
+---
+ ...ypto-eip93-several-packets-at-a-time.patch | 750 ++++++++++++++++++
+ ...p93-do-not-copy-the-packets-of-IPsec.patch | 575 ++++++++++++++
+ 2 files changed, 1325 insertions(+)
+ create mode 100644 target/linux/econet/patches-6.18/339-crypto-eip93-several-packets-at-a-time.patch
+ create mode 100644 target/linux/econet/patches-6.18/340-crypto-eip93-do-not-copy-the-packets-of-IPsec.patch
+
+diff --git a/target/linux/econet/patches-6.18/339-crypto-eip93-several-packets-at-a-time.patch b/target/linux/econet/patches-6.18/339-crypto-eip93-several-packets-at-a-time.patch
+new file mode 100644
+index 0000000..90513f2
+--- /dev/null
++++ b/target/linux/econet/patches-6.18/339-crypto-eip93-several-packets-at-a-time.patch
+@@ -0,0 +1,750 @@
++From: Ankur Pandey <ankurpandeyvns@gmail.com>
++Subject: [PATCH] crypto: eip93 - several packets at a time
++
++Each request took a number from an IDR, two locks, an interrupt and five
++register accesses of its own. Now:
++
++- The engine writes the result of a command to the same place of the result
++  ring. So the place finds the request again, and the IDR and the lock for
++  reading go.
++- The tasklet takes up to eight results at once, and gives back their places
++  with one register write before it ends the requests.
++- The interrupt comes when half of what the engine has is done, at most after
++  eight results. All of that work is known to the engine when the driver asks
++  for it, so nothing waits for a timer.
++- After 128 results the tasklet lets others run.
++- The engine no longer writes used commands back: nobody looked at them.
++
++Signed-off-by: Ankur Pandey <ankurpandeyvns@gmail.com>
++---
++diff --git a/drivers/crypto/inside-secure/eip93/eip93-common.c b/drivers/crypto/inside-secure/eip93/eip93-common.c
++--- a/drivers/crypto/inside-secure/eip93/eip93-common.c
+++++ b/drivers/crypto/inside-secure/eip93/eip93-common.c
++@@ -65,76 +65,48 @@ int eip93_parse_ctrl_stat_err(struct eip93_device *eip93, int err)
++ 	}
++ }
++ 
++-static void *eip93_ring_next_wptr(struct eip93_device *eip93,
++-				  struct eip93_desc_ring *ring)
+++/* Places left in the rings; the write lock is held */
+++unsigned int eip93_ring_room(struct eip93_ring *ring)
++ {
++-	void *ptr = ring->write;
++-
++-	if ((ring->write == ring->read - ring->offset) ||
++-	    (ring->read == ring->base && ring->write == ring->base_end))
++-		return ERR_PTR(-ENOMEM);
++-
++-	if (ring->write == ring->base_end)
++-		ring->write = ring->base;
++-	else
++-		ring->write += ring->offset;
++-
++-	return ptr;
+++	/* pairs with the release in eip93_take_results() */
+++	return EIP93_RING_NUM - 1 - (ring->head - smp_load_acquire(&ring->tail));
++ }
++ 
++-static void *eip93_ring_next_rptr(struct eip93_device *eip93,
++-				  struct eip93_desc_ring *ring)
++-{
++-	void *ptr = ring->read;
++-
++-	if (ring->write == ring->read)
++-		return ERR_PTR(-ENOENT);
++-
++-	if (ring->read == ring->base_end)
++-		ring->read = ring->base;
++-	else
++-		ring->read += ring->offset;
++-
++-	return ptr;
++-}
++-
++-int eip93_put_descriptor(struct eip93_device *eip93,
++-			 struct eip93_descriptor *desc)
+++/*
+++ * Put one command into the ring, the write lock is held. The engine does not
+++ * know of it before eip93_ring_bell(). The last command of a cipher or AEAD has
+++ * EIP93_DESC_LAST; a hash gives @async only with its last one.
+++ */
+++int eip93_put_descriptor(struct eip93_device *eip93, const struct eip93_descriptor *desc,
+++			 struct crypto_async_request *async, u16 desc_flags)
++ {
++-	struct eip93_descriptor *cdesc;
++-	struct eip93_descriptor *rdesc;
+++	struct eip93_ring *ring = eip93->ring;
+++	u32 at = ring->head % EIP93_RING_NUM;
++ 
++-	rdesc = eip93_ring_next_wptr(eip93, &eip93->ring->rdr);
++-	if (IS_ERR(rdesc))
+++	if (!eip93_ring_room(ring))
++ 		return -ENOENT;
++ 
++-	cdesc = eip93_ring_next_wptr(eip93, &eip93->ring->cdr);
++-	if (IS_ERR(cdesc))
++-		return -ENOENT;
++-
++-	memset(rdesc, 0, sizeof(struct eip93_descriptor));
++-
++-	memcpy(cdesc, desc, sizeof(struct eip93_descriptor));
+++	ring->slot[at].async = async;
+++	ring->slot[at].desc_flags = desc_flags;
+++	memcpy(&ring->cdr[at], desc, sizeof(*desc));
+++	ring->head++;
+++	ring->untold++;
++ 
++ 	return 0;
++ }
++ 
++-void *eip93_get_descriptor(struct eip93_device *eip93)
+++/* Tell the engine of all new commands, the write lock is held */
+++void eip93_ring_bell(struct eip93_device *eip93)
++ {
++-	struct eip93_descriptor *cdesc;
++-	void *ptr;
++-
++-	cdesc = eip93_ring_next_rptr(eip93, &eip93->ring->cdr);
++-	if (IS_ERR(cdesc))
++-		return ERR_PTR(-ENOENT);
+++	struct eip93_ring *ring = eip93->ring;
++ 
++-	memset(cdesc, 0, sizeof(struct eip93_descriptor));
+++	while (ring->untold) {
+++		u32 n = min_t(u32, ring->untold, EIP93_PE_CD_COUNT_INCR);
++ 
++-	ptr = eip93_ring_next_rptr(eip93, &eip93->ring->rdr);
++-	if (IS_ERR(ptr))
++-		return ERR_PTR(-ENOENT);
++-
++-	return ptr;
+++		/* Writing new descriptor count starts DMA action */
+++		writel(n, eip93->base + EIP93_REG_PE_CD_COUNT);
+++		ring->untold -= n;
+++	}
++ }
++ 
++ static void eip93_free_sg_copy(const int len, struct scatterlist **sg)
++@@ -441,14 +413,6 @@ void eip93_set_sa_record(struct sa_record *sa_record, const unsigned int keylen,
++ 	sa_record->sa_seqmum_mask[1] = 0x0;
++ }
++ 
++-/* Places left in the ring; the write lock is held */
++-static unsigned int eip93_ring_room(struct eip93_desc_ring *ring)
++-{
++-	int used = (ring->write - READ_ONCE(ring->read)) / (int)ring->offset;
++-
++-	return EIP93_RING_NUM - 1 - (used < 0 ? used + EIP93_RING_NUM : used);
++-}
++-
++ /*
++  * Poor mans Scatter/gather function:
++  * Create a Descriptor for every segment to avoid copying buffers.
++@@ -459,6 +423,7 @@ static unsigned int eip93_ring_room(struct eip93_desc_ring *ring)
++  */
++ static int eip93_scatter_combine(struct eip93_device *eip93,
++ 				 struct eip93_cipher_reqctx *rctx,
+++				 struct crypto_async_request *async,
++ 				 u32 datalen, u32 split, int offsetin,
++ 				 bool may_sleep)
++ {
++@@ -473,17 +438,15 @@ static int eip93_scatter_combine(struct eip93_device *eip93,
++ 	u32 src_addr, dst_addr, len, n;
++ 	bool nextin = !remainin;
++ 	bool nextout = !remainout;
++-	unsigned long irqflags = 0;
++ 	int offsetout = 0;
++ 	int err;
++ 
++ 	if (!may_sleep) {
++ 		/* a descriptor ends with a segment, at the split or when it is full */
++ 		n = rctx->src_nents + rctx->dst_nents + 2 + datalen / EIP93_MAX_LEN;
++-		spin_lock_irqsave(&eip93->ring->write_lock, irqflags);
++-		if (min(eip93_ring_room(&eip93->ring->cdr),
++-			eip93_ring_room(&eip93->ring->rdr)) < n) {
++-			spin_unlock_irqrestore(&eip93->ring->write_lock, irqflags);
+++		spin_lock_bh(&eip93->ring->write_lock);
+++		if (eip93_ring_room(eip93->ring) < n) {
+++			spin_unlock_bh(&eip93->ring->write_lock);
++ 			return -ENOSPC;
++ 		}
++ 	}
++@@ -547,13 +510,9 @@ static int eip93_scatter_combine(struct eip93_device *eip93,
++ 			state_addr = rctx->sa_state_base;
++ 		}
++ 
++-		if (n == 0)
++-			cdesc->user_id |= FIELD_PREP(EIP93_PE_USER_ID_DESC_FLAGS,
++-						     EIP93_DESC_LAST);
++-
++ 		if (!may_sleep) {
++-			eip93_put_descriptor(eip93, cdesc);
++-			writel(1, eip93->base + EIP93_REG_PE_CD_COUNT);
+++			eip93_put_descriptor(eip93, cdesc, async, rctx->desc_flags |
+++					     (n ? 0 : EIP93_DESC_LAST));
++ 			continue;
++ 		}
++ 
++@@ -562,19 +521,22 @@ static int eip93_scatter_combine(struct eip93_device *eip93,
++ 		 * Maybe refine by slowing down at EIP93_RING_BUSY
++ 		 */
++ again:
++-		scoped_guard(spinlock_irqsave, &eip93->ring->write_lock)
++-			err = eip93_put_descriptor(eip93, cdesc);
+++		scoped_guard(spinlock_bh, &eip93->ring->write_lock) {
+++			err = eip93_put_descriptor(eip93, cdesc, async, rctx->desc_flags |
+++						   (n ? 0 : EIP93_DESC_LAST));
+++			eip93_ring_bell(eip93);
+++		}
++ 		if (err) {
++ 			usleep_range(EIP93_RING_BUSY_DELAY,
++ 				     EIP93_RING_BUSY_DELAY * 2);
++ 			goto again;
++ 		}
++-		/* Writing new descriptor count starts DMA action */
++-		writel(1, eip93->base + EIP93_REG_PE_CD_COUNT);
++ 	} while (n);
++ 
++-	if (!may_sleep)
++-		spin_unlock_irqrestore(&eip93->ring->write_lock, irqflags);
+++	if (!may_sleep) {
+++		eip93_ring_bell(eip93);
+++		spin_unlock_bh(&eip93->ring->write_lock);
+++	}
++ 
++ 	return -EINPROGRESS;
++ }
++@@ -596,7 +558,6 @@ int eip93_send_req(struct crypto_async_request *async,
++ 	u32 iv[AES_BLOCK_SIZE / sizeof(u32)];
++ 	gfp_t gfp = eip93_req_gfp(async);
++ 	struct scatterlist *sg;
++-	int crypto_async_idr;
++ 	int i;
++ 
++ 	rctx->sa_state_ctr = NULL;
++@@ -670,16 +631,7 @@ skip_iv:
++ 	cdesc.sa_addr = rctx->sa_record_base;
++ 	cdesc.arc4_addr = 0;
++ 
++-	scoped_guard(spinlock_bh, &eip93->ring->idr_lock)
++-		crypto_async_idr = idr_alloc(&eip93->ring->crypto_async_idr, async, 0,
++-					     EIP93_RING_NUM - 1, GFP_ATOMIC);
++-	if (crypto_async_idr < 0) {
++-		err = crypto_async_idr;
++-		goto free_sa_state_ctr_dma;
++-	}
++-
++-	cdesc.user_id = FIELD_PREP(EIP93_PE_USER_ID_CRYPTO_IDR, (u16)crypto_async_idr) |
++-			FIELD_PREP(EIP93_PE_USER_ID_DESC_FLAGS, rctx->desc_flags);
+++	cdesc.user_id = 0;
++ 
++ 	rctx->cdesc = &cdesc;
++ 
++@@ -688,7 +640,7 @@ skip_iv:
++ 	 */
++ 	if (!dma_map_sg(eip93->dev, dst, rctx->dst_nents, DMA_BIDIRECTIONAL)) {
++ 		err = -ENOMEM;
++-		goto free_idr;
+++		goto free_sa_state_ctr_dma;
++ 	}
++ 
++ 	if (src != dst &&
++@@ -705,7 +657,7 @@ skip_iv:
++ 		}
++ 	}
++ 
++-	err = eip93_scatter_combine(eip93, rctx, datalen, split, offsetin,
+++	err = eip93_scatter_combine(eip93, rctx, async, datalen, split, offsetin,
++ 				    gfpflags_allow_blocking(gfp));
++ 	if (err == -EINPROGRESS)
++ 		return err;
++@@ -715,9 +667,6 @@ free_src_dma:
++ 		dma_unmap_sg(eip93->dev, src, rctx->src_nents, DMA_TO_DEVICE);
++ free_sg_dma:
++ 	dma_unmap_sg(eip93->dev, dst, rctx->dst_nents, DMA_BIDIRECTIONAL);
++-free_idr:
++-	scoped_guard(spinlock_bh, &eip93->ring->idr_lock)
++-		idr_remove(&eip93->ring->crypto_async_idr, crypto_async_idr);
++ free_sa_state_ctr_dma:
++ 	if (rctx->sa_state_ctr)
++ 		dma_unmap_single(eip93->dev, rctx->sa_state_ctr_base,
++diff --git a/drivers/crypto/inside-secure/eip93/eip93-common.h b/drivers/crypto/inside-secure/eip93/eip93-common.h
++--- a/drivers/crypto/inside-secure/eip93/eip93-common.h
+++++ b/drivers/crypto/inside-secure/eip93/eip93-common.h
++@@ -17,8 +17,10 @@ static inline gfp_t eip93_req_gfp(const struct crypto_async_request *async)
++ 	return async->flags & CRYPTO_TFM_REQ_MAY_SLEEP ? GFP_KERNEL : GFP_ATOMIC;
++ }
++ 
++-void *eip93_get_descriptor(struct eip93_device *eip93);
++-int eip93_put_descriptor(struct eip93_device *eip93, struct eip93_descriptor *desc);
+++unsigned int eip93_ring_room(struct eip93_ring *ring);
+++int eip93_put_descriptor(struct eip93_device *eip93, const struct eip93_descriptor *desc,
+++			 struct crypto_async_request *async, u16 desc_flags);
+++void eip93_ring_bell(struct eip93_device *eip93);
++ 
++ void eip93_set_sa_record(struct sa_record *sa_record, const unsigned int keylen,
++ 			 const u32 flags);
++diff --git a/drivers/crypto/inside-secure/eip93/eip93-hash.c b/drivers/crypto/inside-secure/eip93/eip93-hash.c
++--- a/drivers/crypto/inside-secure/eip93/eip93-hash.c
+++++ b/drivers/crypto/inside-secure/eip93/eip93-hash.c
++@@ -238,11 +238,7 @@ static int eip93_send_hash_req(struct crypto_async_request *async, u8 *data,
++ 	cdesc.pe_length_word |= FIELD_PREP(EIP93_PE_LENGTH_LENGTH,
++ 					   len);
++ 
++-	cdesc.user_id |= FIELD_PREP(EIP93_PE_USER_ID_DESC_FLAGS, EIP93_DESC_HASH);
++-
++ 	if (last) {
++-		int crypto_async_idr;
++-
++ 		if (rctx->finalize && !rctx->partial_hash) {
++ 			/* For last block, pass sa_record with CMD_HMAC enabled */
++ 			if (IS_HMAC(ctx->flags)) {
++@@ -261,41 +257,23 @@ static int eip93_send_hash_req(struct crypto_async_request *async, u8 *data,
++ 
++ 			cdesc.pe_ctrl_stat_word |= EIP93_PE_CTRL_PE_HASH_FINAL;
++ 		}
++-
++-		/*
++-		 * The engine may already work on earlier blocks of this
++-		 * request: it can not be given up, so wait like for the ring.
++-		 */
++-		for (;;) {
++-			scoped_guard(spinlock_bh, &eip93->ring->idr_lock)
++-				crypto_async_idr = idr_alloc(&eip93->ring->crypto_async_idr,
++-							     async, 0,
++-							     EIP93_RING_NUM - 1, GFP_ATOMIC);
++-			if (crypto_async_idr >= 0)
++-				break;
++-			usleep_range(EIP93_RING_BUSY_DELAY,
++-				     EIP93_RING_BUSY_DELAY * 2);
++-		}
++-
++-		cdesc.user_id |= FIELD_PREP(EIP93_PE_USER_ID_CRYPTO_IDR, (u16)crypto_async_idr) |
++-				 FIELD_PREP(EIP93_PE_USER_ID_DESC_FLAGS, EIP93_DESC_LAST);
++ 	}
++ 
++ 	/* With the last descriptor queued the request can end, and be freed */
++ 	*data_dma = src_addr;
++ 
++ again:
++-	scoped_guard(spinlock_irqsave, &eip93->ring->write_lock)
++-		ret = eip93_put_descriptor(eip93, &cdesc);
+++	scoped_guard(spinlock_bh, &eip93->ring->write_lock) {
+++		ret = eip93_put_descriptor(eip93, &cdesc, last ? async : NULL,
+++					   EIP93_DESC_HASH);
+++		eip93_ring_bell(eip93);
+++	}
++ 	if (ret) {
++ 		usleep_range(EIP93_RING_BUSY_DELAY,
++ 			     EIP93_RING_BUSY_DELAY * 2);
++ 		goto again;
++ 	}
++ 
++-	/* Writing new descriptor count starts DMA action */
++-	writel(1, eip93->base + EIP93_REG_PE_CD_COUNT);
++-
++ 	return 0;
++ }
++ 
++diff --git a/drivers/crypto/inside-secure/eip93/eip93-main.c b/drivers/crypto/inside-secure/eip93/eip93-main.c
++--- a/drivers/crypto/inside-secure/eip93/eip93-main.c
+++++ b/drivers/crypto/inside-secure/eip93/eip93-main.c
++@@ -203,105 +203,139 @@ fail:
++ 	return ret;
++ }
++ 
++-static void eip93_handle_result_descriptor(struct eip93_device *eip93)
+++static void eip93_complete(struct eip93_device *eip93, struct eip93_slot *slot,
+++			   u32 stat)
++ {
++-	struct crypto_async_request *async;
++-	struct eip93_descriptor *rdesc;
++-	u16 desc_flags, crypto_idr;
++-	bool last_entry;
++-	int handled, left, err;
++-	u32 pe_ctrl_stat;
++-	u32 pe_length;
+++	int err = stat & (EIP93_PE_CTRL_PE_EXT_ERR_CODE |
+++			  EIP93_PE_CTRL_PE_EXT_ERR |
+++			  EIP93_PE_CTRL_PE_SEQNUM_ERR |
+++			  EIP93_PE_CTRL_PE_PAD_ERR |
+++			  EIP93_PE_CTRL_PE_AUTH_ERR);
+++
+++	/* an error in an earlier piece of a request is its error */
+++	if (slot->desc_flags & (EIP93_DESC_SKCIPHER | EIP93_DESC_AEAD)) {
+++		err = eip93_add_err(slot->async, slot->desc_flags, err);
+++		if (!(slot->desc_flags & EIP93_DESC_LAST))
+++			return;
+++	}
++ 
++-get_more:
++-	handled = 0;
+++	/* Parse error in ctrl stat word */
+++	err = eip93_parse_ctrl_stat_err(eip93, err);
++ 
++-	left = readl(eip93->base + EIP93_REG_PE_RD_COUNT) & EIP93_PE_RD_COUNT;
+++	if (slot->desc_flags & EIP93_DESC_AEAD)
+++		eip93_aead_handle_result(slot->async, err);
+++	else if (slot->desc_flags & EIP93_DESC_SKCIPHER)
+++		eip93_skcipher_handle_result(slot->async, err);
+++	else if (slot->desc_flags & EIP93_DESC_HASH)
+++		eip93_hash_handle_result(slot->async, err);
+++}
++ 
++-	if (!left) {
++-		eip93_irq_clear(eip93, EIP93_INT_RDR_THRESH);
++-		eip93_irq_enable(eip93, EIP93_INT_RDR_THRESH);
++-		return;
++-	}
+++/* Take up to EIP93_BATCH of the @n results there are, give back their places, end their requests */
+++static unsigned int eip93_take_results(struct eip93_device *eip93, unsigned int n)
+++{
+++	struct eip93_ring *ring = eip93->ring;
+++	struct eip93_slot done[EIP93_BATCH];
+++	u32 stat[EIP93_BATCH], tail = ring->tail;
+++	unsigned int i;
++ 
++-	last_entry = false;
+++	n = min_t(unsigned int, n, EIP93_BATCH);
+++	for (i = 0; i < n; i++) {
+++		u32 at = (tail + i) % EIP93_RING_NUM;
+++		struct eip93_descriptor *rdesc = &ring->rdr[at];
++ 
++-	while (left) {
++-		scoped_guard(spinlock_irqsave, &eip93->ring->read_lock)
++-			rdesc = eip93_get_descriptor(eip93);
++-		if (IS_ERR(rdesc)) {
++-			dev_err(eip93->dev, "Ndesc: %d nreq: %d\n",
++-				handled, left);
++-			err = -EIO;
++-			break;
++-		}
++ 		/* make sure DMA is finished writing */
+++		while (FIELD_GET(EIP93_PE_LENGTH_HOST_PE_READY,
+++				 READ_ONCE(rdesc->pe_length_word)) !=
+++		       EIP93_PE_LENGTH_PE_READY)
+++			cpu_relax();
++ 		do {
++-			pe_ctrl_stat = READ_ONCE(rdesc->pe_ctrl_stat_word);
++-			pe_length = READ_ONCE(rdesc->pe_length_word);
++-		} while (FIELD_GET(EIP93_PE_CTRL_PE_READY_DES_TRING_OWN, pe_ctrl_stat) !=
++-			 EIP93_PE_CTRL_PE_READY ||
++-			 FIELD_GET(EIP93_PE_LENGTH_HOST_PE_READY, pe_length) !=
++-			 EIP93_PE_LENGTH_PE_READY);
++-
++-		err = rdesc->pe_ctrl_stat_word & (EIP93_PE_CTRL_PE_EXT_ERR_CODE |
++-						  EIP93_PE_CTRL_PE_EXT_ERR |
++-						  EIP93_PE_CTRL_PE_SEQNUM_ERR |
++-						  EIP93_PE_CTRL_PE_PAD_ERR |
++-						  EIP93_PE_CTRL_PE_AUTH_ERR);
++-
++-		desc_flags = FIELD_GET(EIP93_PE_USER_ID_DESC_FLAGS, rdesc->user_id);
++-		crypto_idr = FIELD_GET(EIP93_PE_USER_ID_CRYPTO_IDR, rdesc->user_id);
++-
++-		writel(1, eip93->base + EIP93_REG_PE_RD_COUNT);
++-		eip93_irq_clear(eip93, EIP93_INT_RDR_THRESH);
++-
++-		handled++;
++-		left--;
++-
++-		/* an error in an earlier piece of a request is its error */
++-		if (desc_flags & (EIP93_DESC_SKCIPHER | EIP93_DESC_AEAD)) {
++-			scoped_guard(spinlock_bh, &eip93->ring->idr_lock)
++-				async = idr_find(&eip93->ring->crypto_async_idr,
++-						 crypto_idr);
++-			err = eip93_add_err(async, desc_flags, err);
++-		}
++-
++-		if (desc_flags & EIP93_DESC_LAST) {
++-			last_entry = true;
++-			break;
++-		}
+++			stat[i] = READ_ONCE(rdesc->pe_ctrl_stat_word);
+++		} while (FIELD_GET(EIP93_PE_CTRL_PE_READY_DES_TRING_OWN, stat[i]) !=
+++			 EIP93_PE_CTRL_PE_READY);
+++
+++		/* the next result in this place must not look finished too early */
+++		rdesc->pe_length_word = 0;
+++		rdesc->pe_ctrl_stat_word = 0;
+++		done[i] = ring->slot[at];
++ 	}
++ 
++-	if (!last_entry)
++-		goto get_more;
+++	writel(n, eip93->base + EIP93_REG_PE_RD_COUNT);
+++	/* pairs with the acquire in eip93_ring_room() */
+++	smp_store_release(&ring->tail, tail + n);
++ 
++-	/* Get crypto async ref only for last descriptor */
++-	scoped_guard(spinlock_bh, &eip93->ring->idr_lock) {
++-		async = idr_find(&eip93->ring->crypto_async_idr, crypto_idr);
++-		idr_remove(&eip93->ring->crypto_async_idr, crypto_idr);
++-	}
+++	for (i = 0; i < n; i++)
+++		if (done[i].async)
+++			eip93_complete(eip93, &done[i], stat[i]);
++ 
++-	/* Parse error in ctrl stat word */
++-	err = eip93_parse_ctrl_stat_err(eip93, err);
+++	return n;
+++}
++ 
++-	if (desc_flags & EIP93_DESC_SKCIPHER)
++-		eip93_skcipher_handle_result(async, err);
+++static u32 eip93_ring_thresh(u32 irq_after)
+++{
+++	/* Setup CRD threshold to trigger interrupt */
+++	return FIELD_PREP(EIPR93_PE_CDR_THRESH, EIP93_RING_NUM - EIP93_RING_BUSY) |
+++	/* and RDR threshold: when there are more results than this */
+++	       FIELD_PREP(EIPR93_PE_RDR_THRESH, irq_after - 1) |
+++	/*
+++	 * Configure RDR interrupt to be triggered if RD counter is not 0
+++	 * for more than 2^(N+10) system clocks.
+++	 */
+++	       FIELD_PREP(EIPR93_PE_RD_TIMEOUT, 5) | EIPR93_PE_TIMEROUT_EN;
+++}
++ 
++-	if (desc_flags & EIP93_DESC_AEAD)
++-		eip93_aead_handle_result(async, err);
+++/*
+++ * Before the tasklet waits for the next interrupt: tell the engine of what
+++ * was held back for it, and ask for the interrupt when half of its work is
+++ * done. All of that work is known to it, so the results do come.
+++ */
+++static void eip93_next_round(struct eip93_device *eip93)
+++{
+++	struct eip93_ring *ring = eip93->ring;
+++	u32 after;
++ 
++-	if (desc_flags & EIP93_DESC_HASH)
++-		eip93_hash_handle_result(async, err);
+++	scoped_guard(spinlock_bh, &ring->write_lock) {
+++		eip93_ring_bell(eip93);
+++		after = ring->head - ring->tail;
+++	}
+++	after = clamp(after / 2, 1U, (u32)EIP93_BATCH);
++ 
++-	goto get_more;
+++	if (after != ring->irq_after) {
+++		ring->irq_after = after;
+++		writel(eip93_ring_thresh(after), eip93->base + EIP93_REG_PE_RING_THRESH);
+++	}
++ }
++ 
++ static void eip93_done_task(unsigned long data)
++ {
++ 	struct eip93_device *eip93 = (struct eip93_device *)data;
+++	unsigned int n, budget = EIP93_RING_NUM / 4;
+++
+++	for (;;) {
+++		/*
+++		 * Clear the interrupt before looking: what comes later sets it
+++		 * again. Looking once more is cheaper than an interrupt.
+++		 */
+++		eip93_irq_clear(eip93, EIP93_INT_RDR_THRESH);
+++		n = readl(eip93->base + EIP93_REG_PE_RD_COUNT) & EIP93_PE_RD_COUNT;
+++		if (!n)
+++			break;
+++
+++		while (n && budget) {
+++			unsigned int did = eip93_take_results(eip93, n);
+++
+++			n -= did;
+++			budget -= min(budget, did);
+++		}
+++		eip93_next_round(eip93);
+++
+++		/* others want to run, too */
+++		if (!budget) {
+++			tasklet_schedule(&eip93->ring->done_task);
+++			return;
+++		}
+++	}
++ 
++-	eip93_handle_result_descriptor(eip93);
+++	eip93_irq_enable(eip93, EIP93_INT_RDR_THRESH);
++ }
++ 
++ static irqreturn_t eip93_irq_handler(int irq, void *data)
++@@ -331,8 +365,7 @@ static void eip93_initialize(struct eip93_device *eip93, u32 supported_algo_flag
++ 	/* Reset PE and rings */
++ 	val = EIP93_PE_CONFIG_RST_PE | EIP93_PE_CONFIG_RST_RING;
++ 	val |= EIP93_PE_TARGET_AUTO_RING_MODE;
++-	/* For Auto more, update the CDR ring owner after processing */
++-	val |= EIP93_PE_CONFIG_EN_CDR_UPDATE;
+++	/* No EN_CDR_UPDATE: nobody looks at a command again */
++ 	writel(val, eip93->base + EIP93_REG_PE_CONFIG);
++ 
++ 	/* Wait for PE and ring to reset */
++@@ -364,14 +397,8 @@ static void eip93_initialize(struct eip93_device *eip93, u32 supported_algo_flag
++ 	eip93_irq_clear(eip93, EIP93_INT_ALL);
++ 	eip93_irq_disable(eip93, EIP93_INT_ALL);
++ 
++-	/* Setup CRD threshold to trigger interrupt */
++-	val = FIELD_PREP(EIPR93_PE_CDR_THRESH, EIP93_RING_NUM - EIP93_RING_BUSY);
++-	/*
++-	 * Configure RDR interrupt to be triggered if RD counter is not 0
++-	 * for more than 2^(N+10) system clocks.
++-	 */
++-	val |= FIELD_PREP(EIPR93_PE_RD_TIMEOUT, 5) | EIPR93_PE_TIMEROUT_EN;
++-	writel(val, eip93->base + EIP93_REG_PE_RING_THRESH);
+++	eip93->ring->irq_after = 1;
+++	writel(eip93_ring_thresh(1), eip93->base + EIP93_REG_PE_RING_THRESH);
++ }
++ 
++ static void eip93_desc_free(struct eip93_device *eip93)
++@@ -381,36 +408,19 @@ static void eip93_desc_free(struct eip93_device *eip93)
++ 	writel(0, eip93->base + EIP93_REG_PE_RDR_BASE);
++ }
++ 
++-static int eip93_set_ring(struct eip93_device *eip93, struct eip93_desc_ring *ring)
++-{
++-	ring->offset = sizeof(struct eip93_descriptor);
++-	ring->base = dmam_alloc_coherent(eip93->dev,
++-					 sizeof(struct eip93_descriptor) * EIP93_RING_NUM,
++-					 &ring->base_dma, GFP_KERNEL);
++-	if (!ring->base)
++-		return -ENOMEM;
++-
++-	ring->write = ring->base;
++-	ring->base_end = ring->base + sizeof(struct eip93_descriptor) * (EIP93_RING_NUM - 1);
++-	ring->read  = ring->base;
++-
++-	return 0;
++-}
++-
++ static int eip93_desc_init(struct eip93_device *eip93)
++ {
++-	struct eip93_desc_ring *cdr = &eip93->ring->cdr;
++-	struct eip93_desc_ring *rdr = &eip93->ring->rdr;
++-	int ret;
+++	struct eip93_ring *ring = eip93->ring;
++ 	u32 val;
++ 
++-	ret = eip93_set_ring(eip93, cdr);
++-	if (ret)
++-		return ret;
++-
++-	ret = eip93_set_ring(eip93, rdr);
++-	if (ret)
++-		return ret;
+++	ring->cdr = dmam_alloc_coherent(eip93->dev, sizeof(*ring->cdr) * EIP93_RING_NUM,
+++					&ring->cdr_dma, GFP_KERNEL);
+++	ring->rdr = dmam_alloc_coherent(eip93->dev, sizeof(*ring->rdr) * EIP93_RING_NUM,
+++					&ring->rdr_dma, GFP_KERNEL);
+++	ring->slot = devm_kcalloc(eip93->dev, EIP93_RING_NUM, sizeof(*ring->slot),
+++				  GFP_KERNEL);
+++	if (!ring->cdr || !ring->rdr || !ring->slot)
+++		return -ENOMEM;
++ 
++ 	/* more than a block, its padding and a digest */
++ 	eip93->spare = dmam_alloc_coherent(eip93->dev, PAGE_SIZE,
++@@ -422,8 +432,8 @@ static int eip93_desc_init(struct eip93_device *eip93)
++ 	if (!eip93->spare_dma)
++ 		return -EIO;
++ 
++-	writel((u32 __force)cdr->base_dma, eip93->base + EIP93_REG_PE_CDR_BASE);
++-	writel((u32 __force)rdr->base_dma, eip93->base + EIP93_REG_PE_RDR_BASE);
+++	writel((u32 __force)ring->cdr_dma, eip93->base + EIP93_REG_PE_CDR_BASE);
+++	writel((u32 __force)ring->rdr_dma, eip93->base + EIP93_REG_PE_RDR_BASE);
++ 
++ 	val = FIELD_PREP(EIP93_PE_RING_SIZE, EIP93_RING_NUM - 1);
++ 	writel(val, eip93->base + EIP93_REG_PE_RING_CONFIG);
++@@ -442,8 +452,6 @@ static void eip93_cleanup(struct eip93_device *eip93)
++ 	writel(0, eip93->base + EIP93_REG_PE_CLOCK_CTRL);
++ 
++ 	eip93_desc_free(eip93);
++-
++-	idr_destroy(&eip93->ring->crypto_async_idr);
++ }
++ 
++ static int eip93_crypto_probe(struct platform_device *pdev)
++@@ -491,12 +499,8 @@ static int eip93_crypto_probe(struct platform_device *pdev)
++ 
++ 	tasklet_init(&eip93->ring->done_task, eip93_done_task, (unsigned long)eip93);
++ 
++-	spin_lock_init(&eip93->ring->read_lock);
++ 	spin_lock_init(&eip93->ring->write_lock);
++ 
++-	spin_lock_init(&eip93->ring->idr_lock);
++-	idr_init(&eip93->ring->crypto_async_idr);
++-
++ 	algo_flags = readl(eip93->base + EIP93_REG_PE_OPTION_1);
++ 
++ 	eip93_initialize(eip93, algo_flags);
++diff --git a/drivers/crypto/inside-secure/eip93/eip93-main.h b/drivers/crypto/inside-secure/eip93/eip93-main.h
++--- a/drivers/crypto/inside-secure/eip93/eip93-main.h
+++++ b/drivers/crypto/inside-secure/eip93/eip93-main.h
++@@ -13,6 +13,7 @@
++ #include <crypto/internal/skcipher.h>
++ #include <linux/bitfield.h>
++ #include <linux/interrupt.h>
+++#include <linux/spinlock.h>
++ 
++ #define EIP93_RING_BUSY_DELAY		500
++ 
++@@ -23,6 +24,10 @@
++  */
++ #define EIP93_MAX_LEN			0xfff80
++ #define EIP93_RING_BUSY			32
+++/* With so many jobs the engine is busy until the next interrupt is served */
+++#define EIP93_RING_FED			4
+++/* So many jobs may wait for one doorbell, so many results for one interrupt */
+++#define EIP93_BATCH			8
++ #define EIP93_CRA_PRIORITY		1500
++ 
++ #define EIP93_RING_SA_STATE_ADDR(base, idx)	((base) + (idx))
++@@ -117,32 +122,32 @@ struct eip93_device {
++ 	dma_addr_t		spare_dma;
++ };
++ 
++-struct eip93_desc_ring {
++-	void			*base;
++-	void			*base_end;
++-	dma_addr_t		base_dma;
++-	/* write and read pointers */
++-	void			*read;
++-	void			*write;
++-	/* descriptor element offset */
++-	u32			offset;
++-};
++-
++-struct eip93_state_pool {
++-	void			*base;
++-	dma_addr_t		base_dma;
+++/* what comes back in the same place of the result ring */
+++struct eip93_slot {
+++	/* only with the last descriptor of a request */
+++	struct crypto_async_request	*async;
+++	u16				desc_flags;
++ };
++ 
++ struct eip93_ring {
++ 	struct tasklet_struct		done_task;
++-	/* command/result rings */
++-	struct eip93_desc_ring		cdr;
++-	struct eip93_desc_ring		rdr;
+++	/*
+++	 * Command and result rings. The engine writes the result of a command
+++	 * to the same place of the other ring, so one pair of numbers does for
+++	 * both. They count on and on; the place is the rest of a division.
+++	 */
+++	struct eip93_descriptor		*cdr;
+++	struct eip93_descriptor		*rdr;
+++	dma_addr_t			cdr_dma;
+++	dma_addr_t			rdr_dma;
+++	struct eip93_slot		*slot;
+++	/* under write_lock: the next free place, and how many the engine has not been told of */
++ 	spinlock_t			write_lock;
++-	spinlock_t			read_lock;
++-	/* aync idr */
++-	spinlock_t			idr_lock;
++-	struct idr			crypto_async_idr;
+++	u32				head;
+++	u32				untold;
+++	/* only the tasklet moves it */
+++	u32				tail;
+++	u32				irq_after;
++ };
++ 
++ enum eip93_alg_type {
+diff --git a/target/linux/econet/patches-6.18/340-crypto-eip93-do-not-copy-the-packets-of-IPsec.patch b/target/linux/econet/patches-6.18/340-crypto-eip93-do-not-copy-the-packets-of-IPsec.patch
+new file mode 100644
+index 0000000..4a4cbba
+--- /dev/null
++++ b/target/linux/econet/patches-6.18/340-crypto-eip93-do-not-copy-the-packets-of-IPsec.patch
+@@ -0,0 +1,575 @@
++From: Ankur Pandey <ankurpandeyvns@gmail.com>
++Subject: [PATCH] crypto: eip93 - do not copy the packets of IPsec
++
++Every packet of IPsec was copied to another buffer before the engine and back
++after it, for two reasons:
++
++- eip93_is_sg_aligned() wanted the whole length to be a multiple of the block
++  size. Only what is encrypted has to be one, and that is checked before. With
++  the header of ESP the whole is always 8 or 12 bytes more.
++- What the engine writes must not share a cache line with other data, and a
++  packet starts and ends anywhere. But IPsec owns the packet, and nobody reads
++  or writes what is beside it until the request ends. It now says so, with
++  CRYPTO_TFM_REQ_DMA_QUIET.
++
++Such a packet takes a short way: one command, its IV in a state record that
++belongs to the place in the ring, the keys mapped once for the life of the
++transform. No memory is taken. Opening a packet, the digest of the engine is
++taken out of that record before the place is given back. When the engine has four jobs or more it is
++told of new ones later, of up to eight at once.
++
++Without that promise an in-place request is now copied once, not twice: the
++engine can read the source where it is.
++
++Signed-off-by: Ankur Pandey <ankurpandeyvns@gmail.com>
++---
++diff --git a/drivers/crypto/inside-secure/eip93/eip93-aead.c b/drivers/crypto/inside-secure/eip93/eip93-aead.c
++--- a/drivers/crypto/inside-secure/eip93/eip93-aead.c
+++++ b/drivers/crypto/inside-secure/eip93/eip93-aead.c
++@@ -58,6 +58,167 @@ static int eip93_aead_check_tag(struct eip93_cipher_reqctx *rctx)
++ 	return err;
++ }
++ 
+++static void eip93_aead_direct_unmap(struct eip93_device *eip93,
+++				    struct eip93_cipher_reqctx *rctx)
+++{
+++	if (rctx->direct_src != rctx->direct_dst)
+++		dma_unmap_single(eip93->dev, rctx->direct_src,
+++				 rctx->assoclen + rctx->textsize +
+++				 (IS_ENCRYPT(rctx->flags) ? 0 : rctx->authsize),
+++				 DMA_TO_DEVICE);
+++	dma_unmap_single(eip93->dev, rctx->direct_dst, rctx->direct_len,
+++			 DMA_BIDIRECTIONAL);
+++}
+++
+++/*
+++ * The short way for a packet of IPsec: one piece of memory in, one out, and
+++ * the engine uses both as they are. No memory is taken and nothing is copied.
+++ */
+++static void *eip93_aead_piece(struct scatterlist *sg, u32 len, unsigned int align)
+++{
+++	if (sg->length < len || !IS_ALIGNED(sg->offset, align) ||
+++	    !IS_ALIGNED(sg->offset + len, align) || PageHighMem(sg_page(sg)))
+++		return NULL;
+++
+++	return sg_virt(sg);
+++}
+++
+++/* Returns false when the request has to take the long way */
+++static bool eip93_aead_direct(struct aead_request *req, int *err)
+++{
+++	struct eip93_crypto_ctx *ctx = crypto_tfm_ctx(req->base.tfm);
+++	struct eip93_cipher_reqctx *rctx = aead_request_ctx(req);
+++	struct eip93_device *eip93 = ctx->eip93;
+++	struct eip93_ring *ring = eip93->ring;
+++	u32 len = rctx->assoclen + rctx->textsize;
+++	u32 srclen = len, dstlen = len;
+++	unsigned int align = eip93->dst_align;
+++	struct eip93_descriptor cdesc;
+++	struct sa_state *state;
+++	void *src, *dst;
+++	u32 at, fed;
+++
+++	if (!IS_CBC(ctx->flags) || !rctx->textsize || len > EIP93_MAX_LEN ||
+++	    !IS_ALIGNED(rctx->textsize, rctx->blksize))
+++		return false;
+++
+++	if (IS_ENCRYPT(rctx->flags))
+++		dstlen += rctx->authsize;
+++	else
+++		srclen += rctx->authsize;
+++
+++	/*
+++	 * The first and the last cache line of the result can hold other data,
+++	 * which must be left alone while the engine writes. The caller says
+++	 * that it is (CRYPTO_TFM_REQ_DMA_QUIET), or they have to be our own.
+++	 */
+++	if (req->base.flags & CRYPTO_TFM_REQ_DMA_QUIET)
+++		align = sizeof(u32);
+++
+++	dst = eip93_aead_piece(req->dst, dstlen, align);
+++	src = req->src == req->dst ? dst : eip93_aead_piece(req->src, srclen, sizeof(u32));
+++	/* address 0 stands for "forgotten", see eip93_send_req() */
+++	if (!src || !dst || !sg_phys(req->dst))
+++		return false;
+++
+++	if (src == dst) {
+++		/* DMA_BIDIRECTIONAL: both ends are written back, not thrown away */
+++		rctx->direct_len = max(srclen, dstlen);
+++		rctx->direct_dst = dma_map_single(eip93->dev, dst, rctx->direct_len,
+++						  DMA_BIDIRECTIONAL);
+++		if (dma_mapping_error(eip93->dev, rctx->direct_dst))
+++			return false;
+++		rctx->direct_src = rctx->direct_dst;
+++	} else {
+++		rctx->direct_len = dstlen;
+++		rctx->direct_dst = dma_map_single(eip93->dev, dst, dstlen,
+++						  DMA_BIDIRECTIONAL);
+++		if (dma_mapping_error(eip93->dev, rctx->direct_dst))
+++			return false;
+++		rctx->direct_src = dma_map_single(eip93->dev, src, srclen, DMA_TO_DEVICE);
+++		if (dma_mapping_error(eip93->dev, rctx->direct_src)) {
+++			dma_unmap_single(eip93->dev, rctx->direct_dst, dstlen,
+++					 DMA_BIDIRECTIONAL);
+++			return false;
+++		}
+++	}
+++
+++	cdesc.pe_ctrl_stat_word = FIELD_PREP(EIP93_PE_CTRL_PE_READY_DES_TRING_OWN,
+++					     EIP93_PE_CTRL_HOST_READY);
+++	cdesc.src_addr = rctx->direct_src;
+++	cdesc.dst_addr = rctx->direct_dst;
+++	cdesc.sa_addr = rctx->sa_record_base;
+++	cdesc.arc4_addr = 0;
+++	cdesc.user_id = 0;
+++	cdesc.pe_length_word = FIELD_PREP(EIP93_PE_LENGTH_HOST_PE_READY,
+++					  EIP93_PE_LENGTH_HOST_READY) |
+++			       FIELD_PREP(EIP93_PE_LENGTH_LENGTH, len);
+++	rctx->direct = true;
+++	rctx->err = 0;
+++
+++	spin_lock_bh(&ring->write_lock);
+++	if (!eip93_ring_room(ring)) {
+++		spin_unlock_bh(&ring->write_lock);
+++		rctx->direct = false;
+++		eip93_aead_direct_unmap(eip93, rctx);
+++		/* who may sleep waits for a place on the long way */
+++		if (req->base.flags & CRYPTO_TFM_REQ_MAY_SLEEP)
+++			return false;
+++		*err = -ENOSPC;
+++		return true;
+++	}
+++
+++	/* each place has a state record of its own, and only its IV is read */
+++	at = ring->head % EIP93_RING_NUM;
+++	state = ring->state + at * EIP93_STATE_SIZE;
+++	memcpy(state->state_iv, req->iv, rctx->ivsize);
+++	/* see eip93_aead_check_tag() */
+++	if (IS_DECRYPT(rctx->flags))
+++		memset(state->state_i_digest, 0, rctx->authsize);
+++	cdesc.state_addr = ring->state_dma + at * EIP93_STATE_SIZE;
+++	eip93_put_descriptor(eip93, &cdesc, &req->base,
+++			     EIP93_DESC_AEAD | EIP93_DESC_LAST);
+++
+++	/*
+++	 * An engine with enough to do is told later, of several at once: by
+++	 * the next packets, or by the tasklet after the results of what it
+++	 * has now.
+++	 */
+++	fed = ring->head - ring->untold - ring->tail;
+++	if (fed < EIP93_RING_FED || ring->untold >= EIP93_BATCH)
+++		eip93_ring_bell(eip93);
+++	spin_unlock_bh(&ring->write_lock);
+++
+++	*err = -EINPROGRESS;
+++	return true;
+++}
+++
+++/* The digest has to be taken before the place in the ring is given back */
+++void eip93_aead_take_digest(struct crypto_async_request *async,
+++			    const struct sa_state *state)
+++{
+++	struct eip93_cipher_reqctx *rctx = aead_request_ctx(aead_request_cast(async));
+++
+++	if (rctx->direct && IS_DECRYPT(rctx->flags))
+++		memcpy(rctx->digest, state->state_i_digest, rctx->authsize);
+++}
+++
+++static void eip93_aead_direct_done(struct eip93_device *eip93, struct aead_request *req)
+++{
+++	struct eip93_cipher_reqctx *rctx = aead_request_ctx(req);
+++	unsigned int i;
+++	__be32 *tag;
+++
+++	eip93_aead_direct_unmap(eip93, rctx);
+++
+++	/* SHA tags need conversion from net-to-host */
+++	if (IS_ENCRYPT(rctx->flags) && !IS_HASH_MD5(rctx->flags)) {
+++		tag = sg_virt(req->dst) + rctx->assoclen + rctx->textsize;
+++		for (i = 0; i < rctx->authsize / sizeof(u32); i++)
+++			tag[i] = cpu_to_be32((u32 __force)tag[i]);
+++	}
+++}
+++
++ void eip93_aead_handle_result(struct crypto_async_request *async, int err)
++ {
++ 	struct eip93_crypto_ctx *ctx = crypto_tfm_ctx(async->tfm);
++@@ -65,8 +226,12 @@ void eip93_aead_handle_result(struct crypto_async_request *async, int err)
++ 	struct aead_request *req = aead_request_cast(async);
++ 	struct eip93_cipher_reqctx *rctx = aead_request_ctx(req);
++ 
++-	eip93_unmap_dma(eip93, rctx, req->src, req->dst);
++-	eip93_handle_result(eip93, rctx, req->iv);
+++	if (rctx->direct) {
+++		eip93_aead_direct_done(eip93, req);
+++	} else {
+++		eip93_unmap_dma(eip93, rctx, req->src, req->dst);
+++		eip93_free_state(eip93, rctx, NULL);
+++	}
++ 
++ 	if (!err && IS_DECRYPT(rctx->flags))
++ 		err = eip93_aead_check_tag(rctx);
++@@ -110,6 +275,14 @@ static int eip93_aead_cra_init(struct crypto_tfm *tfm)
++ 		return -ENOMEM;
++ 	ctx->sa_record_in = ctx->sa_record + 1;
++ 
+++	/* Mapped once: it changes with the key, not with each packet */
+++	ctx->sa_record_dma = dma_map_single(ctx->eip93->dev, ctx->sa_record,
+++					    2 * sizeof(*ctx->sa_record), DMA_TO_DEVICE);
+++	if (dma_mapping_error(ctx->eip93->dev, ctx->sa_record_dma)) {
+++		kfree(ctx->sa_record);
+++		return -ENOMEM;
+++	}
+++
++ 	return 0;
++ }
++ 
++@@ -117,9 +290,18 @@ static void eip93_aead_cra_exit(struct crypto_tfm *tfm)
++ {
++ 	struct eip93_crypto_ctx *ctx = crypto_tfm_ctx(tfm);
++ 
+++	dma_unmap_single(ctx->eip93->dev, ctx->sa_record_dma,
+++			 2 * sizeof(*ctx->sa_record), DMA_TO_DEVICE);
++ 	kfree_sensitive(ctx->sa_record);
++ }
++ 
+++/* After every change of the records: the engine reads them from memory */
+++static void eip93_aead_sync_sa(struct eip93_crypto_ctx *ctx)
+++{
+++	dma_sync_single_for_device(ctx->eip93->dev, ctx->sa_record_dma,
+++				   2 * sizeof(*ctx->sa_record), DMA_TO_DEVICE);
+++}
+++
++ static int eip93_aead_setkey(struct crypto_aead *ctfm, const u8 *key,
++ 			     unsigned int len)
++ {
++@@ -171,7 +353,8 @@ static int eip93_aead_setkey(struct crypto_aead *ctfm, const u8 *key,
++ 	ctx->blksize = crypto_aead_blocksize(ctfm);
++ 	/* Encryption key */
++ 	eip93_set_sa_record(sa_record, keys.enckeylen, ctx->flags);
++-	sa_record->sa_cmd0_word &= ~EIP93_SA_CMD_OPCODE;
+++	/* nobody asks for the last IV of a packet */
+++	sa_record->sa_cmd0_word &= ~(EIP93_SA_CMD_OPCODE | EIP93_SA_CMD_SAVE_IV);
++ 	sa_record->sa_cmd0_word |= FIELD_PREP(EIP93_SA_CMD_OPCODE,
++ 					      EIP93_SA_CMD_OPCODE_BASIC_OUT_ENC_HASH);
++ 	sa_record->sa_cmd0_word &= ~EIP93_SA_CMD_DIGEST_LENGTH;
++@@ -197,6 +380,8 @@ static int eip93_aead_setkey(struct crypto_aead *ctfm, const u8 *key,
++ 	ctx->sa_record_in->sa_cmd1_word &= ~(EIP93_SA_CMD_COPY_PAD |
++ 					     EIP93_SA_CMD_COPY_DIGEST);
++ 
+++	eip93_aead_sync_sa(ctx);
+++
++ 	ctx->set_assoc = true;
++ 
++ 	return ret;
++@@ -221,6 +406,7 @@ static int eip93_aead_setauthsize(struct crypto_aead *ctfm,
++ 			FIELD_PREP(EIP93_SA_CMD_DIGEST_LENGTH,
++ 				   ctx->authsize / sizeof(u32));
++ 	}
+++	eip93_aead_sync_sa(ctx);
++ 
++ 	return 0;
++ }
++@@ -239,6 +425,7 @@ static void eip93_aead_setassoc(struct eip93_crypto_ctx *ctx,
++ 				   req->assoclen / sizeof(u32));
++ 	}
++ 
+++	eip93_aead_sync_sa(ctx);
++ 	ctx->assoclen = req->assoclen;
++ }
++ 
++@@ -250,15 +437,9 @@ static int eip93_aead_crypt(struct aead_request *req)
++ 	struct crypto_aead *aead = crypto_aead_reqtfm(req);
++ 	int ret;
++ 
++-	rctx->sa_record_base = dma_map_single(ctx->eip93->dev,
++-					      IS_DECRYPT(rctx->flags) ?
++-					      ctx->sa_record_in : ctx->sa_record,
++-					      sizeof(*ctx->sa_record),
++-					      DMA_TO_DEVICE);
++-	ret = dma_mapping_error(ctx->eip93->dev, rctx->sa_record_base);
++-	if (ret)
++-		return ret;
++-
+++	rctx->sa_record_base = ctx->sa_record_dma;
+++	if (IS_DECRYPT(rctx->flags))
+++		rctx->sa_record_base += sizeof(*ctx->sa_record);
++ 	rctx->textsize = req->cryptlen;
++ 	rctx->blksize = ctx->blksize;
++ 	rctx->assoclen = req->assoclen;
++@@ -276,12 +457,11 @@ static int eip93_aead_crypt(struct aead_request *req)
++ 					 rctx->authsize, 0);
++ 	}
++ 
++-	ret = eip93_aead_send_req(async);
++-	if (ret != -EINPROGRESS)
++-		dma_unmap_single(ctx->eip93->dev, rctx->sa_record_base,
++-				 sizeof(*ctx->sa_record), DMA_TO_DEVICE);
+++	rctx->direct = false;
+++	if (eip93_aead_direct(req, &ret))
+++		return ret;
++ 
++-	return ret;
+++	return eip93_aead_send_req(async);
++ }
++ 
++ static int eip93_aead_encrypt(struct aead_request *req)
++diff --git a/drivers/crypto/inside-secure/eip93/eip93-aead.h b/drivers/crypto/inside-secure/eip93/eip93-aead.h
++--- a/drivers/crypto/inside-secure/eip93/eip93-aead.h
+++++ b/drivers/crypto/inside-secure/eip93/eip93-aead.h
++@@ -33,6 +33,11 @@ extern struct eip93_alg_template eip93_alg_authenc_hmac_sha1_ecb_null;
++ extern struct eip93_alg_template eip93_alg_authenc_hmac_sha224_ecb_null;
++ extern struct eip93_alg_template eip93_alg_authenc_hmac_sha256_ecb_null;
++ 
+++struct sa_state;
+++
+++void eip93_aead_take_digest(struct crypto_async_request *async,
+++			    const struct sa_state *state);
+++
++ void eip93_aead_handle_result(struct crypto_async_request *async, int err);
++ 
++ #endif /* _EIP93_AEAD_H_ */
++diff --git a/drivers/crypto/inside-secure/eip93/eip93-cipher.h b/drivers/crypto/inside-secure/eip93/eip93-cipher.h
++--- a/drivers/crypto/inside-secure/eip93/eip93-cipher.h
+++++ b/drivers/crypto/inside-secure/eip93/eip93-cipher.h
++@@ -18,6 +18,8 @@ struct eip93_crypto_ctx {
++ 	/* outbound (encrypt) SA, followed by its inbound (decrypt) twin */
++ 	struct sa_record		*sa_record;
++ 	struct sa_record		*sa_record_in;
+++	/* AEAD: both, mapped as long as the transform lives */
+++	dma_addr_t			sa_record_dma;
++ 	u32				sa_nonce;
++ 	int				blksize;
++ 	/* AEAD specific */
++@@ -53,6 +55,11 @@ struct eip93_cipher_reqctx {
++ 	int				dst_nents;
++ 	struct sa_state			*sa_state_ctr;
++ 	dma_addr_t			sa_state_ctr_base;
+++	/* AEAD without bounce buffers, see eip93_aead_direct() */
+++	bool				direct;
+++	u32				direct_len;
+++	dma_addr_t			direct_src;
+++	dma_addr_t			direct_dst;
++ 	struct skcipher_request		fallback_req;
++ };
++ 
++@@ -72,6 +79,9 @@ void eip93_skcipher_handle_result(struct crypto_async_request *async, int err);
++ int eip93_send_req(struct crypto_async_request *async,
++ 		   const u8 *reqiv, struct eip93_cipher_reqctx *rctx);
++ 
+++void eip93_free_state(struct eip93_device *eip93, struct eip93_cipher_reqctx *rctx,
+++		      u8 *iv);
+++
++ void eip93_handle_result(struct eip93_device *eip93, struct eip93_cipher_reqctx *rctx,
++ 			 u8 *reqiv);
++ 
++diff --git a/drivers/crypto/inside-secure/eip93/eip93-common.c b/drivers/crypto/inside-secure/eip93/eip93-common.c
++--- a/drivers/crypto/inside-secure/eip93/eip93-common.c
+++++ b/drivers/crypto/inside-secure/eip93/eip93-common.c
++@@ -167,7 +167,9 @@ static int eip93_make_sg_copy(struct scatterlist *src, struct scatterlist **dst,
++ 
++ /*
++  * Can the engine use @sg directly for @len bytes? Each segment must start
++- * and end on @align and hold whole blocks.
+++ * and end on @align, and all but the last hold whole blocks. The caller has
+++ * looked at the length of what is encrypted: the header of an IPsec packet
+++ * goes before it and a tag behind it, and they make no whole block.
++  */
++ static bool eip93_is_sg_aligned(struct scatterlist *sg, u32 len,
++ 				const int blksize, const unsigned int align)
++@@ -178,12 +180,8 @@ static bool eip93_is_sg_aligned(struct scatterlist *sg, u32 len,
++ 		if (!IS_ALIGNED(sg->offset, align))
++ 			return false;
++ 
++-		if (len <= sg->length) {
++-			if (!IS_ALIGNED(len, blksize))
++-				return false;
++-
+++		if (len <= sg->length)
++ 			return IS_ALIGNED(sg->offset + len, align);
++-		}
++ 
++ 		if (!IS_ALIGNED(sg->length, blksize) ||
++ 		    !IS_ALIGNED(sg->offset + sg->length, align))
++@@ -265,9 +263,12 @@ int check_valid_request(struct eip93_device *eip93,
++ 		src_align = false;
++ 		dst_align = false;
++ 	} else if (src == dst) {
++-		src_align = eip93_is_sg_aligned(src, max(totlen_src, totlen_dst),
+++		dst_align = eip93_is_sg_aligned(dst, max(totlen_src, totlen_dst),
++ 						blksize, eip93->dst_align);
++-		dst_align = src_align;
+++		/* only the result goes elsewhere: then it is a source like any other */
+++		src_align = dst_align ||
+++			    eip93_is_sg_aligned(src, totlen_src, blksize,
+++						sizeof(u32));
++ 	} else {
++ 		src_align = eip93_is_sg_aligned(src, totlen_src, blksize,
++ 						sizeof(u32));
++@@ -757,12 +758,10 @@ u32 eip93_add_err(struct crypto_async_request *async, u16 desc_flags, u32 err)
++ 	return rctx->err;
++ }
++ 
++-void eip93_handle_result(struct eip93_device *eip93, struct eip93_cipher_reqctx *rctx,
++-			 u8 *reqiv)
+++/* @iv: where the IV goes that the engine saved, or NULL */
+++void eip93_free_state(struct eip93_device *eip93, struct eip93_cipher_reqctx *rctx,
+++		      u8 *iv)
++ {
++-	dma_unmap_single(eip93->dev, rctx->sa_record_base,
++-			 sizeof(struct sa_record), DMA_TO_DEVICE);
++-
++ 	if (rctx->sa_state_ctr)
++ 		dma_unmap_single(eip93->dev, rctx->sa_state_ctr_base,
++ 				 sizeof(*rctx->sa_state_ctr),
++@@ -777,6 +776,20 @@ void eip93_handle_result(struct eip93_device *eip93, struct eip93_cipher_reqctx
++ 	if (rctx->authsize && rctx->sa_state)
++ 		memcpy(rctx->digest, rctx->sa_state->state_i_digest,
++ 		       sizeof(rctx->digest));
+++	if (iv)
+++		memcpy(iv, rctx->sa_state->state_iv, rctx->ivsize);
+++
+++	kfree(rctx->sa_state_ctr);
+++	kfree(rctx->sa_state);
+++}
+++
+++void eip93_handle_result(struct eip93_device *eip93, struct eip93_cipher_reqctx *rctx,
+++			 u8 *reqiv)
+++{
+++	u8 *iv = NULL;
+++
+++	dma_unmap_single(eip93->dev, rctx->sa_record_base,
+++			 sizeof(struct sa_record), DMA_TO_DEVICE);
++ 
++ 	/*
++ 	 * Output IV. The engine increments only the low 32 bits of a CTR
++@@ -790,11 +803,10 @@ void eip93_handle_result(struct eip93_device *eip93, struct eip93_cipher_reqctx
++ 			eip93_ctr_add(reqiv, DIV_ROUND_UP(rctx->textsize,
++ 							  AES_BLOCK_SIZE));
++ 	} else if (!IS_ECB(rctx->flags)) {
++-		memcpy(reqiv, rctx->sa_state->state_iv, rctx->ivsize);
+++		iv = reqiv;
++ 	}
++ 
++-	kfree(rctx->sa_state_ctr);
++-	kfree(rctx->sa_state);
+++	eip93_free_state(eip93, rctx, iv);
++ }
++ 
++ int eip93_hmac_setkey(u32 ctx_flags, const u8 *key, unsigned int keylen,
++diff --git a/drivers/crypto/inside-secure/eip93/eip93-main.c b/drivers/crypto/inside-secure/eip93/eip93-main.c
++--- a/drivers/crypto/inside-secure/eip93/eip93-main.c
+++++ b/drivers/crypto/inside-secure/eip93/eip93-main.c
++@@ -257,6 +257,9 @@ static unsigned int eip93_take_results(struct eip93_device *eip93, unsigned int
++ 		rdesc->pe_length_word = 0;
++ 		rdesc->pe_ctrl_stat_word = 0;
++ 		done[i] = ring->slot[at];
+++		if (done[i].desc_flags & EIP93_DESC_AEAD)
+++			eip93_aead_take_digest(done[i].async,
+++					       ring->state + at * EIP93_STATE_SIZE);
++ 	}
++ 
++ 	writel(n, eip93->base + EIP93_REG_PE_RD_COUNT);
++@@ -419,7 +422,9 @@ static int eip93_desc_init(struct eip93_device *eip93)
++ 					&ring->rdr_dma, GFP_KERNEL);
++ 	ring->slot = devm_kcalloc(eip93->dev, EIP93_RING_NUM, sizeof(*ring->slot),
++ 				  GFP_KERNEL);
++-	if (!ring->cdr || !ring->rdr || !ring->slot)
+++	ring->state = dmam_alloc_coherent(eip93->dev, EIP93_STATE_SIZE * EIP93_RING_NUM,
+++					  &ring->state_dma, GFP_KERNEL);
+++	if (!ring->cdr || !ring->rdr || !ring->slot || !ring->state)
++ 		return -ENOMEM;
++ 
++ 	/* more than a block, its padding and a digest */
++diff --git a/drivers/crypto/inside-secure/eip93/eip93-main.h b/drivers/crypto/inside-secure/eip93/eip93-main.h
++--- a/drivers/crypto/inside-secure/eip93/eip93-main.h
+++++ b/drivers/crypto/inside-secure/eip93/eip93-main.h
++@@ -28,6 +28,8 @@
++ #define EIP93_RING_FED			4
++ /* So many jobs may wait for one doorbell, so many results for one interrupt */
++ #define EIP93_BATCH			8
+++/* struct sa_state has 56 bytes; no two of them in one cache line */
+++#define EIP93_STATE_SIZE		64
++ #define EIP93_CRA_PRIORITY		1500
++ 
++ #define EIP93_RING_SA_STATE_ADDR(base, idx)	((base) + (idx))
++@@ -141,6 +143,9 @@ struct eip93_ring {
++ 	dma_addr_t			cdr_dma;
++ 	dma_addr_t			rdr_dma;
++ 	struct eip93_slot		*slot;
+++	/* a state record for each place, EIP93_STATE_SIZE apart */
+++	void				*state;
+++	dma_addr_t			state_dma;
++ 	/* under write_lock: the next free place, and how many the engine has not been told of */
++ 	spinlock_t			write_lock;
++ 	u32				head;
++diff --git a/include/linux/crypto.h b/include/linux/crypto.h
++--- a/include/linux/crypto.h
+++++ b/include/linux/crypto.h
++@@ -151,6 +151,12 @@
++ #define CRYPTO_TFM_REQ_MAY_SLEEP	0x00000200
++ #define CRYPTO_TFM_REQ_MAY_BACKLOG	0x00000400
++ #define CRYPTO_TFM_REQ_ON_STACK		0x00000800
+++/*
+++ * Nobody reads or writes the cache lines of the destination before the request
+++ * ends, also not what else is in the first and the last of them. An engine
+++ * that is not coherent with the caches may then write there directly.
+++ */
+++#define CRYPTO_TFM_REQ_DMA_QUIET	0x00001000
++ 
++ /*
++  * Miscellaneous stuff.
++diff --git a/net/ipv4/esp4.c b/net/ipv4/esp4.c
++--- a/net/ipv4/esp4.c
+++++ b/net/ipv4/esp4.c
++@@ -587,9 +587,9 @@ int esp_output_tail(struct xfrm_state *x, struct sk_buff *skb, struct esp_info *
++ 	}
++ 
++ 	if ((x->props.flags & XFRM_STATE_ESN))
++-		aead_request_set_callback(req, 0, esp_output_done_esn, skb);
+++		aead_request_set_callback(req, CRYPTO_TFM_REQ_DMA_QUIET, esp_output_done_esn, skb);
++ 	else
++-		aead_request_set_callback(req, 0, esp_output_done, skb);
+++		aead_request_set_callback(req, CRYPTO_TFM_REQ_DMA_QUIET, esp_output_done, skb);
++ 
++ 	aead_request_set_crypt(req, sg, dsg, ivlen + esp->clen, iv);
++ 	aead_request_set_ad(req, assoclen);
++@@ -934,9 +934,9 @@ skip_cow:
++ 	skb->ip_summed = CHECKSUM_NONE;
++ 
++ 	if ((x->props.flags & XFRM_STATE_ESN))
++-		aead_request_set_callback(req, 0, esp_input_done_esn, skb);
+++		aead_request_set_callback(req, CRYPTO_TFM_REQ_DMA_QUIET, esp_input_done_esn, skb);
++ 	else
++-		aead_request_set_callback(req, 0, esp_input_done, skb);
+++		aead_request_set_callback(req, CRYPTO_TFM_REQ_DMA_QUIET, esp_input_done, skb);
++ 
++ 	aead_request_set_crypt(req, sg, sg, elen + ivlen, iv);
++ 	aead_request_set_ad(req, assoclen);
++diff --git a/net/ipv6/esp6.c b/net/ipv6/esp6.c
++--- a/net/ipv6/esp6.c
+++++ b/net/ipv6/esp6.c
++@@ -618,9 +618,9 @@ int esp6_output_tail(struct xfrm_state *x, struct sk_buff *skb, struct esp_info
++ 	}
++ 
++ 	if ((x->props.flags & XFRM_STATE_ESN))
++-		aead_request_set_callback(req, 0, esp_output_done_esn, skb);
+++		aead_request_set_callback(req, CRYPTO_TFM_REQ_DMA_QUIET, esp_output_done_esn, skb);
++ 	else
++-		aead_request_set_callback(req, 0, esp_output_done, skb);
+++		aead_request_set_callback(req, CRYPTO_TFM_REQ_DMA_QUIET, esp_output_done, skb);
++ 
++ 	aead_request_set_crypt(req, sg, dsg, ivlen + esp->clen, iv);
++ 	aead_request_set_ad(req, assoclen);
++@@ -976,9 +976,9 @@ skip_cow:
++ 	skb->ip_summed = CHECKSUM_NONE;
++ 
++ 	if ((x->props.flags & XFRM_STATE_ESN))
++-		aead_request_set_callback(req, 0, esp_input_done_esn, skb);
+++		aead_request_set_callback(req, CRYPTO_TFM_REQ_DMA_QUIET, esp_input_done_esn, skb);
++ 	else
++-		aead_request_set_callback(req, 0, esp_input_done, skb);
+++		aead_request_set_callback(req, CRYPTO_TFM_REQ_DMA_QUIET, esp_input_done, skb);
++ 
++ 	aead_request_set_crypt(req, sg, sg, elen + ivlen, iv);
++ 	aead_request_set_ad(req, assoclen);
