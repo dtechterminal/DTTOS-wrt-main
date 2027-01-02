@@ -1,0 +1,36 @@
+#!/bin/sh
+# A 5 GHz power that was saved while the radio had no calibration, back to Auto.
+#
+# Until 2026-12-13 a G-2425G whose calibration is in stock's config volume only
+# (issue #28) sent at 3 dBm, and that was the most the pages offered: "High" was
+# saved as 3, "Medium" and "Low" as 0. Its calibration is found since, but the
+# saved number still holds the radio down.
+#
+# Such a number is told from a wish by all of this: the unit is of that kind (the
+# "config" source in its wifi-cal block), it is the 5 GHz radio, the number is
+# exactly 3 or 0, and this looks once (the mark below), so a 3 that somebody
+# picks from now on stays. Any other number stays, here and on every other unit:
+# the WiFi page shows it beside what Auto gives.
+mark=system.@system[0].g2425g_txpower
+
+[ -r /lib/g2425g/wifi-cal.sh ] || exit 0
+. /lib/g2425g/wifi-cal.sh
+[ "$(wifical_source 5g)" = config ] || exit 0
+[ -z "$(uci -q get "$mark")" ] || exit 0
+
+for r in $(uci -q show wireless | sed -n 's/^wireless\.\([^.=]*\)=wifi-device$/\1/p'); do
+	case $(uci -q get "wireless.$r.band")/$(uci -q get "wireless.$r.hwmode") in
+	5g/* | /11a) ;;
+	*) continue ;;
+	esac
+	old=$(uci -q get "wireless.$r.txpower")
+	case $old in
+	3 | 0)
+		uci delete "wireless.$r.txpower"
+		uci commit wireless
+		logger -t wifi-power "$r: power back to Auto: $old dBm was saved while its calibration was missing" ;;
+	esac
+done
+uci set "$mark=1"
+uci commit system
+exit 0

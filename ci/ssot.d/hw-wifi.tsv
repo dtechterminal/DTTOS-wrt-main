@@ -6,3 +6,4 @@ G2425G-WIFICAL	the wifi-cal block header: wifi-cal.sh WIFICAL_MAGIC	configs/file
 0x6e0000([^0-9a-fA-F]|$)|(^|[^0-9])7208960([^0-9]|$)|0x2960000	the wifi-cal offset: wifi-cal.sh WIFICAL_SLOT_OFF (UBI_OFF - ERASE_BLK)	configs/files/lib/g2425g/wifi-cal.sh	-	dd if=/dev/mtd3 bs=1 skip=$((0x6e0000)) count=4
 DTTOS-\$	the default WiFi name: configs/files/lib/g2425g/wifi.sh wifi_default_name	configs/files/lib/g2425g/wifi.sh	configs/files/*|packages/*	uci set wireless.x.ssid="DTTOS-${mac}"
 g2425g_wifi([^_a-z]|$)	the "started with WiFi on" mark: wifi.sh WIFI_NEW	configs/files/lib/g2425g/wifi.sh	configs/files/*|packages/*	uci set system.@system[0].g2425g_wifi=1
+g2425g_txpower	the "looked at the saved 5 GHz power once" mark: uci-defaults 95-g2425g-wifi-power	etc/uci-defaults/95-g2425g-wifi-power	configs/files/*|packages/*	uci set system.@system[0].g2425g_txpower=1

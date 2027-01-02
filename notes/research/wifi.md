@@ -84,3 +84,65 @@ under four parallel download / upload streams.
 
 Cake almost removes the upload queueing delay, at the cost of the 15 % shaping margin and some CPU.
 The router CPU stayed ~66 % idle without SQM at these rates.
+
+## How strong 5 GHz is
+
+(2027-01-02, mt76 at 8ff5a5a, after reports of slow and weak 5 GHz. Marked:
+**measured**, **read** in the source or a flash copy, **worked out** from those, or
+**assumed**. No radiated power has been measured: [the test](../wifi-5ghz-power-test.md).)
+
+- **Power on Auto is not below stock's** (worked out). mt76 reads the same calibration
+  fields as MediaTek's own driver. At 80 MHz our slowest rate gets about 1 dB more
+  per antenna than stock's India table allows, the fastest gets the same.
+  Two units: one with its calibration in extfs, one with it in the config volume.
+- mt76 counts both antennas: 27 dBm on the page is 24 dBm each at most, and a saved "20" is 17 each.
+- **An empty calibration gives exactly 3.00 dBm, in every country** (read). That was
+  issue #28, repaired 2026-12-13. But the pages saved High, Medium and Low as the number
+  they gave at that moment (3, 0, 0), so the repair did not help whoever had picked one.
+  Now the choice is saved (`txpower_choice`), and `95-g2425g-wifi-power` takes a stuck 3
+  or 0 away once. It can still hit somebody who picked exactly 3 or 0 between
+  2026-12-13 and that update, on that kind of unit: the log says so.
+- **No country: no 5 GHz at all**, not weak 5 GHz. The world rules let no access
+  point start there (read).
+- **The country and the channel matter** (read, wireless-regdb). Germany: 23 dBm on
+  36-48, 14 on 149-165. Emirates: 17 on 36-48, 30 on 149-165. India: 30 on both. Channel
+  AI does not look at this: it may move a German router to 149. Not changed yet.
+
+### Speed
+
+- Measured here: 115-135 Mbit/s down to a client, limited by the program on the router
+  that made the traffic; 279 Mbit/s through NAT; 18.9 MB/s from the network share. The
+  highest link rate is 867 Mbit/s (80 MHz, two antennas). A real top speed has not been measured.
+- As it should be (read): 80 MHz, two antennas, encryption in hardware, frames sent in
+  bundles, PCIe at 5 GT/s, receive work in threads on other cores.
+- Hardware NAT does not reach WiFi on this SoC ([hw-accel.md](hw-accel.md)), so WiFi costs
+  processor time. Whether stock has a way around that is not known.
+- Less than stock (read): no beamforming (below). MU-MIMO is off on stock as well.
+- 40 or 20 MHz halves or quarters the speed, and a busy channel costs as much. On
+  2.4 GHz nothing is wrong with 60-90 Mbit/s: a phone that joined 2.4 GHz looks like "slow WiFi".
+- mt76 has open issues for its MT7615 family, none about low power on the MT7663.
+  #1154 (fails after a warm restart) and #1216 (a client that stops receiving) can look
+  like "slow" and are worth a question when a reporter's problem comes and goes.
+
+### Beamforming: what it would take
+
+Stock has explicit beamforming on, which helps one client at a distance
+by up to about 3 dB (assumed: the gain of two antennas). mt76's `mt7615` driver has no code
+for it on any chip. The pieces exist: MediaTek's driver uses for the MT7663 the same
+command number (`0x1e`) and station record (`STA_REC_BF`, 4) that mt76 already has for
+the MT7915, so the shape is known (read). What would be needed: say in the beacons that we can
+beamform, switch on sounding when the access point starts, give each client its
+beamforming record, and manage the chip's memory for the profiles, which on this chip is
+the driver's work in MediaTek's source. About 300 to 500 lines
+(assumed), and two weeks with a router and two kinds of clients for tests. **Not known: whether the
+firmware we load (linux-firmware's `mt7663_n9_rebb.bin`) takes the commands**: the file shows
+no readable text, so only a test on a router tells. That test is the first step,
+about a day: send the "sounding on" command, and look at the answer and at the air. If
+it refuses, all the rest is pointless.
+
+### Other routers
+
+H660GM-A and RH821 have the same two WiFi chips, but their calibration is read
+straight from flash, so the 3 dBm fault of issue #28 cannot happen to them; the backup of
+an RH821 has full targets (read). The MT41P has another chip (MT7916) and driver. The
+saved number of High, Medium and Low was the same trap on all of them.
