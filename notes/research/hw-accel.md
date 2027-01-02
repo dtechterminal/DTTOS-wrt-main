@@ -414,6 +414,19 @@ it". It can't know what the chip does on its own (7.2, 1 and 4): that stays with
 Still open, and to be repaired before anything uses IPsec: with a full ring (512) the driver sleeps, also
 for callers that must not. Upstream wants the crypto_engine queue for that (Herbert Xu, 2026-01-30).
 
+### 7.2c Large requests and three small faults (2027-01-02, openwrt-patches/0092)
+
+Found while reading the driver for 7.2b and with its test, all with the made-up engine. **Not run on a router yet.**
+
+- 330: a descriptor's length has 20 bits and the driver did not check. Of 1 MiB + 80 bytes the engine did 80,
+  and the request ended without an error. The one user that sends such requests is the network share, when a
+  client uses SMB encryption: ksmbd's gcm(aes) takes its ctr(aes) from this driver (up to 4 MiB at once).
+  [I] from the code; to be seen on a router. Shares without encryption never use the engine.
+- 331: bounce buffers are one piece of memory as long as the request. None free: software now (AES), before
+  an error. Bounce buffers of a request that failed were never given back.
+- 332: a hash request was touched after its owner could have freed it.
+- 333: authenc with an authentication key of more than 64 bytes made wrong tags. IPsec's keys are shorter.
+
 ### 7.3 Speed (tcrypt, `sec=1`, AES-128, 8 requests in flight, MB/s, encrypt)
 
 | size | cbc(aes) CPU | cbc(aes-eip93) | cbc eip93 raw¹ | ctr eip93 raw¹ (CPU 9.5-13.9) | 3DES-CBC CPU | 3DES eip93 | authenc sha1+aes CPU | authenc eip93 | authenc sha256+aes CPU | authenc eip93 |
