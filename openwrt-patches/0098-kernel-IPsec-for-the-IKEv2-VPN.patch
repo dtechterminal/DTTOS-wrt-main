@@ -1,0 +1,54 @@
+From: Ankur Pandey <ankurpandeyvns@gmail.com>
+Date: Sat, 2 Jan 2027 17:00:00 +0530
+Subject: [PATCH] kernel: IPsec for the IKEv2 VPN
+
+kmod-ikev2: ESP, the xfrm interface and the netlink interface to them, for
+packages/ikev2-charon. OpenWrt's kmod-ipsec* bring DES, MD5, IPComp, AH and
+PF_KEY too, and load everything at boot.
+---
+diff --git a/package/kernel/linux/modules/netsupport.mk b/package/kernel/linux/modules/netsupport.mk
+--- a/package/kernel/linux/modules/netsupport.mk
++++ b/package/kernel/linux/modules/netsupport.mk
+@@ -359,6 +359,39 @@
+ $(eval $(call KernelPackage,xfrm-interface))
+ 
+ 
++# What the IKEv2 VPN of the Cortex UI needs of IPsec, and no more: no DES, MD5,
++# IPComp, AH or PF_KEY. Nothing is loaded at boot: the VPN does that when it is
++# switched on.
++define KernelPackage/ikev2
++  SUBMENU:=$(NETWORK_SUPPORT_MENU)
++  TITLE:=IPsec for the IKEv2 VPN
++  DEPENDS:=@IPV6 \
++	+kmod-crypto-authenc +kmod-crypto-cbc +kmod-crypto-echainiv \
++	+kmod-crypto-gcm +kmod-crypto-hmac +kmod-crypto-sha256
++  KCONFIG:= \
++	CONFIG_XFRM_USER \
++	CONFIG_XFRM_INTERFACE \
++	CONFIG_INET_ESP \
++	CONFIG_INET_ESP_OFFLOAD=n \
++	CONFIG_INET6_ESP \
++	CONFIG_INET6_ESP_OFFLOAD=n
++  FILES:= \
++	$(LINUX_DIR)/net/xfrm/xfrm_algo.ko \
++	$(LINUX_DIR)/net/xfrm/xfrm_user.ko \
++	$(LINUX_DIR)/net/xfrm/xfrm_interface.ko \
++	$(LINUX_DIR)/net/ipv4/esp4.ko \
++	$(LINUX_DIR)/net/ipv6/esp6.ko
++endef
++
++define KernelPackage/ikev2/description
++ The kernel's part of an IKEv2 VPN: ESP over IPv4 and IPv6 and the interface
++ its tunnels end in. AES and SHA-256 come from the crypto engine where the
++ router has one.
++endef
++
++$(eval $(call KernelPackage,ikev2))
++
++
+ define KernelPackage/iptunnel4
+   SUBMENU:=$(NETWORK_SUPPORT_MENU)
+   TITLE:=IPv4 tunneling
+-- 
+2.52.0
+
