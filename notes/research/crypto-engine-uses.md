@@ -1,7 +1,7 @@
 # Where the EIP-93 crypto engine could help (2027-01-02)
 
 A choice for the owner. Nothing here is in a release. Two new modes, AES-CMAC and AES-GCM, are written as a draft
-(openwrt-patches/0093 and 0094) and were measured once on a DASAN H660GM-A (**[M]**). The other speeds are from `hw-accel.md` §7.3, `perf-round4.md` and
+(openwrt-patches/0093 and 0094) and were measured on a DASAN H660GM-A (**[M]**). The other speeds are from `hw-accel.md` §7.3, `perf-round4.md` and
 `vpn-bench.md`, measured on a Nokia G-2425G with AES-128. **[V]** measured, **[I]** worked out from the
 source or from those numbers, not measured.
 
@@ -96,9 +96,9 @@ only over IPv6, as with WireGuard.
 ## Plan for the signed network share
 
 1. Done: 0091 and 0092 are in `main`. Self-tests with random data, speed and load of each mode are measured.
-2. **Still to do on a router**, about two minutes: files through the changed ksmbd, signed, both ways, with the same
-   checksums; and the corrected test for large requests.
-3. Then a release, with the phone line, fibre and WiFi watched as usual.
+2. Done: files through the changed ksmbd, signed and encrypted, came back the same each time, signed ones at 21-22 MB/s both
+   ways. Large requests are right.
+3. The owner decides. Then a release, with the phone line, fibre and WiFi watched as usual.
 
 ## Plan for the IKEv2 VPN
 
