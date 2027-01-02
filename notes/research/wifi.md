@@ -93,9 +93,19 @@ The router CPU stayed ~66 % idle without SQM at these rates.
 
 - **A phone heard Auto and 20 dBm equally strong** (measured 2027-01-02: one G-2425G on
   v2027.1.6, channel 36, a phone at 2 to 3 m, 72 scans in the order Auto, 20, Auto, 20). The
-  medians were -48, -48, -49 and -48.5 dBm, while the driver reported 27 and 20 dBm. So the power
-  figures below are what the driver asks for. Whether the MT7663 follows them is open, and so is
-  the reason. Only the network's beacons were measured, not data packets.
+  medians were -48, -48, -49 and -48.5 dBm, while the driver reported 27 and 20 dBm. Only
+  the network's beacons were measured, not data packets.
+- **The MT7663 does not use the limit that mt76 sends** (measured 2027-01-02 on an H660GM-A, which
+  has the same chip). Asked for the power of every rate, its firmware gave the same table on
+  Auto, on 20 and on Auto again, for data rates as for beacons, and above what "20" allows. The
+  table was that router's calibration plus 1 dB at every rate compared. So the chip sends with its calibrated
+  power, whatever is chosen. That the table is what goes out on the air was not measured.
+  The likely reason (read): mt76 writes the limit into the channel command, where MediaTek's own
+  driver always writes "no limit"; that one sends its limits with another command (`0x58`, format 4).
+- What follows: on 5 GHz, High, Medium, Low and a typed number make no difference with this chip,
+  and a lower limit of a country is not kept to by this way either. The figures below are what the
+  driver asks for. Other chips (MT7603, MT7916) were not asked.
+- Nothing in the answer explains a weak 5 GHz. It does not show a power below the calibration.
 - **The driver asks for no less on Auto than stock's** (worked out). mt76 reads the same calibration
   fields as MediaTek's own driver. At 80 MHz it asks for about 1 dB more
   per antenna at the slowest rate than stock's India table allows, and for the same at the fastest.
@@ -113,7 +123,9 @@ The router CPU stayed ~66 % idle without SQM at these rates.
 - **The country and the channel matter** (read, wireless-regdb). Germany: 23 dBm on
   36-48, 14 on 149-165. Emirates: 17 on 36-48, 30 on 149-165. India: 30 on both. Channel
   AI weighs this since luci-cortex #86: 9 dB less counts as much as half the airtime
-  taken by others, so a German router goes to 149 only when 36-48 are much busier.
+  taken by others, so a German router goes to 149 only when 36-48 are much busier. On the MT7663 the
+  limits are not kept to today (above), but the weighing stays: it leads to the channels where the
+  rules allow more.
 
 ### Speed
 
@@ -141,11 +153,11 @@ the MT7915, so the shape is known (read). What would be needed: say in the beaco
 beamform, switch on sounding when the access point starts, give each client its
 beamforming record, and manage the chip's memory for the profiles, which on this chip is
 the driver's work in MediaTek's source. About 300 to 500 lines
-(assumed), and two weeks with a router and two kinds of clients for tests. **Not known: whether the
-firmware we load (linux-firmware's `mt7663_n9_rebb.bin`) takes the commands**: the file shows
-no readable text, so only a test on a router tells. That test is the first step,
-about a day: send the "sounding on" command, and look at the answer and at the air. If
-it refuses, all the rest is pointless.
+(assumed), and two weeks with a router and two kinds of clients for tests. **The firmware we load
+(linux-firmware's `mt7663_n9_rebb.bin`) has the function** (measured 2027-01-02 on an H660GM-A): it
+answered two reading questions about the beamforming memory with data, and refused a command number that
+does not exist. **Not known: whether a beam comes out of it**, and whether a client gets a stronger
+signal. The next step would be to send the "sounding on" command, and look at the answer and at the air.
 
 ### Other routers
 
