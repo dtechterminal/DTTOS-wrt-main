@@ -33,7 +33,7 @@ Read from the engine's option registers and its register description (EIP-93 3.0
 | ARC4 | yes | no. Broken, leave it |
 | MD5, SHA-1, SHA-224, SHA-256, each with HMAC | yes | yes |
 | Cipher and HMAC in one pass | yes | yes, for IPsec |
-| Whole packets of IPsec ESP, TLS 1.0/1.1, DTLS, SRTP: header, padding, number and tag | yes, old versions | no. The stock firmware uses ESP. Linux has no place to plug it in, and it would save only the CPU's small part |
+| Whole packets of IPsec ESP, TLS 1.0/1.1, DTLS, SRTP: header, padding, number and tag | yes, old versions | no. The stock firmware uses ESP. For Linux, patches for ESP on another chip with this engine were posted in May 2026: 17 % faster than with the engine as a plain cipher. Their author withdrew them, because that chip has a faster unit. Something for later, if the VPN is built |
 | Pseudo-random numbers | yes, but it needs a seed from elsewhere | no. Not a source of randomness |
 | CBC-MAC, XCBC, AES-CMAC | **no**, the option bits are 0 | built from AES-CBC: 0093 |
 | AES-GCM, GMAC | **no** GHASH | AES half in the engine: 0094 |
