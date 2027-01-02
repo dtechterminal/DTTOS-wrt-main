@@ -19,7 +19,11 @@
 #   notes    (only when named) print the changelog section
 #   readme   (only when named) put this release's one-liners in README.md
 #   tckey    (only when named) print the host-tools/toolchain cache key
+#   restored (only when named, before toolchain) staging_dir/host and the
+#            toolchain came back from a cache: they are up to date
 #   base     (only when named) print the pinned OpenWrt base commit
+#   target   (only when named) print the OpenWrt target of this router, when its
+#            chip has a shared kernel (configs/kernel), else nothing
 #   cortex   (only when named, after prepare and toolchain) build the Cortex
 #            packages alone, without a kernel or an image, and bundle them in
 #            DIST for routers to install without a restart (ci/cortex.sh)
@@ -46,7 +50,10 @@
 #                G-2425G's, and wins where both have a line), files.drop
 #                (shared overlay parts it must not have) and files/ (its
 #                own). With openwrt-patches/*.patch (optional: a board
-#                OpenWrt does not have) those go on top of ours. Not set:
+#                OpenWrt does not have) those go on top of ours. They describe
+#                the board only: routers with the same chip share one kernel
+#                (configs/kernel), and the same OPENWRT_DIR can serve all of
+#                them, one after another (ci/all-routers.sh). Not set:
 #                the G-2425G.
 #                A router with another chip also says in device.sh:
 #                TARGET (OpenWrt target/subtarget, default econet/en7528),
@@ -114,6 +121,9 @@ IMG_PREFIX=$IMG_BASE-$DEVICE
 [ -n "$DEVICE_DIR" ] || PROFILES="$NOKIA $NOKIA_415M"
 PROFILES=${PROFILES:-$DEVICE}
 IMAGES=${IMAGES:-tclinux.trx sysupgrade.bin}
+# All routers with a chip have one kernel, when the chip has this list: what
+# their modules are on top of the shared config's (shared_kernel)
+KERNEL_LIST=$TOP/configs/kernel/${TARGET/\//-}.packages
 
 OPENWRT_DIR=$(realpath -m "${OPENWRT_DIR:-$TOP/openwrt}")
 FLAVOUR=${FLAVOUR:-release}
@@ -220,13 +230,12 @@ case "$RELEASE" in *[!A-Za-z0-9._+-]*|'') die "bad RELEASE name: $RELEASE";; esa
 
 patch_ids() { git patch-id --stable | cut -d' ' -f1 | sort; }
 
-# the patches of this build in the order they go on: openwrt-patches/, then
-# the ones another device brings (its board, when OpenWrt does not have it)
-tree_patches() {
-	local p
-	for p in "$TOP"/openwrt-patches/*.patch ${DEVICE_DIR:+"$DEVICE_DIR"/openwrt-patches/*.patch}; do
-		[ ! -f "$p" ] || printf '%s\n' "$p"
-	done
+# the patches every router's tree has, and the ones of this router (its board,
+# when OpenWrt does not have it), each in the order they go on
+parent_patches() { find "$TOP/openwrt-patches" -maxdepth 1 -name '*.patch' | LC_ALL=C sort; }
+device_patches() {
+	[ -n "$DEVICE_DIR" ] && [ -d "$DEVICE_DIR/openwrt-patches" ] || return 0
+	find "$DEVICE_DIR/openwrt-patches" -maxdepth 1 -name '*.patch' | LC_ALL=C sort
 }
 
 # Each file a patch changes needs its "diff --git" line: git applies the patch
@@ -237,12 +246,16 @@ check_patch_files() {
 	while read -r p; do
 		bad=$(awk '/^diff --git / { d = 1 } /^\+\+\+ / && old != "" { if (!d) print old; d = 0 } { old = /^--- ./ ? $2 : "" }' "$p")
 		[ -z "$bad" ] || die "$(basename "$p"): no \"diff --git\" line above \"---\" of $(echo $bad)"
-	done < <(tree_patches)
+	done < <(parent_patches; device_patches)
 }
 
+# The tree is the base and our patches as commits. This router's own patches are
+# only in the files and the index: one tree serves every router with a chip, and
+# OpenWrt's version and dates (the last commit's) are the same for all of them.
 prepare_tree() {
-	local patches
-	mapfile -t patches < <(tree_patches)
+	local patches own have cur want mark=$OPENWRT_DIR/.git/dttos-device
+	mapfile -t patches < <(parent_patches)
+	mapfile -t own < <(device_patches)
 	if [ ! -d "$OPENWRT_DIR/.git" ]; then
 		log "OpenWrt $OPENWRT_BASE + openwrt-patches"
 		git init -q "$OPENWRT_DIR"
@@ -254,14 +267,51 @@ prepare_tree() {
 		log "existing tree $OPENWRT_DIR"
 		git -C "$OPENWRT_DIR" cat-file -e "$OPENWRT_BASE^{commit}" 2>/dev/null ||
 			die "$OPENWRT_DIR does not contain the base commit $OPENWRT_BASE"
-		local want have
-		want=$(cat "${patches[@]}" | patch_ids)
 		have=$(git -C "$OPENWRT_DIR" format-patch -q --stdout "$OPENWRT_BASE..HEAD" | patch_ids)
-		[ "$want" = "$have" ] ||
-			die "$OPENWRT_DIR is not base + openwrt-patches${DEVICE_DIR:+ + the patches of $DEVICE} (patch-ids differ)"
-		git -C "$OPENWRT_DIR" diff --quiet HEAD -- . ':!feeds.conf' ||
-			die "$OPENWRT_DIR has uncommitted changes to tracked files"
+		if [ "$have" != "$(cat "${patches[@]}" | patch_ids)" ]; then
+			# a tree from before, with this router's patches as commits too: the
+			# files stay, only those commits go
+			[ ${#own[@]} -gt 0 ] && [ "$have" = "$(cat "${patches[@]}" "${own[@]}" | patch_ids)" ] ||
+				die "$OPENWRT_DIR is not base + openwrt-patches (patch-ids differ)"
+			git -C "$OPENWRT_DIR" diff --quiet HEAD -- . ':!feeds.conf' ||
+				die "$OPENWRT_DIR has uncommitted changes to tracked files"
+			git -C "$OPENWRT_DIR" reset -q --soft "HEAD~${#own[@]}"
+			git -C "$OPENWRT_DIR" write-tree > "$mark"
+		fi
 	fi
+	# from the patches of the router before (or none) to this one's. Anything
+	# else in the files is somebody's work
+	git -C "$OPENWRT_DIR" update-index -q --refresh || true
+	cur=$(git -C "$OPENWRT_DIR" write-tree)
+	git -C "$OPENWRT_DIR" diff --quiet -- . ':!feeds.conf' &&
+		{ [ "$cur" = "$(git -C "$OPENWRT_DIR" rev-parse 'HEAD^{tree}')" ] || [ "$cur" = "$(cat "$mark" 2>/dev/null)" ]; } ||
+		die "$OPENWRT_DIR has uncommitted changes to tracked files"
+	want=$(device_tree ${own[@]+"${own[@]}"}) || die "the patches of $DEVICE do not apply"
+	[ "$cur" != "$want" ] || return 0
+	echo "$want" > "$mark"
+	git -C "$OPENWRT_DIR" read-tree --reset -u "$want"
+}
+
+# device_tree PATCH...: the git tree of HEAD with these patches
+device_tree() {
+	local p
+	(
+		GIT_INDEX_FILE=$(mktemp -u) && export GIT_INDEX_FILE
+		trap 'rm -f -- "$GIT_INDEX_FILE"' EXIT
+		cd "$OPENWRT_DIR" && git read-tree HEAD || exit 1
+		for p; do git apply --cached --whitespace=nowarn "$p" || exit 1; done
+		git write-tree
+	)
+}
+
+# A router's patches may describe its board and no more, when its chip has a
+# shared kernel. Anything below patches-*/ or files/ would be another kernel
+check_board_patches() {
+	local other
+	[ -f "$KERNEL_LIST" ] || return 0
+	other=$(git -C "$OPENWRT_DIR" diff --cached --name-only HEAD |
+		grep -vE "^target/linux/${TARGET%/*}/(dts|image|base-files)/") || return 0
+	die "the patches of $DEVICE change more than its board: $(echo $other). Every router with this chip has the same kernel and packages (configs/kernel): such a change goes into openwrt-patches/ of DTTOS-wrt-main, and does nothing on the others"
 }
 
 # configs/feed-patches/<feed>/*.patch: our changes to feed packages (git
@@ -411,6 +461,65 @@ seed_config() {
 	cat "$DEVICE_DIR/diffconfig"
 }
 
+# What the .config FILE makes of the kernel: the options of its packages, and
+# its own. The same lines are the same kernel
+kernel_options() {
+	local v
+	v=$(sed -n 's/^KERNEL_PATCHVER:=//p' "$OPENWRT_DIR/target/linux/${TARGET%/*}/Makefile")
+	[ -n "$v" ] || die "no KERNEL_PATCHVER for ${TARGET%/*}"
+	grep -E '^(# )?CONFIG_KERNEL_' "$1" | sort
+	(cd "$OPENWRT_DIR" && ./scripts/package-metadata.pl kconfig tmp/.packageinfo "$1" "$v")
+}
+
+# One kernel for all routers with this chip: the modules that another one needs
+# are built too (=m) and not in the image. The kernel is the one of the shared
+# config with configs/kernel/<target>.packages; a router that would get
+# another one is refused, before anything is built.
+shared_kernel() {
+	local c=$OPENWRT_DIR/.config ref=$OPENWRT_DIR/.config.kernel k y0 y1 d
+	[ -f "$KERNEL_LIST" ] || return 0
+	log "the kernel of all routers with ${TARGET#*/}"
+	mv "$c" "$c.own"
+	(DEVICE_DIR='' PROFILES="$NOKIA $NOKIA_415M" && seed_config) |
+		if [ "$FLAVOUR" = release ]; then grep -v '^CONFIG_PACKAGE_kmod-.*=m$'; else cat; fi > "$c"
+	[ "${CCACHE:-0}" != 1 ] || printf 'CONFIG_DEVEL=y\nCONFIG_CCACHE=y\n' >> "$c"
+	sed -n 's/^\(kmod-[a-z0-9-]*\)$/CONFIG_PACKAGE_\1=m/p' "$KERNEL_LIST" >> "$c"
+	owmake defconfig >/dev/null
+	mv "$c" "$ref"; mv "$c.own" "$c"
+	for k in $(sed -n 's/^kmod-[a-z0-9-]*$/CONFIG_PACKAGE_&/p' "$KERNEL_LIST"); do
+		grep -q "^$k=" "$ref" || die "${KERNEL_LIST#"$TOP"/}: OpenWrt does not know ${k#CONFIG_PACKAGE_}"
+	done
+	y0=$(grep '^CONFIG_PACKAGE_.*=y$' "$c" | sort)
+	for k in $(sed -n 's/^\(CONFIG_PACKAGE_kmod-[^=]*\)=[ym]$/\1/p' "$ref"); do
+		grep -q "^$k=" "$c" || { sed -i "/^# $k is not set\$/d" "$c"; echo "$k=m" >> "$c"; }
+	done
+	owmake defconfig >/dev/null
+	y1=$(grep '^CONFIG_PACKAGE_.*=y$' "$c" | sort)
+	[ "$y0" = "$y1" ] || { diff <(echo "$y0") <(echo "$y1") || true; die "the other routers' kernel modules changed the image package set"; }
+	d=$(diff <(kernel_options "$ref") <(kernel_options "$c")) ||
+		die "$DEVICE would get a kernel of its own (< all routers, > this one):
+$d
+A kernel module it needs goes into ${KERNEL_LIST#"$TOP"/}, a kernel option into the shared config"
+}
+
+# The kernel that was built, for every image from this tree: the same sources
+# and options have to give the same vmlinux and .config, or the routers do
+# not share it
+check_shared_kernel() {
+	local k=$OPENWRT_DIR/.kernel-built dir of is
+	[ -f "$KERNEL_LIST" ] || return 0
+	dir=$(echo "$OPENWRT_DIR"/build_dir/target-*/linux-"${TARGET/\//_}"/linux-*/vmlinux)
+	[ -f "$dir" ] || die "no kernel in build_dir"
+	dir=${dir%/vmlinux}
+	of=$({ git -C "$OPENWRT_DIR" rev-parse HEAD; kernel_options "$OPENWRT_DIR/.config"; } | sha256sum | cut -c1-64)
+	is=$(cat "$dir/vmlinux" "$dir/.config" | sha256sum | cut -c1-64)
+	if [ "$(cut -d' ' -f1 "$k" 2>/dev/null)" = "$of" ]; then
+		[ "$(cut -d' ' -f2 "$k")" = "$is" ] || die "the kernel of $DEVICE is not the one of the image before it from the same sources"
+		log "the kernel is the one of the image before"
+	fi
+	echo "$of $is" > "$k"
+}
+
 prepare_config() {
 	local c=$OPENWRT_DIR/.config
 	local dc=$OPENWRT_DIR/.config.seed
@@ -461,6 +570,10 @@ prepare_config() {
 		y1=$(grep '^CONFIG_PACKAGE_.*=y$' "$c" | sort)
 		[ "$y0" = "$y1" ] || { diff <(echo "$y0") <(echo "$y1") || true; die "the voice add-on changed the image package set"; }
 	fi
+	# the voice add-on's packages and their libraries (bundle_voice_addon). What
+	# comes next is built for other routers
+	sed -n 's/^CONFIG_PACKAGE_\(.*\)=m$/\1/p' "$c" > "$OPENWRT_DIR/.config.addon"
+	shared_kernel
 	if [ -n "$DEVICE_DIR" ]; then
 		grep -q "^CONFIG_TARGET_${TARGET/\//_}_DEVICE_${PROFILES%% *}=y" "$c" || die "device not selected after defconfig"
 	else
@@ -485,7 +598,7 @@ prepare_config() {
 	for p in $(grep -E '^CONFIG_PACKAGE_(luci-app-cortex|luci-theme-cortex|cortex-[a-z-]+)=y$' "$dc"); do
 		grep -qx "$p" "$c" || die "${p%=y} is not in the image after defconfig (cortex feed not installed?)"
 	done
-	[ -z "$DEVICE_DIR" ] || ! grep -E "^CONFIG_PACKAGE_($DROP_PACKAGES)=" "$c" ||
+	[ -z "$DEVICE_DIR" ] || ! grep -E "^CONFIG_PACKAGE_($DROP_PACKAGES)=y" "$c" ||
 		die "a package $DEVICE must not have is still selected (above)"
 	# and the image's apk feed list leaves out the feeds that are ours
 	own_feeds_off "$c" "after defconfig"
@@ -500,6 +613,7 @@ stage_prepare() {
 	stage_lint
 	need_dev_key
 	prepare_tree
+	check_board_patches
 	check_openwrt_feeds
 	prepare_feeds
 	check_updater_assets
@@ -521,7 +635,7 @@ stage_tckey() {
 	[ -f "$OPENWRT_DIR/.config" ] || die "run the prepare stage first"
 	{
 		echo "$OPENWRT_BASE"
-		git -C "$OPENWRT_DIR" diff "$OPENWRT_BASE" HEAD -- tools toolchain include scripts rules.mk \
+		git -C "$OPENWRT_DIR" diff --cached "$OPENWRT_BASE" -- tools toolchain include scripts rules.mk \
 			'target/linux/generic/kernel-*'
 		grep -E '^CONFIG_(GCC|BINUTILS|LIBC|MUSL|GDB|TOOLCHAIN|EXTERNAL_TOOLCHAIN|KERNEL_HEADERS|LINUX_|USE_|SSP|PKG_FORTIFY|PKG_CC|CCACHE|DEVEL|SOFT_FLOAT|CPU_TYPE|ARCH|TARGET_(ARCH|BOARD|SUBTARGET|SUFFIX|OPTIMIZATION|CFLAGS|mips|econet))' \
 			"$OPENWRT_DIR/.config" | sort
@@ -537,14 +651,41 @@ stage_toolchain() {
 	"$TOP/ci/kernel-asks.sh" "$OPENWRT_DIR" ||
 		die "the kernel's configuration would stop and ask for the options above (none above: the check itself failed). Answer each in the KCONFIG of the package that opens it"
 	log "tools and toolchain"
-	owmake -j"$JOBS" tools/install toolchain/install || owmake -j1 V=s tools/install toolchain/install
+	# OpenWrt's own "the toolchain is finished" stamp, which needs the host
+	# tools' one. Not tools/install and toolchain/install: those do not look at
+	# the stamps and build everything again when build_dir/ is not there
+	local stamp
+	stamp=$(toolchain_dir)/stamp/.toolchain_compile
+	owmake -j"$JOBS" "$stamp" || owmake -j1 V=s "$stamp"
+	[ -f "$stamp" ] || die "no $stamp after the toolchain was built"
+}
+
+# where OpenWrt installs the toolchain of this .config
+toolchain_dir() {
+	local d
+	d=$(make --no-print-directory -s -C "$OPENWRT_DIR" OPENWRT_BUILD=1 val.TOOLCHAIN_DIR | tail -n 1)
+	case $d in "$OPENWRT_DIR"/staging_dir/toolchain-*) printf '%s\n' "$d" ;; *) die "OpenWrt does not name its toolchain's folder ($d)" ;; esac
+}
+
+# OpenWrt builds again what has a source newer than its stamp, and a fresh
+# checkout makes every source new. All stamps get the same time: some of them
+# are compared with each other
+stage_restored() {
+	local now=$OPENWRT_DIR/staging_dir/.restored
+	[ -f "$(toolchain_dir)/stamp/.toolchain_compile" ] || die "the restored toolchain is not a finished one"
+	touch "$now"
+	find "$OPENWRT_DIR"/staging_dir/host "$OPENWRT_DIR"/staging_dir/toolchain-* \
+		\( -path '*/stamp/.*' -o -name .prereq-build \) -type f -exec touch -r "$now" {} +
 }
 
 stage_image() {
 	[ -f "$OPENWRT_DIR/.config" ] || die "run the prepare stage first"
-	if [ -z "$DEVICE_DIR" ]; then image_flash_tools; else owmake package/base-files/clean; fi
+	[ -n "$DEVICE_DIR" ] || image_flash_tools
+	# the address and the board files of the router before would stay in it
+	owmake package/base-files/clean
 	log "image"
 	owmake -j"$JOBS" || owmake -j1 V=s
+	check_shared_kernel
 }
 
 # package NAME -> the folder of its source
@@ -621,7 +762,7 @@ check_image() {
 
 # check_rootfs SYSUPGRADE PROFILE: the root filesystem of an image
 check_rootfs() {
-	local sup=$1 profile=$2 tmp df n own f want
+	local sup=$1 profile=$2 tmp df n own f want hits
 	tmp=$(mktemp -d)
 	tar -xOf "$sup" "sysupgrade-$profile/root" > "$tmp/root"
 	"$OPENWRT_DIR/staging_dir/host/bin/unsquashfs4" -no-progress -d "$tmp/r" "$tmp/root" \
@@ -655,6 +796,9 @@ check_rootfs() {
 	for f in $want; do
 		[ -s "$tmp/r/$f" ] || die "image is missing /$f"
 	done
+	# what was built for other routers only is not in it (their laser drivers)
+	hits=$(grep -Fx -f <(sed -n 's/^CONFIG_PACKAGE_\(.*\)=m$/P:\1/p' "$OPENWRT_DIR/.config") "$tmp/r/lib/apk/db/installed" || true)
+	[ -z "$hits" ] || die "$profile: the image has packages it must not have: $(echo $hits)"
 	# base-files has one of its own, which would erase without its checks
 	grep -q /usr/sbin/g2425g-reset "$tmp/r/sbin/firstboot" || die "the image's /sbin/firstboot is not g2425g-reset's"
 	while read -r f; do
@@ -892,7 +1036,7 @@ stage_bundle() {
 	ls -l "$DIST"
 }
 
-# voice-addon.tar: every =m package (the add-on set and the libraries
+# voice-addon.tar: every =m package of this router (the add-on set and the libraries
 # kconfig added for it), PACKAGES (their names) and packages.adb, an index
 # signed with this build's key. The image's /etc/apk/keys carries the
 # matching public key (base-files), so apk on the box checks the index
@@ -913,7 +1057,7 @@ bundle_voice_addon() {
 	rm -rf "$tmp"
 
 	tmp=$(mktemp -d)
-	names=$(sed -n 's/^CONFIG_PACKAGE_\(.*\)=m$/\1/p' "$c")
+	names=$(cat "$OPENWRT_DIR/.config.addon")
 	local info abi
 	info=$(echo "$OPENWRT_DIR"/staging_dir/target-*/pkginfo)
 	[ -d "$info" ] || die "voice add-on: no pkginfo in the staging dir (build stage)"
@@ -1534,6 +1678,7 @@ for s in "${stages[@]}"; do
 	prepare) stage_prepare ;;
 	build) stage_toolchain; stage_image ;;
 	toolchain) stage_toolchain ;;
+	restored) stage_restored ;;
 	image) stage_image ;;
 	bundle) stage_bundle ;;
 	check) stage_check ;;
@@ -1541,6 +1686,7 @@ for s in "${stages[@]}"; do
 	notes) changelog ;;
 	tckey) stage_tckey ;;
 	base) echo "$OPENWRT_BASE" ;;
+	target) [ ! -f "$KERNEL_LIST" ] || echo "$TARGET" ;;
 	facts) stage_facts ;;
 	cortex) stage_cortex ;;
 	lint) stage_lint ;;

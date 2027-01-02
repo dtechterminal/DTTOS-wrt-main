@@ -1,0 +1,4 @@
+# topic shared-build: the kernel, its modules and the packages are built once for
+# all routers with a chip. What one router needs is its choice of packages
+# (device/diffconfig, DROP_PACKAGES), never a condition inside a package.
+TARGET_(DEVICE_)?[a-z0-9_]+_DEVICE_[a-z0-9]	a package with other content or dependencies per router cannot be built once: put the difference into a package of its own and select it in the router's diffconfig	-	packages/*/Makefile,packages/*/Config.in	+TARGET_econet_en7528_DEVICE_some_board:g2425g-fxs

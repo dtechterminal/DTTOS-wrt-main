@@ -1,30 +1,62 @@
-# Try a branch of this repository: build the Nokia G-2425G's full image from
-# it, with every check, and publish nothing. For kernel, OpenWrt and feed
-# bumps, which the host tests cannot judge. By hand, about an hour:
+# Try a commit of this repository: one shared build of the kernel and the
+# packages, then the full image of every router with that chip, with every
+# check. Publishes nothing. For kernel, OpenWrt and feed bumps, which the host
+# tests cannot judge. By hand, about an hour:
 #   gh workflow run image.yml --ref <branch>
-# A change that needs a new device/ too: add -f child_ref=<branch of the
-# Nokia's repository>
+# A change that needs a new device/ too: add -f h660gm_a=<branch of that router's
+# repository>. Each router built on its own, to compare: -f shared=false
+#
+# On main it also leaves the shared build for the routers' own builds of the same
+# commit (ci/shared-tree.sh).
 name: image
 
 on:
   workflow_dispatch:
     inputs:
-      child_ref:
+      g2425g:
         description: "Branch of the Nokia's repository"
-        required: false
         default: main
+      h660gm_a:
+        description: "Branch of the H660GM-A's repository"
+        default: main
+      rh821gwv_dg:
+        description: "Branch of the RH821GWV-DG's repository"
+        default: main
+      shared:
+        description: "One shared build (false: each router builds everything)"
+        type: boolean
+        default: true
 
 permissions:
   contents: read
 
 concurrency:
-  group: image-${{ github.ref }}
+  group: image-${{ github.ref }}-${{ inputs.shared }}
   cancel-in-progress: true
 
 jobs:
-  nokia:
+  shared:
+    if: inputs.shared
     uses: ./.github/workflows/build-image.yml
     with:
-      child: dtechterminal/g2425g-openwrt
-      child_ref: ${{ inputs.child_ref }}
+      make_shared: true
       parent_ref: ${{ github.sha }}
+
+  routers:
+    needs: shared
+    if: ${{ !cancelled() && needs.shared.result != 'failure' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { child: g2425g-openwrt, ref: "${{ inputs.g2425g }}" }
+          - { child: dttos-h660gm-a, ref: "${{ inputs.h660gm_a }}" }
+          - { child: dttos-rh821gwv-dg, ref: "${{ inputs.rh821gwv_dg }}" }
+    uses: ./.github/workflows/build-image.yml
+    with:
+      child: dtechterminal/${{ matrix.child }}
+      child_ref: ${{ matrix.ref }}
+      parent_ref: ${{ github.sha }}
+      artifact: firmware-${{ matrix.child }}-${{ github.run_id }}
+      shared: ${{ inputs.shared }}
+      shared_run: ${{ github.run_id }}

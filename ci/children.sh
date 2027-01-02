@@ -54,7 +54,7 @@ affects)
 	# ci/build.sh makes the image; the rest of ci/, the tests and the
 	# release signing tools (they run after the build, not during it) do not
 	printf '%s\n' "$files" |
-		grep -Ev '^$|^(notes|docs|handoff|\.github|tools/(test|release)|ci/ssot\.d)/|^ci/(ssot|test-lint|children|cortex|kernel-asks)\.|^packages/[^/]*/tests/|\.md$|^(LICENSE|\.gitignore)$' |
+		grep -Ev '^$|^(notes|docs|handoff|\.github|tools/(test|release)|ci/ssot\.d)/|^ci/(ssot|test-lint|children|cortex|kernel-asks|shared-tree|all-routers)\.|^packages/[^/]*/tests/|\.md$|^(LICENSE|\.gitignore)$' |
 		grep -q .
 	;;
 next-tag)

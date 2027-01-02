@@ -20,11 +20,18 @@ repository (`ci/children.tsv`) with its `device/` directory and `parent.lock`.
   A router with another chip names its OpenWrt target, its image files and its
   own image check in `device.sh` (`TARGET`, `IMAGES`, `device_check_images`).
   More files for its release come from `device_bundle` there.
+- Routers with the same chip have one kernel, one set of modules and one set of
+  packages (`configs/kernel/<target>.packages`; now: the Nokia, the H660GM-A and
+  the RH821GWV-DG). They are built once, then each router's image is put together in the
+  same OpenWrt tree: `ci/all-routers.sh <child>...` on a PC, `image.yml` on GitHub.
+  So a child's `openwrt-patches/` may change only its board (`dts`, `image`,
+  `base-files`), and nothing in a package may ask which router it is for. The build stops
+  when a router would get a kernel of its own, or has a package of another one.
 - `.github/workflows/build-child.yml` (with `build-image.yml`) is the one release workflow. Children
   call it at `main`, so a mistake in it stops every router's releases.
   A child whose parent a person moves passes `parent: lock`: then it builds the
   commit in its `parent.lock`, not the newest.
-- `gh workflow run image.yml --ref <branch>` builds the Nokia image from a
+- `gh workflow run image.yml --ref <branch>` builds the images of these three from a
   branch and publishes nothing. Do it before merging a kernel or OpenWrt bump.
 - Cortex (luci-cortex without its kernel module) has releases of its own,
   which install without a restart: `.github/workflows/build-cortex.yml`, notes
@@ -71,6 +78,7 @@ there. Do not type it out a second time.
 | Whose logo and photo the web UI shows | `maker.json` beside the pictures: the Nokia's in luci-theme-cortex, another router's in its `device/files/www/luci-static/cortex` | `header.ut` alone reads it (`configs/feed-patches/cortex/210-makers-look.patch`); pages ask `<html data-maker data-logo data-photo>`. Guard: luci-cortex `tests/ssot`. Test: `tests/brand` there |
 | mDNS between networks (devices find each other across VLANs): off at first, which networks, the firewall rule of each zone, which goes with the switch | `/etc/config/mdns_repeater` and the start script of `mdns-repeater`, both from `configs/feed-patches/packages/120-mdns-repeater-networks.patch` | The web UI (Settings > Networks) writes `enabled` and `network` only, and hides the setting where the file has no `enabled`. The rules are not in the firewall's settings: fw4 reads them from the service. Guard: `ci/ssot.d/mdns.tsv`. Test: `tools/test/mdns-networks` |
 | Factory reset: what is erased, when it must wait, the address, DHCP and WiFi afterwards, and the check at the next start | `configs/files/usr/sbin/g2425g-reset` (the address itself: `CONFIG_TARGET_PREINIT_IP`) | `rc.button/reset`, `/sbin/firstboot` (LuCI's page, TR-069) and ubus `g2425g.reset` run it. The web UI asks `g2425g.reset status`. Test: `tools/test/factory-reset`. Guard: `ci/ssot.d/factory-reset.tsv` |
+| The kernel of a chip, shared by its routers: its options are the shared config's (`configs/g2425g-test.diffconfig`), its modules those and `configs/kernel/<target>.packages`, which has what another router needs on top | `ci/build.sh` `shared_kernel` | every build compares its own kernel options with these. The built tree on GitHub: `ci/shared-tree.sh`. Guard: `ci/ssot.d/shared-build.tsv`. Tests: `tools/test/shared-kernel`, `shared-tree`, `board-patches` |
 | Release: repo slug, tag format, asset names, notes heading, tools list | `ci/build.sh` and `voice-addon.sh` (on the router: `cortex-update.settings.repo`) | checked by `ci/ssot.d/release.*` and `ci/build.sh lint` |
 | SSH key exchange the image's dropbear must offer (post-quantum ML-KEM768 and sntrup761 hybrids, Curve25519 and DH group14 fallbacks) | `ci/build.sh` `SSH_KEX` | `configs/g2425g-test.diffconfig` selects each `CONFIG_DROPBEAR_*` symbol. `ci/build.sh` checks it in lint (diffconfig), prepare (`.config` after defconfig) and the image check (strings of the built `/usr/sbin/dropbear`). Guard: `ci/ssot.d/ssh.tsv` |
 | Crypto engine (EIP-93): what its driver must do because the engine does not (compare the tag of every IPsec packet), ring and batch sizes, the promise `CRYPTO_TFM_REQ_DMA_QUIET` | the kernel patches in `openwrt-patches/0091` to `0096`, explained in `notes/research/hw-accel.md` §7 | IPsec and the network share use it through the kernel's crypto API. Test: `tools/test/eip93` (`test.sh` on a PC, `box/` on a router) |

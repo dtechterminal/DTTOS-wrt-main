@@ -1,0 +1,1 @@
+ifneq ($(CONFIG_TARGET_DEVICE_econet_en7528_DEVICE_nokia_g-2425g),)

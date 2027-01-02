@@ -9,7 +9,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=g2425g-fxs
 PKG_VERSION:=1.0
-PKG_RELEASE:=9
+PKG_RELEASE:=10
 PKG_LICENSE:=GPL-2.0-only
 PKG_MAINTAINER:=Ankur Pandey <ankurpandeyvns@gmail.com>
 
@@ -47,13 +47,15 @@ endef
 
 define Package/g2425g-fxs/install
 	$(INSTALL_DIR) $(1)/etc/init.d $(1)/etc/config $(1)/etc/uci-defaults \
-		$(1)/lib/upgrade/keep.d $(1)/usr/share/g2425g-fxs
+		$(1)/lib/upgrade/keep.d $(1)/usr/share/g2425g-fxs $(1)/usr/libexec/g2425g-voice
 	$(INSTALL_BIN) ./files/g2425g-fxs.init $(1)/etc/init.d/g2425g-fxs
 	$(INSTALL_CONF) ./files/g2425g-fxs.config $(1)/etc/config/g2425g-fxs
 	$(INSTALL_BIN) ./files/g2425g-fxs.uci-defaults $(1)/etc/uci-defaults/90-g2425g-fxs
 	$(INSTALL_DATA) ./files/g2425g-fxs.keep $(1)/lib/upgrade/keep.d/g2425g-fxs
 	$(INSTALL_DATA) ./files/firmware.list $(1)/usr/share/g2425g-fxs/firmware.list
 	$(INSTALL_DATA) ./files/fxs.env $(1)/usr/share/g2425g-fxs/fxs.env
+	# the phone service's process (g2425g-voice), only where a phone port is
+	$(INSTALL_BIN) ../g2425g-voice/files/g2425g-voice.run $(1)/usr/libexec/g2425g-voice/run
 endef
 
 $(eval $(call BuildPackage,g2425g-fxs))

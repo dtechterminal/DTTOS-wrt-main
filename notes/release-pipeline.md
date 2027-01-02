@@ -141,10 +141,28 @@ without a restart; the firmware still has them in the image.
   linked into a release tree.
 - **Feeds pinned** in `configs/feeds.conf` to the revisions of the owner's tree,
   through the GitHub mirrors.
+- **One kernel for all routers with a chip.** OpenWrt makes the kernel's options from the
+  packages that are selected, built (`=m`) or in the image (`=y`) alike. So each
+  router's `.config` has the modules of all of them, its own as `=y` and the others' as
+  `=m`, and the kernel is the same. The image check looks that none of the `=m` ones is
+  in the image: a router never has the laser driver of another board.
+  A router's own patches are not commits in the OpenWrt tree, only changes of its files:
+  the version and the dates that go into the kernel and the packages come from the last
+  commit. `prepare` takes the patches of the router before out and puts the next ones
+  in, and refuses a tree with anybody else's changes. After that, `make` has only the
+  board files, the root filesystem and the image to do.
+- **The built tree on GitHub.** `image.yml` keeps it as an artifact of its run, for 7
+  days. A router's build finds it by the parent commit and a hash of what goes into it, checks that
+  `image.yml` on main of this repository made it, and the sum GitHub has for it, and
+  else builds everything itself and says why. Artifacts are public, so the key that
+  signs the packages does not go in: each router's build makes a key of its own, as before.
 - **CI caches** `dl/` and `staging_dir/{host,toolchain-*}`, keyed on the OpenWrt base,
-  the patches and the `.config` hash; after a restore the stamp files are touched so
-  OpenWrt does not rebuild tools and toolchain (its timestamp check compares stamps
-  with the freshly checked-out sources). The toolchain cache is saved right after the
+  the patches and the `.config` hash; after a restore `ci/build.sh restored` gives the
+  stamp files one new time, so OpenWrt does not rebuild tools and toolchain (its
+  timestamp check compares stamps with the freshly checked-out sources). The toolchain
+  stage asks for OpenWrt's stamp of the finished toolchain: `tools/install` and
+  `toolchain/install` look for `build_dir/`, which is not in the cache, and built
+  everything again on every run until 2027-01-02. The toolchain cache is saved right after the
   toolchain step, so a failed image build still leaves a warm cache.
 - **Run time** on a 4-core `ubuntu-24.04` runner: estimated ~2.5–3 h cold (tools
   ~25 min, toolchain ~40 min, kernel + packages + LuCI ~90 min), ~1–1.5 h warm. The
