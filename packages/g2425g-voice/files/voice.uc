@@ -220,7 +220,7 @@ export const CDR_MODULE = 'cdr_custom.so';
 /* where the generator writes the Asterisk config (tmpfs) and the service's
  * runtime state: state.json (the service, /etc/init.d/g2425g-voice),
  * render.json (the generator's summary), the voice add-on installer's
- * progress and lock, the servers seen answering OPTIONS (reachable()),
+ * progress and lock, the servers known to answer OPTIONS (reachable()),
  * the call log's "seen up to" mark and the generated passwords' uci delta.
  * The shell scripts take them from /usr/share/g2425g-voice/paths.sh
  * (files/voice-paths.sh, checked against these by ci/ssot.d/voice.sh). */
@@ -633,6 +633,9 @@ export function remote_port(transport) {
 
 /* an account's registration expiry, seconds */
 export const EXPIRY = { min: 60, max: 86400, default: '3600' };
+
+/* seconds between two OPTIONS to a server (and to the web phone) */
+export const QUALIFY_FREQUENCY = 30;
 
 /* the default tone region (indications zone), and zones that are another
  * zone's older variant rather than a country */
@@ -1412,7 +1415,7 @@ export function render(cfg, opts) {
 		p += `dtmf_mode=rfc4733\ncallerid="Web phone" <${wp.extension != '' ? wp.extension : WEBPHONE_USER}>\n\n`;
 		p += `[${n}-auth]\ntype=auth\nauth_type=userpass\nusername=${WEBPHONE_USER}\npassword=${esc(wp.password)}\n\n`;
 		/* several browser tabs; contacts of closed tabs time out */
-		p += `[${n}]\ntype=aor\nmax_contacts=5\nremove_existing=yes\nqualify_frequency=30\n`;
+		p += `[${n}]\ntype=aor\nmax_contacts=5\nremove_existing=yes\nqualify_frequency=${QUALIFY_FREQUENCY}\n`;
 	}
 
 	for (let a in accounts) {
@@ -1439,7 +1442,7 @@ export function render(cfg, opts) {
 		/* OPTIONS every 30 s keep the conntrack entry of the registration
 		 * flow alive, so calls from the registrar get in with no open port */
 		a.contact = sip_uri(contact_host, contact_port, t);
-		p += `[${n}]\ntype=aor\ncontact=${esc(a.contact)}\nqualify_frequency=${a.qualify == '0' ? 0 : 30}\n\n`;
+		p += `[${n}]\ntype=aor\ncontact=${esc(a.contact)}\nqualify_frequency=${a.qualify == '0' ? 0 : QUALIFY_FREQUENCY}\n\n`;
 
 		p += `[${n}]\ntype=registration\ntransport=${tr}\n`;
 		p += `server_uri=${esc(sip_uri(a.registrar, rport, t))}\n`;
@@ -1920,11 +1923,11 @@ export function parse_contacts(text) {
  * contact is unavail) is reported as state "unreachable" instead, so the
  * VoIP LED and the web page follow the line within about 30 s. regs and
  * contacts: parse_registrations() and parse_contacts(); returns a copy.
- * answered: { <aor>: true } for the servers seen answering OPTIONS. Some
- * never answer them (Tata Play's landline server takes REGISTER and calls
- * but ignores OPTIONS): their contact is always unavail, which says
- * nothing, so with answered given only a server that answered before
- * counts as gone. null: every unavail counts.
+ * answered: { <aor>: true } for the servers known to answer OPTIONS
+ * (answered_update()). Some never answer them (Tata Play's landline server
+ * takes REGISTER and calls but ignores OPTIONS): their contact is always
+ * unavail, which says nothing, so with answered given only a server that
+ * is known to answer counts as gone. null: every unavail counts.
  */
 export function reachable(regs, contacts, answered) {
 	if (regs == null) return null;
@@ -1932,22 +1935,48 @@ export function reachable(regs, contacts, answered) {
 	let out = {};
 
 	for (let id, r in regs)
-		out[id] = (r.state == 'registered' && contacts?.[id] == 'unavail' && (answered == null || answered[id])) ?
+		out[id] = (r.state == 'registered' && contacts?.[id] == 'unavail' && (answered == null || answered[id] === true)) ?
 			{ ...r, state: 'unreachable' } : r;
 
 	return out;
 }
 
-/* answered (see reachable()) after a look at contacts: an AOR whose
- * contact is avail joins; returns a new map, or null when nothing changed */
-export function answered_update(answered, contacts) {
-	let out = { ...(answered ?? {}) }, changed = false;
+/* how long a contact must stay avail on a registered account before its
+ * server counts as one that answers OPTIONS, seconds: by then Asterisk has
+ * asked more than once since the registration */
+export const ANSWERED_AFTER = 3 * QUALIFY_FREQUENCY;
 
-	for (let id, st in contacts ?? {})
-		if (st == 'avail' && !out[id]) {
-			out[id] = true;
+/*
+ * answered (see reachable()) after a look at regs and contacts; returns a
+ * new map, or null when nothing changed. Airtel's server seems to answer the
+ * OPTIONS sent before the registration (any answer makes the contact avail)
+ * and ignores the ones after it, so one answer proves nothing: an account
+ * joins (true) when it has been registered and avail for ANSWERED_AFTER.
+ * Until then its entry is the time that began. now: seconds of a clock that
+ * is never set (the router's own time jumps at boot).
+ */
+export function answered_update(answered, contacts, regs, now) {
+	let out = { ...(answered ?? {}) }, changed = false;
+	let up = (id) => contacts?.[id] == 'avail' && regs?.[id]?.state == 'registered';
+
+	for (let id in keys(out))
+		if (out[id] !== true && !up(id)) {
+			delete out[id];
 			changed = true;
 		}
+
+	for (let id in keys(regs ?? {})) {
+		if (out[id] === true || !up(id)) continue;
+
+		if (out[id] == null)
+			out[id] = now;
+		else if (now - out[id] >= ANSWERED_AFTER)
+			out[id] = true;
+		else
+			continue;
+
+		changed = true;
+	}
 
 	return changed ? out : null;
 }
@@ -2287,7 +2316,8 @@ export function registrations() {
 	if (t == null)
 		return null;
 
-	/* the servers seen answering OPTIONS, kept in RAM across calls */
+	/* the servers known to answer OPTIONS, kept in RAM across calls */
+	let regs = parse_registrations(t);
 	let cts = parse_contacts(asterisk_rx('pjsip show contacts'));
 	let path = ANSWERED;
 	let ans = null;
@@ -2296,7 +2326,7 @@ export function registrations() {
 	catch (e) { ans = {}; }
 	if (type(ans) != 'object') ans = {};
 
-	let upd = answered_update(ans, cts);
+	let upd = answered_update(ans, cts, regs, clock(true)[0]);
 
 	if (upd) {
 		ans = upd;
@@ -2313,5 +2343,5 @@ export function registrations() {
 		}
 	}
 
-	return reachable(parse_registrations(t), cts, ans);
+	return reachable(regs, cts, ans);
 }

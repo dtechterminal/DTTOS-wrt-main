@@ -41,6 +41,7 @@ const IMS_ENV = '/var/run/g2425g-ims/sip.env';
 const STATE = '/var/run/g2425g-cwmp';
 const CALLS_MAX = 200;
 if (+v >= 60 && +v <= 86400) ok = true;
+p += 'type=aor\nqualify_frequency=30\n';
 let line = a.line != '' ? a.line : 'line0';
 const offer = [ 'evs', 'amrwb', 'amr', 'alaw', 'ulaw' ];
 let fw = '/usr/share/nftables.d/chain-pre/input_wan/30-g2425g-voice.nft';
