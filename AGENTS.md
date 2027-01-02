@@ -22,6 +22,8 @@ repository (`ci/children.tsv`) with its `device/` directory and `parent.lock`.
   More files for its release come from `device_bundle` there.
 - `.github/workflows/build-child.yml` (with `build-image.yml`) is the one release workflow. Children
   call it at `main`, so a mistake in it stops every router's releases.
+  A child whose parent a person moves passes `parent: lock`: then it builds the
+  commit in its `parent.lock`, not the newest.
 - `gh workflow run image.yml --ref <branch>` builds the Nokia image from a
   branch and publishes nothing. Do it before merging a kernel or OpenWrt bump.
 - Cortex (luci-cortex without its kernel module) has releases of its own,
