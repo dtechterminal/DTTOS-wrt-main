@@ -9,23 +9,23 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=g2425g-voice
 PKG_VERSION:=1.0
-PKG_RELEASE:=46
+PKG_RELEASE:=47
 PKG_LICENSE:=GPL-2.0-only
 PKG_MAINTAINER:=Ankur Pandey <ankurpandeyvns@gmail.com>
 
 include $(INCLUDE_DIR)/package.mk
 
-# Only the G-2425G has a phone port that works. On the others this package is for
-# bridge mode, the TR-069 settings and the lists the web UI reads, without the
-# FXS stack, which exists only for the EN7528
+# For every router: bridge mode, the TR-069 settings and the lists the web UI
+# reads. What a phone port needs is in g2425g-fxs and g2425g-dxs-extract, which
+# only a router with one selects, and with them libexec/g2425g-voice/run: the web
+# UI shows its phone pages where that file is. No condition on a router in here:
+# the package is built once for all of them
 define Package/g2425g-voice
   SECTION:=utils
   CATEGORY:=Utilities
   SUBMENU:=Voice over IP
   TITLE:=G-2425G phone service (FXS line, SIP accounts, Asterisk config)
   DEPENDS:=+ucode +ucode-mod-fs +ucode-mod-uci +ucode-mod-ubus +rpcd-mod-ucode +jsonfilter \
-	+TARGET_econet_en7528_DEVICE_nokia_g-2425g:g2425g-fxs +TARGET_econet_en7528_DEVICE_nokia_g-2425g:g2425g-dxs-extract \
-	+TARGET_DEVICE_econet_en7528_DEVICE_nokia_g-2425g:g2425g-fxs +TARGET_DEVICE_econet_en7528_DEVICE_nokia_g-2425g:g2425g-dxs-extract \
 	+curl +ca-bundle
   PKGARCH:=all
 endef
@@ -64,12 +64,6 @@ define Package/g2425g-voice/install
 	$(INSTALL_DATA) ./files/voice.uc $(1)/usr/share/ucode/g2425g/voice.uc
 	$(INSTALL_DATA) ./files/voice-paths.sh $(1)/usr/share/g2425g-voice/paths.sh
 	$(INSTALL_BIN) ./files/voice-generate.uc $(1)/usr/libexec/g2425g-voice/generate
-# TARGET_DEVICE_...: its name when a build makes more than one image (ci/build.sh)
-ifneq ($(CONFIG_TARGET_econet_en7528_DEVICE_nokia_g-2425g)$(CONFIG_TARGET_DEVICE_econet_en7528_DEVICE_nokia_g-2425g),)
-	# without a phone port this file is left out: the web UI shows its phone
-	# pages where it is
-	$(INSTALL_BIN) ./files/g2425g-voice.run $(1)/usr/libexec/g2425g-voice/run
-endif
 	$(INSTALL_BIN) ./files/voice-addon.sh $(1)/usr/libexec/g2425g-voice/addon
 	$(INSTALL_BIN) ./files/calllog.sh $(1)/usr/libexec/g2425g-voice/calllog
 	$(INSTALL_BIN) ./files/phone-state.uc $(1)/usr/libexec/g2425g-voice/phone-state

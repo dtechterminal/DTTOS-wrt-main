@@ -28,7 +28,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=g2425g-gpon-onu
 PKG_VERSION:=0.1
-PKG_RELEASE:=30
+PKG_RELEASE:=31
 PKG_LICENSE:=GPL-2.0-only
 PKG_MAINTAINER:=Ankur Pandey <ankurpandeyvns@gmail.com>
 
@@ -96,13 +96,14 @@ define KernelPackage/g2425g-gpon-onu/description
  autoloaded.
 endef
 
+# The laser driver is the router's choice, by name in its diffconfig
+# (kmod-g2425g-onu-optics or kmod-g2425g-onu-optics-en7571). Not here: this
+# package is built once for all of them
 define Package/g2425g-gpon-onu
   SECTION:=utils
   CATEGORY:=Utilities
   TITLE:=Nokia G-2425G GPON ONU (transmit) helper
-  DEPENDS:=@TARGET_econet +kmod-g2425g-gpon-onu +g2425g-gpon +g2425g-omci \
-	+!TARGET_econet_en7528_DEVICE_richerlink_rh821gwv-dg:kmod-g2425g-onu-optics \
-	+TARGET_econet_en7528_DEVICE_richerlink_rh821gwv-dg:kmod-g2425g-onu-optics-en7571
+  DEPENDS:=@TARGET_econet +kmod-g2425g-gpon-onu +g2425g-gpon +g2425g-omci
   PKGARCH:=all
 endef
 
