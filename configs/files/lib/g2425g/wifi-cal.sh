@@ -202,6 +202,16 @@ wifical_current_ok() {
 	! head -c $((WIFICAL_DATA)) "$cur" | tr -d '\377' | grep -q ' none$'
 }
 
+# where the EEPROM of BAND (2g, 5g) in the block came from: extfs, config or none.
+# Fails where there is no such block (another router, or not written yet)
+wifical_source() {
+	local part head
+	part=$(wifical_mtd "$WIFICAL_PART") || return 1
+	head=$(head -c $((WIFICAL_DATA)) "$(wifical_dev "$part")" | tr -d '\377')
+	[ "$(echo "$head" | head -n 1)" = "$WIFICAL_MAGIC" ] || return 1
+	echo "$head" | sed -n "s/^$1 //p" | grep .
+}
+
 # the slot (A: "linux", B: "image1") that wifi-cal lies in
 wifical_slot() {
 	local p n part sys=${WIFICAL_SYS:-/sys/class/mtd}

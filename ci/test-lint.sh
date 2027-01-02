@@ -391,7 +391,7 @@ if command -v mksquashfs >/dev/null && command -v unsquashfs >/dev/null; then
 		for f in etc/uci-defaults/99-g2425g-slotb-test etc/uci-defaults/93-g2425g-apk-feeds lib/preinit/15_early_ssh sbin/g2425g-deadman \
 			lib/g2425g/wifi.sh etc/rc.button/rfkill etc/rc.button/reset etc/rc.button/lights_toggle etc/rc.button/wps etc/rc.wps/40-wps_ap \
 			usr/share/rpcd/ucode/g2425g-slot.uc usr/share/rpcd/acl.d/g2425g-slot.json \
-			lib/preinit/82_g2425g_wifi_cal lib/g2425g/wifi-cal.sh usr/libexec/g2425g-voice/run usr/sbin/ubiattach usr/sbin/ubidetach sbin/mtd \
+			lib/preinit/82_g2425g_wifi_cal lib/g2425g/wifi-cal.sh etc/uci-defaults/95-g2425g-wifi-power usr/libexec/g2425g-voice/run usr/sbin/ubiattach usr/sbin/ubidetach sbin/mtd \
 			usr/sbin/g2425g-reset etc/init.d/g2425g-reset etc/uci-defaults/00-g2425g-new-settings \
 			usr/share/rpcd/ucode/g2425g-reset.uc usr/share/rpcd/acl.d/g2425g-reset.json usr/sbin/g2425g-slots; do
 			echo x >"$r/$f"

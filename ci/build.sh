@@ -631,7 +631,7 @@ check_rootfs() {
 		want="$want etc/uci-defaults/99-g2425g-slotb-test lib/preinit/15_early_ssh sbin/g2425g-deadman
 			usr/sbin/g2425g-bootflag usr/sbin/g2425g-kernelwrite usr/sbin/g2425g-slots
 			usr/share/rpcd/ucode/g2425g-slot.uc usr/share/rpcd/acl.d/g2425g-slot.json
-			lib/preinit/82_g2425g_wifi_cal lib/g2425g/wifi-cal.sh usr/libexec/g2425g-voice/run
+			lib/preinit/82_g2425g_wifi_cal lib/g2425g/wifi-cal.sh etc/uci-defaults/95-g2425g-wifi-power usr/libexec/g2425g-voice/run
 			lib/g2425g/wifi.sh etc/rc.button/rfkill etc/rc.button/lights_toggle
 			etc/rc.button/wps etc/rc.wps/40-wps_ap"
 	else
