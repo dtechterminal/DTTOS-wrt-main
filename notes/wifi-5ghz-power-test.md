@@ -5,7 +5,8 @@ driver asks of the chip ([research/wifi.md](research/wifi.md#how-strong-5-ghz-is
 This test compares settings on one router, so the phone's own error drops out.
 
 **Result so far** (2027-01-02, one G-2425G on v2027.1.6, channel 36, a phone at 2 to 3 m):
-Auto and 20 dBm were the same within 1 dB in all four rounds. Why is not known yet. Not
+Auto and 20 dBm were the same within 1 dB in all four rounds. The chip does not use the limit
+that the driver sends ([research/wifi.md](research/wifi.md#how-strong-5-ghz-is)). Not
 measured: the second place two rooms away, the speed, and stock.
 
 **Needs**: a G-2425G with its WiFi on, a phone, an app that shows the signal
