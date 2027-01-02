@@ -48,7 +48,7 @@ else
 fi
 python3 -I "$HERE/router.py" pack "$T/pack" || { echo "fixture failed"; exit 1; }
 
-[ $# -gt 0 ] || set -- lifecycle choice big rec24 in_place count refused failed store "cut:into A" "cut:into B" "cut:into A again" "cut:previous"
+[ $# -gt 0 ] || set -- lifecycle choice switch big rec24 in_place count refused failed store "cut:into A" "cut:into B" "cut:into A again" "cut:previous"
 n=0
 for c; do
 	n=$((n + 1))

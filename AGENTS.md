@@ -60,7 +60,7 @@ there. Do not type it out a second time.
 | System log on the flash: the folder, file names and limits on stock's `log` partition, and what is left alone there (stock's config backup) | `configs/files/usr/sbin/g2425g-logs` | `g2425g-logs list`, `show`, `read`, `before` (the web UI's Logs page and the issue report). Guard: `ci/ssot.d/kept-logs.tsv` |
 | Room for apps on the flash: stock's `data` partition, the folders that go there, the list of apps to put back | `configs/files/usr/sbin/g2425g-apps` | `g2425g-apps status`, `list`; sysupgrade's hook `lib/upgrade/g2425g-apps.sh`. Guard: `ci/ssot.d/apps-storage.tsv` |
 | Attaching stock's own UBI volumes (`log`, `data`) without formatting them | `configs/files/lib/g2425g/stock-volume.sh` | `g2425g-logs`, `g2425g-apps` and `g2425g-slots` source it |
-| Updates into the slot that does not run: what each slot holds, the count of updates and its minimum, the person's yes, the kept copy of the phone port's two files (all on stock's `log` partition, folder `g2425g`) | `configs/files/usr/sbin/g2425g-slots` | `g2425g-slots status`; `g2425g.slot` status (`slots`); sysupgrade's `platform.sh` (patch 0090) calls `check`, `begin`, `write`. cortex-update writes its `ORDER` file. What a person chose beforehand (uci `keep_stock`) is `g2425g-slot.uc`'s. Guard: `ci/ssot.d/slots.tsv`. Test: `tools/test/other-slot` |
+| Updates into the slot that does not run: what each slot holds, the count of updates and its minimum, whether slot A is used at all (uci `slot_a`, off in releases), the person's yes, the kept copy of the phone port's two files (all on stock's `log` partition, folder `g2425g`) | `configs/files/usr/sbin/g2425g-slots` | `g2425g-slots status`; `g2425g.slot` status (`slots`); sysupgrade's `platform.sh` (patch 0090) calls `check`, `begin`, `write`. cortex-update writes its `ORDER` file. What a person chose beforehand (uci `keep_stock`) is `g2425g-slot.uc`'s. Guard: `ci/ssot.d/slots.tsv`. Test: `tools/test/other-slot` |
 | The mark of an image that runs from both slots (`MARK_AB`) | `tools/flash/common.h` | shell: `g2425g_both_slots` in `lib/g2425g/bootflag.sh`. `ci/ssot.d/release.sh` checks the copies in patch 0090 (image, kernel) |
 | WiFi default network (name, password from the label's serial) and what the WLAN and WPS buttons do | `configs/files/lib/g2425g/wifi.sh` | uci-defaults 99, hotplug `20-g2425g-wifi`, `rc.button/rfkill` and `rc.wps/40-wps_ap` source it. Test: `tools/test/wifi-buttons` |
 | Factory reset: what is erased, when it must wait, the address, DHCP and WiFi afterwards, and the check at the next start | `configs/files/usr/sbin/g2425g-reset` (the address itself: `CONFIG_TARGET_PREINIT_IP`) | `rc.button/reset`, `/sbin/firstboot` (LuCI's page, TR-069) and ubus `g2425g.reset` run it. The web UI asks `g2425g.reset status`. Test: `tools/test/factory-reset`. Guard: `ci/ssot.d/factory-reset.tsv` |
@@ -159,7 +159,9 @@ The SIP account limit is one value: `voice.MAX_ACCOUNT_SECTIONS` (8, twice
   while it is missing, a power cut leaves a router that only a serial cable can
   start. So that block comes last, and nothing else may write there. The router
   tests for it are in `notes/slot-updates-router-test.md`; until they have passed,
-  no release with it is promoted.
+  the code may be in an image only switched off (`slot_a_on` in `g2425g-slots`): no
+  update writes into slot A, and the web UI has no such setting. Only those tests
+  switch it on, by hand, and no release before they have passed (owner, 2027-01-02).
 - Every firmware must keep key-only SSH from preinit (port 22 on the LAN
   address).
 - Never reload the PPE (hardware NAT) at runtime. It has wedged the router.
