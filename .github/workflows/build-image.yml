@@ -81,7 +81,7 @@ jobs:
           {
             echo "tc=$tc"
             echo "base=$base"
-            echo "dl_key=dl-$base-${{ hashFiles('parent/configs/feeds.conf', 'parent/configs/sqlite.pin', 'parent/packages/*/Makefile', 'parent/packages/*/*.mk') }}-$config"
+            echo "dl_key=dl-$base-${{ hashFiles('parent/configs/feeds.conf', 'parent/configs/sqlite.pin', 'parent/configs/regdb.pin', 'parent/packages/*/Makefile', 'parent/packages/*/*.mk') }}-$config"
             echo "tc_key=tc2-$tc"
           } >> "$GITHUB_OUTPUT"
 

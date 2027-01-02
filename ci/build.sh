@@ -248,9 +248,11 @@ prepare_tree() {
 		have=$(git -C "$OPENWRT_DIR" format-patch -q --stdout "$OPENWRT_BASE..HEAD" | patch_ids)
 		[ "$want" = "$have" ] ||
 			die "$OPENWRT_DIR is not base + openwrt-patches${DEVICE_DIR:+ + the patches of $DEVICE} (patch-ids differ)"
+		"$TOP/ci/regdb.sh" undo "$OPENWRT_DIR"
 		git -C "$OPENWRT_DIR" diff --quiet HEAD -- . ':!feeds.conf' ||
 			die "$OPENWRT_DIR has uncommitted changes to tracked files"
 	fi
+	log "$("$TOP/ci/regdb.sh" apply "$OPENWRT_DIR")"
 }
 
 # configs/feed-patches/<feed>/*.patch: our changes to feed packages (git

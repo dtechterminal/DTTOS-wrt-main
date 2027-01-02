@@ -25,6 +25,8 @@ patch "$W/one/openwrt-patches" b board-one 2
 g checkout -q "$parent"
 patch "$W/two/openwrt-patches" a child-two 1
 mkdir -p "$W/plain"
+# the country rules have a test of their own (tools/test/regdb-pin)
+mkdir -p "$W/p/ci"; printf '#!/bin/sh\n' > "$W/p/ci/regdb.sh"; chmod +x "$W/p/ci/regdb.sh"
 
 # prepare DEVICE_DIR TREE: the real functions on the small repository
 sed -n '/^patch_ids() /p; /^tree_patches() {$/,/^}$/p; /^prepare_tree() {$/,/^}$/p' "$TOP/ci/build.sh" > "$W/fn.sh"
