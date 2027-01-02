@@ -1,0 +1,2 @@
+CONFIG_PACKAGE_kmod-dm=y
+	type = "argon2id";
