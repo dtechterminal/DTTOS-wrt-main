@@ -4,6 +4,10 @@ Nobody has measured the radiated power of a G-2425G yet. What we know is what th
 driver asks of the chip ([research/wifi.md](research/wifi.md#how-strong-5-ghz-is)).
 This test compares settings on one router, so the phone's own error drops out.
 
+**Result so far** (2027-01-02, one G-2425G on v2027.1.6, channel 36, a phone at 2 to 3 m):
+Auto and 20 dBm were the same within 1 dB in all four rounds. Why is not known yet. Not
+measured: the second place two rooms away, the speed, and stock.
+
 **Needs**: a G-2425G with its WiFi on, a phone, an app that shows the signal
 of one network in dBm (WiFi Analyzer on Android; on an iPhone, Apple's AirPort
 Utility with its WiFi Scanner switched on). No login to the router's shell.
@@ -35,9 +39,9 @@ something moved.
 
 | Result | Meaning |
 |---|---|
-| Auto is 4 to 8 dB stronger than 20 dBm | As worked out (6 dB at the slow rate that the signal is measured on). The setting works, and a saved 20 does cost reach |
-| Auto and 20 dBm are the same (within 2 dB) | The chip does not do what the driver asks. Then the power chain needs another look |
-| Stock is within 3 dB of ours on Auto | No power is missing |
+| Auto is 4 to 8 dB stronger than 20 dBm | The chip follows the setting (worked out: about 7 dB at the slow rate that the signal is measured on) |
+| Auto and 20 dBm are the same (within 2 dB) | The setting makes no difference to the signal. Either the chip does not follow the driver, or it sends below 20 dBm on both. Then the power chain needs another look |
+| Stock is within 3 dB of ours on Auto | No power is missing against stock |
 | Stock is more than 3 dB stronger | We miss something that the calibration data do not show |
 | Only the speed two rooms away is better on stock, not the signal | Fits beamforming, which stock has and mt76 does not: it does not show in the signal of a network's beacons |
 
