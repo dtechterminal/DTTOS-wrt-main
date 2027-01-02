@@ -1,5 +1,33 @@
+diff --git a/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/devicepanel.js b/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/devicepanel.js
+index 6fa3063..2a4b9b3 100644
+--- a/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/devicepanel.js
++++ b/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/devicepanel.js
+@@ -197,12 +197,22 @@ class DevicePanel {
+ 				meter(_('Memory'), used, m.total),
+ 				meter(_('Storage'), (i.root?.used || 0) * 1024, (i.root?.total || 0) * 1024),
+ 				meter(_('Temporary'), (i.tmp?.used || 0) * 1024, (i.tmp?.total || 0) * 1024),
+-				...cui.kv([ [ _('Load Average'), (i.load || []).map(data.fmtLoad).join(' / ') ], [ _('Uptime'), data.fmtDuration(i.uptime, { long: true }) ] ])
++				...cui.kv([ [ _('Load Average'), (i.load || []).map(data.fmtLoad).join(' / ') ], [ _('Uptime'), data.fmtDuration(i.uptime, { long: true }) ] ]),
++				this.temperature()
+ 			], { id: 'device.stats' }),
+ 			...this.wifi()
+ 		];
+ 	}
+ 
++	/* the CPU temperature, on a router that measures it; the last one stays
++	   while a refresh asks again */
++	temperature() {
++		this.tempBox ??= E('div');
++		hw.cpuTemp().then((t) => dom.content(this.tempBox, t ? cui.kv([ [ _('CPU Temperature'), t ] ]) : ''));
++
++		return this.tempBox;
++	}
++
+ 	/* what the system log of this start says: of the ports, or of who came and went */
+ 	history() {
+ 		const s = this.snap, past = this.past ??= new pastlog.PastLog();
 diff --git a/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/hw.js b/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/hw.js
-index 10c4e4b..f0eb171 100644
+index 1267f47..6d9b205 100644
 --- a/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/hw.js
 +++ b/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/hw.js
 @@ -13,6 +13,7 @@
@@ -9,54 +37,18 @@ index 10c4e4b..f0eb171 100644
 +const callTemperature = rpc.declare({ object: 'cortex.hw', method: 'temperature', expect: { '': {} } });
  const callFxs = rpc.declare({ object: 'cortex.hw', method: 'fxs', expect: { '': {} } });
  const callOffload = rpc.declare({ object: 'cortex.hw', method: 'offload', expect: { '': {} } });
- /* receive-only GPON monitor (package g2425g-gpon); absent on other builds */
-@@ -33,6 +34,8 @@ return baseclass.extend({
+ const callRadios = rpc.declare({ object: 'cortex.hw', method: 'radios', expect: { 'phys': {} } });
+@@ -37,6 +38,8 @@ return baseclass.extend({
  
  	gpon: () => quiet(callGpon()),
  	gponSerial: () => Promise.resolve(callSerial()).then((s) => s || null).catch(() => null),
 +	/* the CPU's temperature as text, or null on a router that does not measure it */
 +	cpuTemp: () => quiet(callTemperature()).then((t) => t?.cpu != null ? `${t.cpu} °C` : null),
  	fxs: () => quiet(callFxs()),
- 	offload: () => quiet(callOffload()),
- 	gponStatus: () => quiet(callGponStatus()),
-diff --git a/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/devices.js b/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/devices.js
-index fc955d9..d2a5aa6 100644
---- a/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/devices.js
-+++ b/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/devices.js
-@@ -9,6 +9,7 @@
- 'require cortex.set as set';
- 'require cortex.radio as radio';
- 'require cortex.chanai as chanai';
-+'require cortex.hw as hw';
- 'require cortex.vlanui as vui';
- 'require cortex.e as E';
- 
-@@ -344,12 +345,22 @@ return view.extend({
- 				meter(_('Memory'), m.total ? used / m.total * 100 : 0, m.total ? `${data.fmtBytes(used)} / ${data.fmtBytes(m.total)}` : '-'),
- 				meter(_('Storage'), i.root?.total ? i.root.used / i.root.total * 100 : 0, i.root?.total ? `${data.fmtBytes(i.root.used * 1024)} / ${data.fmtBytes(i.root.total * 1024)}` : '-'),
- 				meter(_('Temporary'), i.tmp?.total ? i.tmp.used / i.tmp.total * 100 : 0, i.tmp?.total ? `${data.fmtBytes(i.tmp.used * 1024)} / ${data.fmtBytes(i.tmp.total * 1024)}` : '-'),
--				...cui.kv([ [ _('Load Average'), load.join(' · ') ], [ _('Uptime'), data.fmtDuration(i.uptime) ] ])
-+				...cui.kv([ [ _('Load Average'), load.join(' · ') ], [ _('Uptime'), data.fmtDuration(i.uptime) ] ]),
-+				this.temperature()
- 			], { id: 'device.stats', open: false }),
- 			...this.wifi()
- 		];
- 	},
- 
-+	/* the CPU temperature, on a router that measures it; the last one stays
-+	   while a refresh asks again */
-+	temperature() {
-+		this.tempBox ??= E('div');
-+		hw.cpuTemp().then((t) => dom.content(this.tempBox, t ? cui.kv([ [ _('CPU Temperature'), t ] ]) : ''));
-+
-+		return this.tempBox;
-+	},
-+
- 	/*
- 	 * Wi-Fi throughput per SSID interface (collectd interface plugin, in RAM),
- 	 * shown only for interfaces with recorded data; kept across refreshes.
+ 	radios: () => phys ??= Promise.resolve(callRadios()).then((p) => p || {}).catch(() => { phys = null; return {}; }),
+ 	/* "2x2": the streams a radio sends and receives with; null: its driver does not say */
 diff --git a/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/set/management.js b/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/set/management.js
-index af4f6b8..3931e77 100644
+index e2e4bd2..740d33c 100644
 --- a/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/set/management.js
 +++ b/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/set/management.js
 @@ -11,6 +11,7 @@
@@ -67,7 +59,7 @@ index af4f6b8..3931e77 100644
  'require cortex.voice as voice';
  'require cortex.report as report';
  'require cortex.reset as reset';
-@@ -47,11 +48,11 @@ return view.extend({
+@@ -49,11 +50,11 @@ return view.extend({
  
  	load() {
  		return Promise.all([ set.useStyles(), set.loadOpt([ 'system', 'luci', 'dropbear' ]), set.timezones(), slot.status(), data.deviceIcons(), upd.status(),
@@ -81,7 +73,7 @@ index af4f6b8..3931e77 100644
  		/* System › Firmware moved to Updates; a trial boot or a check keeps it here */
  		if (location.hash == '#firmware' && us && !slot.isOpen(st)) {
  			location.replace(L.url('admin/settings/updates'));
-@@ -66,6 +67,7 @@ return view.extend({
+@@ -68,6 +69,7 @@ return view.extend({
  		this.slot = st;
  		this.upd = us;
  		this.info = info || {};
@@ -89,31 +81,31 @@ index af4f6b8..3931e77 100644
  		this.apps = appRoom(mounts);
  		this.board = board || {};
  		this.voice = vs;
-@@ -169,6 +171,9 @@ return view.extend({
- 		if (this.apps)
- 			store(_('Storage for Apps'), this.apps.size, this.apps.avail ?? this.apps.free);
+@@ -160,7 +162,8 @@ return view.extend({
  
-+		if (this.temp)
-+			out.push(head(_('CPU Temperature')), key([ [ '', this.temp ] ]));
-+
- 		return set.box(E('span', {}, [ _('Memory and Storage'), ' ', E('span', { 'class': 'u-muted' }, [ this.board.model || '' ]) ]), null, out, null, 'mgmt-mem');
+ 		return set.box(E('span', {}, [ _('Memory and Storage'), ' ', E('span', { 'class': 'u-muted' }, [ this.board.model || '' ]) ]), null, [
+ 			E('div', { 'class': 'u-mem-key' }, [ E('span', { 'class': 'ok' }, [ _('Normal') ]), E('span', { 'class': 'high' }, [ _('Elevated') ]) ]),
+-			E('div', { 'class': 'u-mems' }, tiles) ], null, 'mgmt-mem');
++			E('div', { 'class': 'u-mems' }, tiles),
++			this.temp ? cui.kv([ [ _('CPU Temperature'), this.temp ] ]) : '' ].flat(), null, 'mgmt-mem');
  	},
  
+ 	draw() {
 diff --git a/packages/luci-app-cortex/root/usr/share/rpcd/acl.d/luci-app-cortex.json b/packages/luci-app-cortex/root/usr/share/rpcd/acl.d/luci-app-cortex.json
-index 2815fb2..04242d4 100644
+index 9b86ea5..b1f9d8d 100644
 --- a/packages/luci-app-cortex/root/usr/share/rpcd/acl.d/luci-app-cortex.json
 +++ b/packages/luci-app-cortex/root/usr/share/rpcd/acl.d/luci-app-cortex.json
 @@ -16,7 +16,7 @@
  				"file": [ "read", "list", "exec" ],
  				"uci": [ "get", "changes" ],
- 				"cortex.clientid": [ "list", "history", "get_settings" ],
--				"cortex.hw": [ "gpon", "gpon_serial", "fxs", "offload" ],
-+				"cortex.hw": [ "gpon", "gpon_serial", "fxs", "offload", "temperature" ],
- 				"cortex.flows": [ "query", "status", "live", "counts", "kept", "apps" ],
+ 				"cortex.clientid": [ "list", "history", "air", "radio", "links", "get_settings" ],
+-				"cortex.hw": [ "gpon", "gpon_serial", "fxs", "offload", "radios" ],
++				"cortex.hw": [ "gpon", "gpon_serial", "fxs", "offload", "radios", "temperature" ],
+ 				"cortex.flows": [ "query", "status", "live", "counts", "kept", "apps", "app_hours" ],
  				"cortex.brand": [ "logo" ],
  				"cortex.pagereports": [ "add" ],
 diff --git a/packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-hw.uc b/packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-hw.uc
-index 9ef5065..f9c3cc3 100644
+index e74a7da..86c0809 100644
 --- a/packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-hw.uc
 +++ b/packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-hw.uc
 @@ -5,6 +5,7 @@
@@ -124,7 +116,7 @@ index 9ef5065..f9c3cc3 100644
  //   gpon_serial -> { serial }      the GPON serial number, on request only
  //   fxs         -> { installed, enabled, boot, mode, dt: {...}, reset_gpios,
  //                    firmware: [names], firmware_missing: [required names
-@@ -207,6 +208,26 @@ const methods = {
+@@ -248,6 +249,26 @@ const methods = {
  		}
  	},
  
@@ -152,7 +144,7 @@ index 9ef5065..f9c3cc3 100644
  		call: function() {
  			const r = read_ri();
 diff --git a/packages/luci-app-cortex/tests/hw/test.uc b/packages/luci-app-cortex/tests/hw/test.uc
-index c5fc4d3..8b2f1ce 100644
+index 2b8531a..72e492b 100644
 --- a/packages/luci-app-cortex/tests/hw/test.uc
 +++ b/packages/luci-app-cortex/tests/hw/test.uc
 @@ -92,6 +92,19 @@ f = call('fxs');

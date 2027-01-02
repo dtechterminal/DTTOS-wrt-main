@@ -1,21 +1,21 @@
 diff --git a/packages/cortex-report/Makefile b/packages/cortex-report/Makefile
-index beff037..9265ea5 100644
+index 3d93021..a62ab96 100644
 --- a/packages/cortex-report/Makefile
 +++ b/packages/cortex-report/Makefile
 @@ -15,7 +15,7 @@ include $(TOPDIR)/rules.mk
  
  PKG_NAME:=cortex-report
  PKG_VERSION:=1.0
--PKG_RELEASE:=11
-+PKG_RELEASE:=12
+-PKG_RELEASE:=12
++PKG_RELEASE:=13
  PKG_LICENSE:=GPL-2.0-only
  PKG_MAINTAINER:=Ankur Pandey <ankurpandeyvns@gmail.com>
  
 diff --git a/packages/cortex-report/files/cortex-report.uc b/packages/cortex-report/files/cortex-report.uc
-index 5907188..fda0d39 100644
+index 08587c2..5377336 100644
 --- a/packages/cortex-report/files/cortex-report.uc
 +++ b/packages/cortex-report/files/cortex-report.uc
-@@ -212,9 +212,10 @@ echo "dropbear log (newest 60 lines):"; logread -e dropbear 2>/dev/null | tail -
+@@ -230,9 +230,10 @@ echo "dropbear log (newest 60 lines):"; logread -e dropbear 2>/dev/null | tail -
  	section('channel AI', call('cortex.chanai', 'status'));
  
  	phase('offload');
@@ -29,10 +29,10 @@ index 5907188..fda0d39 100644
  	phase('fibre');
  	section('fibre (cortex.gpon)', call('cortex.gpon', 'status'));
 diff --git a/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/report.js b/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/report.js
-index f583e52..dbce83b 100644
+index b813e68..db618b6 100644
 --- a/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/report.js
 +++ b/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/report.js
-@@ -58,7 +58,7 @@ function issueUrl(st) {
+@@ -60,7 +60,7 @@ function issueUrl(st) {
  		'',
  		'',
  		'**Report from the router**',
@@ -41,7 +41,7 @@ index f583e52..dbce83b 100644
  		'     user names, passwords and WiFi names in it, but please read it before you post: this issue is public. -->',
  		'',
  		'',
-@@ -170,7 +170,7 @@ return baseclass.extend({
+@@ -172,7 +172,7 @@ return baseclass.extend({
  	download(st) {
  		return fs.read_direct(st.file, 'blob').then((blob) => {
  			const url = URL.createObjectURL(blob);

@@ -1,21 +1,21 @@
 diff --git a/packages/cortex-nas/Makefile b/packages/cortex-nas/Makefile
-index d6e1f64..8a7f1de 100644
+index 5e853e0..325f71c 100644
 --- a/packages/cortex-nas/Makefile
 +++ b/packages/cortex-nas/Makefile
 @@ -8,7 +8,7 @@ include $(TOPDIR)/rules.mk
  
  PKG_NAME:=cortex-nas
  PKG_VERSION:=1.0
--PKG_RELEASE:=6
-+PKG_RELEASE:=7
+-PKG_RELEASE:=7
++PKG_RELEASE:=8
  PKG_LICENSE:=GPL-2.0-only
  PKG_MAINTAINER:=Ankur Pandey <ankurpandeyvns@gmail.com>
  
 diff --git a/packages/cortex-nas/files/cortex-nas.uc b/packages/cortex-nas/files/cortex-nas.uc
-index 35f3b57..1137a12 100644
+index d8a5534..547e2e7 100644
 --- a/packages/cortex-nas/files/cortex-nas.uc
 +++ b/packages/cortex-nas/files/cortex-nas.uc
-@@ -38,6 +38,16 @@ function log(msg) {
+@@ -36,6 +36,16 @@ function log(msg) {
  	run('logger -t cortex-nas ' + q(msg));
  }
  
@@ -32,7 +32,7 @@ index 35f3b57..1137a12 100644
  function settings() {
  	const c = cursor();
  
-@@ -80,7 +90,7 @@ function sync() {
+@@ -78,7 +88,7 @@ function sync() {
  		if (have != '')
  			fs.writefile(RUNCONF, '');
  		if (fs.access('/sys/module/ksmbd')) {
@@ -41,7 +41,7 @@ index 35f3b57..1137a12 100644
  			log(cfg.enabled ? 'no USB disk mounted: file sharing stopped' : 'file sharing is off');
  		}
  		return;
-@@ -92,7 +102,7 @@ function sync() {
+@@ -90,7 +100,7 @@ function sync() {
  
  	if (want != have || !running()) {
  		fs.writefile(RUNCONF, want);
@@ -50,7 +50,7 @@ index 35f3b57..1137a12 100644
  		log(`sharing ${join(', ', map(list, (s) => `${s.name} (${s.device})`))} (${cfg.access}${cfg.readonly ? ', read-only' : ''})`);
  	}
  }
-@@ -112,10 +122,10 @@ function eject(dev) {
+@@ -117,10 +127,10 @@ function eject(dev) {
  
  	if (length(keep) && cfg.enabled) {
  		fs.writefile(RUNCONF, nas.ksmbd_uci(cfg, nas.shares(keep, nas.parse_block_info(run('block info').out))));

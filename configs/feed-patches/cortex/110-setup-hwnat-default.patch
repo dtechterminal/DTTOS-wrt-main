@@ -1,8 +1,8 @@
 diff --git a/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/setup.js b/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/setup.js
-index 78896fd..5e7505a 100644
+index e9c9b3c..405abff 100644
 --- a/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/setup.js
 +++ b/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/setup.js
-@@ -904,8 +904,10 @@ return view.extend({
+@@ -901,8 +901,10 @@ return view.extend({
  			title: _('Performance'),
  			intro: _('These features let the router forward more traffic with less work. They are measured improvements and are on by default; each has an off switch in case a device or service misbehaves with it.'),
  			when: () => !!this.fwSid || !!this.brSid,
@@ -15,10 +15,10 @@ index 78896fd..5e7505a 100644
  			build: (f, d) => {
  				if (this.fwSid)
 diff --git a/packages/luci-app-cortex/tests/setup/smoke.js b/packages/luci-app-cortex/tests/setup/smoke.js
-index 4cf412e..80496c1 100644
+index fae2785..e2f4f26 100644
 --- a/packages/luci-app-cortex/tests/setup/smoke.js
 +++ b/packages/luci-app-cortex/tests/setup/smoke.js
-@@ -570,6 +570,15 @@ const sec = (conf, sid) => uci.get(conf, sid);
+@@ -666,6 +666,15 @@ const sec = (conf, sid) => uci.get(conf, sid);
  	const r = wizard();
  	r.prepare(loadResults({ done: false, password_set: false, flavour: 'release', ppe: Object.assign({}, PPE, { recovered: true, active: false, next: 'off' }) }));
  	check(r.steps.find((s) => s.id == 'perf').defaults().hwnat === false, 'recovered PPE is not switched back on by default');

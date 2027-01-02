@@ -1,8 +1,21 @@
+diff --git a/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/data.js b/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/data.js
+index e0a0938..cf299eb 100644
+--- a/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/data.js
++++ b/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/data.js
+@@ -893,6 +893,8 @@ return baseclass.extend({
+ 	splitList, isMainTable, RELAY_PROTO, relayed, BRIDGE_PROTO, bridgeOf, bridgedWan,
+ 	vlanDev, PASSTHROUGH_PROTO, passthroughOf, passthroughWan, routerName,
+ 	clientUrl, fmtShare, shareTone, fmtLoad,
++	/* the USB internet device, which every router has */
++	isUsbWan: (dev) => /^usbwan/.test(dev || ''),
+ 	BAND, freqBand, bandOf, bandLabel: (id) => BAND[id] || id, CH5_BLOCKS, block5,
+ 	SPAN, SIGNAL_TIERS, signalLevel, WIFI_GEN, wifiGen, genName, radioGen, fmtMimo, widthOf, chanText,
+ 	PON_DEV, ponDev, isPon, fibreState, fibreNote, fibreInstalled,
 diff --git a/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/setup.js b/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/setup.js
-index 96bd34d..407cf03 100644
+index c417703..d311107 100644
 --- a/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/setup.js
 +++ b/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/setup.js
-@@ -165,7 +165,8 @@ return view.extend({
+@@ -146,7 +146,8 @@ return view.extend({
  		const langs = uci.get('luci', 'languages') || {};
  		const ping = uci.sections('firewall', 'rule').filter((r) => r.name == 'Allow-Ping')[0];
  		const db = uci.sections('dropbear', 'dropbear')[0];
@@ -12,13 +25,13 @@ index 96bd34d..407cf03 100644
  
  		this.st = st || null;
  		this.first = st ? !st.done : false;
-@@ -280,6 +281,17 @@ return view.extend({
+@@ -258,6 +259,17 @@ return view.extend({
  		this.tasks = [];
  	},
  
 +	/* The USB WAN: every router has one (cortex-multiwan), for a phone or a
 +	   4G/5G stick, and most often it is down. */
-+	isUsbWan: (s) => /^usbwan/.test(s?.device || ''),
++	isUsbWan: (s) => data.isUsbWan(s?.device),
 +
 +	/* The connection this guide is about: the first WAN, but the USB WAN
 +	   only while it is the one in use. A router without a WAN port of its
@@ -30,7 +43,7 @@ index 96bd34d..407cf03 100644
  	/* the first access point (wifi-iface) on a radio */
  	apOf(radio) {
  		return uci.sections('wireless', 'wifi-iface').filter((s) => s.device == radio && (s.mode || 'ap') == 'ap')[0] || null;
-@@ -521,7 +533,7 @@ return view.extend({
+@@ -469,7 +481,7 @@ return view.extend({
  				: _('Tell the router how it reaches the Internet. Your provider tells you which type of connection to use; most modems and fibre boxes (ONTs) hand out an address automatically. On the fibre, providers that send their settings over it set the router up by themselves.'),
  			defaults: () => ({
  				/* a fresh fibre box: the fibre is the likely Internet */
@@ -39,7 +52,7 @@ index 96bd34d..407cf03 100644
  				port: suggestPort, override: false, proto: c.wan ? c.wproto : (this.fibreOk && pw?.proto) || c.wproto,
  				address: c.waddr, netmask: c.wmask || '255.255.255.0', gateway: c.wgw, dns: c.wdns,
  				/* waiting: the login on the router is the provider's
-@@ -637,16 +649,18 @@ return view.extend({
+@@ -585,16 +597,18 @@ return view.extend({
  					return;
  				}
  				if (v.mode == 'port' || v.mode == 'fibre') {
@@ -61,7 +74,7 @@ index 96bd34d..407cf03 100644
  						/* JioFiber: the old box's MAC and DHCP options */
  						...(j ? j.wan : {})
  					}, this.portList);
-@@ -1058,7 +1072,7 @@ return view.extend({
+@@ -1001,7 +1015,7 @@ return view.extend({
  		const updates = {
  			id: 'updates', icon: 'download', label: _('Updates'),
  			title: _('Updates and maintenance'),
@@ -70,7 +83,7 @@ index 96bd34d..407cf03 100644
  			when: () => !!this.us || !!this.sched,
  			defaults: () => ({
  				upd: this.first ? true : c.updOn, auto: c.updAuto, utime: c.updTime,
-@@ -1492,7 +1506,7 @@ return view.extend({
+@@ -1435,7 +1449,7 @@ return view.extend({
  
  			return ap && !on(ap.disabled) && !on(uci.get('wireless', d['.name'], 'disabled')) ? `${ap.ssid} (${BAND[d.band] || d.band})` : null;
  		}).filter(Boolean);
@@ -80,10 +93,10 @@ index 96bd34d..407cf03 100644
  		const gw = this.snap?.uplink;
  		const inet = newIp ? null : live?.up ? _('Connected (%s, %s)').format(data.netLabel(w['.name']), (live['ipv4-address'] || [])[0]?.address || '-') :
 diff --git a/packages/luci-app-cortex/tests/setup/smoke.js b/packages/luci-app-cortex/tests/setup/smoke.js
-index 08e2b90..137fa72 100644
+index e2f4f26..42b7dd3 100644
 --- a/packages/luci-app-cortex/tests/setup/smoke.js
 +++ b/packages/luci-app-cortex/tests/setup/smoke.js
-@@ -384,6 +384,54 @@ const sec = (conf, sid) => uci.get(conf, sid);
+@@ -388,6 +388,54 @@ const sec = (conf, sid) => uci.get(conf, sid);
  	check(sec('dhcp', 'lan').start == '50' && sec('dhcp', 'lan').limit == '50', `DHCP range on 192.168.1.0/24 (${sec('dhcp', 'lan').start}+${sec('dhcp', 'lan').limit})`);
  }
  

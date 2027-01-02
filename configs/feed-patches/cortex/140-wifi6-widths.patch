@@ -1,31 +1,14 @@
-diff --git a/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/radio.js b/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/radio.js
-index d8deaca..6ce8342 100644
---- a/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/radio.js
-+++ b/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/radio.js
-@@ -30,9 +30,10 @@ const RSSI_DEF = -80;
-    unset (the driver's regulatory maximum). */
- const STEP = { high: 0, medium: 6, low: 12 };
- 
--/* the htmode family a radio is configured in: VHT when iwinfo lists it, else HT */
-+/* the htmode family a radio is configured in: the newest WiFi iwinfo lists
-+   (EHT: WiFi 7, HE: WiFi 6, VHT: WiFi 5), else HT */
- function famOf(modes) {
--	return [ 'VHT', 'HT' ].filter((p) => modes.some((m) => new RegExp(`^${p}\\d+$`).test(m)))[0] || 'HT';
-+	return [ 'EHT', 'HE', 'VHT', 'HT' ].filter((p) => modes.some((m) => new RegExp(`^${p}\\d+$`).test(m)))[0] || 'HT';
- }
- 
- /*
 diff --git a/packages/luci-app-cortex/tests/data/test.js b/packages/luci-app-cortex/tests/data/test.js
-index 9830977..d4d67d1 100644
+index 5a619db..c2a53c2 100644
 --- a/packages/luci-app-cortex/tests/data/test.js
 +++ b/packages/luci-app-cortex/tests/data/test.js
-@@ -111,6 +111,9 @@ if (process.argv[5]) {
- 	const modes = [ 'HT20', 'HT40', 'VHT20', 'VHT40', 'VHT80', 'VHT160' ];
- 	eq(radio.widths(modes, 'VHT80', false), [ '20', '40', '80' ], 'widths'); eq(radio.widths(modes, 'VHT160', false), [ '20', '40', '80', '160' ], 'widths keeps current');
+@@ -178,6 +178,9 @@ if (process.argv[5]) {
+ 	eq([ radio.famOf(ax, 'HE80'), radio.famOf(ax, 'VHT80'), radio.famOf(ax), radio.famOf([ 'HT20' ], 'HE20') ], [ 'HE', 'VHT', 'HE', 'HT' ], 'a new width keeps the WiFi standard');
+ 	eq([ radio.widths(ax, 'HE80', false), radio.widths(ax, 'HE80', true) ], [ [ '20', '40', '80' ], [ '20', '40', '80', '160' ] ], 'widths of a WiFi 6 radio');
  	eq(radio.widths(modes, null, true), [ '20', '40', '80', '160' ], 'widths 160'); eq(radio.widths([ 'HT20', 'HT40' ], 'HT40', true), [ '20', '40' ], 'widths HT');
 +	const he = modes.concat([ 'HE20', 'HE40', 'HE80', 'HE160' ]);
 +	eq([ modes, he, he.concat([ 'EHT20' ]), [ 'HT20', 'HT40' ], [] ].map(radio.famOf), [ 'VHT', 'HE', 'EHT', 'HT', 'HT' ], 'famOf: the newest WiFi');
 +	eq(radio.widths(he, 'HE80', false), [ '20', '40', '80' ], 'widths HE'); eq(radio.widths([ 'HT20', 'HT40', 'HE20', 'HE40' ], 'HE20', false), [ '20', '40' ], 'widths HE 2.4 GHz');
  	eq(radio.devices().map((d) => d.band), [ '2g', '5g' ], 'devices band'); eq(radio.BAND, mod.BAND, 'radio BAND');
- 	eq(ch.BAND, mod.BAND, 'chanai BAND'); eq(ch.default2g({ default_2g: [ 1, 5, 9, 13 ] }), [ 1, 5, 9, 13 ], 'default2g'); eq(ch.default2g(null), [ 1, 6, 11 ], 'default2g fallback');
- 	eq(ch.edge({ band_edge: null, country: 'IN' }), null, 'edge: daemon says none'); eq(ch.edge({ country: 'IN' }), 5875, 'edge: old daemon'); eq(ch.edge(null, 'IN'), 5875, 'edge: no daemon');
+ 	/* the power: choices are saved as choices, numbers stay numbers */
+ 	eq([ {}, { txpower: '20' }, { txpower_choice: 'medium' }, { txpower: '20', txpower_choice: 'low' }, { txpower_choice: 'x' }, { disabled: '1' } ].map(radio.presetOf),
