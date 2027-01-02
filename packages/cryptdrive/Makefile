@@ -14,7 +14,7 @@ of=$(shell sed -n 's/^$(2):=//p' $(1) 2>/dev/null)
 
 PKG_NAME:=cryptdrive
 PKG_VERSION:=$(or $(call of,$(CRYPTSETUP_MK),PKG_VERSION),0)
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 
 PKG_SOURCE:=cryptsetup-$(PKG_VERSION).tar.xz
 PKG_SOURCE_URL:=@KERNEL/linux/utils/cryptsetup/v$(subst $(space),.,$(wordlist 1,2,$(subst .,$(space),$(PKG_VERSION))))
@@ -67,14 +67,16 @@ define Build/Configure
 			--disable-readline --disable-blkid_wiping --with-thin=none --with-cache=none --with-vdo=none --with-writecache=none --with-integrity=none)
 	+$(MAKE) $(PKG_JOBS) -C $(LVM2_DIR)/libdm CC="$(TARGET_CC)" AR="$(TARGET_AR)" ioctl/libdevmapper.a
 	mkdir -p $(PKG_BUILD_DIR)/static && $(TARGET_AR) rc $(PKG_BUILD_DIR)/static/libpopt.a && $(CP) $(LVM2_DIR)/libdm/ioctl/libdevmapper.a $(PKG_BUILD_DIR)/static/
+	# OpenWrt's OpenSSL names Argon2 in its header and is built without it: take cryptsetup's own
 	$(call Build/Configure/Default, \
 		--disable-shared --enable-static --disable-nls --disable-blkid --disable-udev --disable-asciidoc \
 		--disable-cryptsetup --disable-veritysetup --disable-integritysetup --disable-ssh-token --disable-external-tokens \
 		--with-crypto_backend=openssl --enable-internal-argon2 --with-tmpfilesdir=no, \
-		$(CONFIGURE_VARS) LIBS="-lm -lpthread")
+		$(CONFIGURE_VARS) ac_cv_have_decl_OSSL_KDF_PARAM_ARGON2_VERSION=no LIBS="-lm -lpthread")
 endef
 
 define Build/Compile
+	grep -q '^#define USE_INTERNAL_ARGON2 1' $(PKG_BUILD_DIR)/config.h || { echo 'cryptdrive: no Argon2, so no drive could be encrypted' >&2; exit 1; }
 	+$(MAKE) $(PKG_JOBS) -C $(PKG_BUILD_DIR) libcryptsetup.la
 	$(TARGET_CC) $(TARGET_CPPFLAGS) $(TARGET_CFLAGS) -Wall -I$(PKG_BUILD_DIR)/lib -o $(PKG_BUILD_DIR)/cryptdrive ./src/cryptdrive.c \
 		$(TARGET_LDFLAGS) -Wl,--gc-sections $(PKG_BUILD_DIR)/.libs/libcryptsetup.a -ldevmapper \
