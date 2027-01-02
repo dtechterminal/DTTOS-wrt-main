@@ -1,0 +1,91 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ankur Pandey <ankurpandeyvns@gmail.com>
+Date: Sat, 2 Jan 2027 17:30:20 +0530
+Subject: [PATCH] wifi-scripts: automatic channel without radar channels below
+ 160 MHz
+
+A 5 GHz radio with radar detection can now use the radar channels in more
+countries (wireless-regdb 2026.12.31). Its automatic channel would take one
+at any width: a minute without WiFi at every start, and WiFi gone again when
+a radar is heard. So acs_exclude_dfs is on by default for such a radio, unless
+it is set to 160 MHz, whose blocks need radar channels. What is set in
+/etc/config/wireless counts as before, and a radio without radar detection
+gets the same hostapd configuration as before.
+---
+ package/network/config/wifi-scripts/Makefile      |  2 +-
+ .../usr/share/schema/wireless.wifi-device.json    |  5 ++---
+ .../files-ucode/usr/share/ucode/wifi/hostapd.uc   | 15 +++++++++++++++
+ 3 files changed, 18 insertions(+), 4 deletions(-)
+
+diff --git a/package/network/config/wifi-scripts/Makefile b/package/network/config/wifi-scripts/Makefile
+index f41a4f2..e6ff204 100644
+--- a/package/network/config/wifi-scripts/Makefile
++++ b/package/network/config/wifi-scripts/Makefile
+@@ -9,7 +9,7 @@ include $(TOPDIR)/rules.mk
+ 
+ PKG_NAME:=wifi-scripts
+ PKG_VERSION:=1.0
+-PKG_RELEASE:=13
++PKG_RELEASE:=14
+ PKG_LICENSE:=GPL-2.0
+ 
+ PKG_MAINTAINER:=Felix Fietkau <nbd@nbd.name>
+diff --git a/package/network/config/wifi-scripts/files-ucode/usr/share/schema/wireless.wifi-device.json b/package/network/config/wifi-scripts/files-ucode/usr/share/schema/wireless.wifi-device.json
+index ace094f..b880d54 100644
+--- a/package/network/config/wifi-scripts/files-ucode/usr/share/schema/wireless.wifi-device.json
++++ b/package/network/config/wifi-scripts/files-ucode/usr/share/schema/wireless.wifi-device.json
+@@ -9,9 +9,8 @@
+ 			"type": "string"
+ 		},
+ 		"acs_exclude_dfs": {
+-			"description": "Exclude DFS channels from ACS",
+-			"type": "boolean",
+-			"default": false
++			"description": "Exclude DFS channels from ACS (default: on a 5 GHz radio with radar detection, unless it is set to 160 MHz)",
++			"type": "boolean"
+ 		},
+ 		"airtime_mode": {
+ 			"description": "Set the airtime policy operating mode",
+diff --git a/package/network/config/wifi-scripts/files-ucode/usr/share/ucode/wifi/hostapd.uc b/package/network/config/wifi-scripts/files-ucode/usr/share/ucode/wifi/hostapd.uc
+index 3c9e6cb..31e8638 100644
+--- a/package/network/config/wifi-scripts/files-ucode/usr/share/ucode/wifi/hostapd.uc
++++ b/package/network/config/wifi-scripts/files-ucode/usr/share/ucode/wifi/hostapd.uc
+@@ -85,6 +85,18 @@ function device_country_code(config) {
+ }
+ 
+ 
++/*
++ * May the automatic channel (ACS) be one with radar detection? Such a channel
++ * starts with a minute without WiFi, and a radar takes it away again. So only
++ * when somebody said so, or when the width they chose has no block of its own
++ * without radar channels: 160 MHz. A radio that cannot detect radar never
++ * gets such a channel from hostapd, so nothing changes for it.
++ */
++function device_acs_dfs(config, radar) {
++	set_default(config, 'acs_exclude_dfs',
++		radar && config.band == '5g' && !wildcard(config.htmode ?? '', '*160'));
++}
++
+ /* setup cell density */
+ function device_cell_density_append(config) {
+ 	switch (config.hw_mode) {
+@@ -498,6 +510,7 @@ function device_capabilities(config) {
+ 
+ 	phy_features.ftm_responder = wiphy_ext_feature(phy, NL80211_EXT_FEATURE_ENABLE_FTM_RESPONDER);
+ 	phy_features.radar_background = wiphy_ext_feature(phy, NL80211_EXT_FEATURE_RADAR_BACKGROUND);
++	phy_features.radar = length(filter(phy.interface_combinations ?? [], (c) => c?.radar_detect_widths)) > 0;
+ 	phy_features.cipher_gcmp256 = iface.phy_cipher_gcmp256(phy);
+ }
+ 
+@@ -534,6 +547,8 @@ function generate(config) {
+ 	else
+ 		set_default(config, 'enable_background_radar', false);
+ 
++	device_acs_dfs(config, phy_features.radar);
++
+ 	append_vars(config, [ 'acs_chan_bias', 'acs_exclude_dfs', 'enable_background_radar' ]);
+ 
+ 	/* TX Power */
+-- 
+2.56.1
+
