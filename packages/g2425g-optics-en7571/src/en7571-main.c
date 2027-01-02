@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * EcoNet/Airoha EN7571 optics (laser driver, receiver, photodiode bias) as
- * an optical frontend, RECEIVE-ONLY. For the Richerlink RH821GWV-DG; not tested
- * on hardware.
+ * an optical frontend, RECEIVE-ONLY. For the Richerlink RH821GWV-DG, where the
+ * build with the transmitter runs on a live line.
+ *
+ * It also takes the EN7570 (en7570-hw.h), UNTESTED: no router with one has run
+ * this. Only the receive-only build does; the other one refuses that chip.
  *
  * Why this cannot switch the laser on:
  *  - en7571_update() is the only function that writes to the chip. It takes
  *    a byte address and a bit mask and refuses whatever is not in
- *    en7571_rx_fields[] (en7571-hw.h); no transmitter register is in there;
+ *    en7571_rx_fields[] (en7571-hw.h); no transmitter register is in there.
+ *    On an EN7570 it also takes en7570_off_steps[]: no current, loops out;
  *  - ->tx_enable(true) and ->tx_rearm() return -EPERM;
  *  - no GPIO is requested: the board's transmit-disable pin is not touched;
  * That is this file as en7571.ko. The other build, en7571-laser.ko, is the
@@ -17,7 +21,8 @@
  *    only with EN7571_ALLOW_LASER_TRANSMIT=y (see Kbuild), into a module
  *    with another name.
  *
- * Loading the module only reads. Two steps are then asked for by hand, so
+ * Loading the module only reads (an EN7570's laser is also set to no current).
+ * Two steps are then asked for by hand, so
  * that each can be judged on its own (sysfs, on the I2C device):
  *   echo 1 > ddm_start   ADC references, temperature trim, RSSI zero:
  *                        temperature, supply and RX power become valid
@@ -39,6 +44,7 @@
 #include <linux/workqueue.h>
 
 #include "en7571-hw.h"
+#include "en7570-hw.h"
 #ifdef EN7571_ALLOW_LASER_TRANSMIT
 #include <linux/of.h>
 #include "en7571-tx.h"
@@ -79,6 +85,16 @@ struct en7571 {
 #endif
 };
 
+/* Nothing of the EN7570 is in the build that can send. */
+static inline bool is_en7570(const struct en7571 *priv)
+{
+#ifdef EN7571_ALLOW_LASER_TRANSMIT
+	return false;
+#else
+	return priv->rev < EN7571_REV_MIN;
+#endif
+}
+
 static int en7571_read(struct en7571 *priv, u16 reg, void *data, u16 len)
 {
 	u8 addr[] = { reg >> 8, reg & 0xff };
@@ -100,7 +116,9 @@ static int en7571_update(struct en7571 *priv, u16 reg, u8 mask, u8 val)
 	u8 buf[] = { reg >> 8, reg & 0xff, 0 };
 	int ret;
 
-	if (WARN_ON_ONCE((val & ~mask) || !en7571_rx_write_ok(reg, mask, priv->open)))
+	if (WARN_ON_ONCE((val & ~mask) ||
+			 !(en7571_rx_write_ok(reg, mask, priv->open) ||
+			   (is_en7570(priv) && en7570_off_write_ok(reg, mask, val)))))
 		return -EPERM;
 	ret = en7571_read(priv, reg, &buf[2], 1);
 	if (ret)
@@ -136,6 +154,17 @@ static int en7571_laser_read(struct en7571 *priv, struct en7571_laser *l)
 	ret = ret ?: en7571_read12(priv, EN7571_REG_IMOD_NOW, &l->imod);
 	ret = ret ?: en7571_read(priv, EN7571_REG_SAFE, &l->safe, 1);
 	ret = ret ?: en7571_read(priv, EN7571_REG_TX_STAT, &l->stat, 1);
+	if (is_en7570(priv)) {
+		u8 bias = 0, mod = 0;
+
+		ret = ret ?: en7571_read(priv, EN7570_REG_IBIAS_MODE, &bias, 1);
+		ret = ret ?: en7571_read(priv, EN7570_REG_IMOD_MODE, &mod, 1);
+		/* anything but "open loop" may set a current by itself */
+		l->loop = (bias & EN7570_MODE_MASK) == EN7570_MODE_OPEN &&
+			  (mod & EN7570_MODE_MASK) == EN7570_MODE_OPEN ? 0 : EN7571_LOOP_RUN;
+		l->stat &= ~EN7571_TX_SD;	/* not known on this chip */
+		return ret;
+	}
 	return ret ?: en7571_read(priv, EN7571_REG_LOOP, &l->loop, 1);
 }
 
@@ -148,6 +177,23 @@ static bool en7571_laser_dark(const struct en7571_laser *l)
 {
 	return !l->ibias && !l->imod && !(l->stat & EN7571_TX_SD) &&
 	       !(l->loop & EN7571_LOOP_RUN);
+}
+
+/* Both laser currents of an EN7570 to 0, and read back. */
+static int en7570_laser_off(struct en7571 *priv)
+{
+	const struct en7570_off_step *s = en7570_off_steps;
+	struct en7571_laser l;
+	int i, ret = 0, err;
+
+	/* every step, also after a failed one: each of them only takes away */
+	for (i = 0; i < ARRAY_SIZE(en7570_off_steps); i++, s++) {
+		err = en7571_update(priv, s->reg, s->mask, s->val);
+		ret = ret ?: err;
+	}
+	usleep_range(1000, 2000);
+	ret = ret ?: en7571_laser_read(priv, &l);
+	return ret ?: en7571_laser_dark(&l) ? 0 : -EBUSY;
 }
 
 static int en7571_need_dark(struct en7571 *priv)
@@ -165,6 +211,14 @@ static int en7571_need_dark(struct en7571 *priv)
 		return ret;
 	if (en7571_laser_dark(&l))
 		return 0;
+	if (is_en7570(priv)) {
+		/* the chip restarted, or never took it: take it back, go on without */
+		ret = en7570_laser_off(priv);
+		dev_warn(&priv->client->dev,
+			 "transmitter not idle (bias %#x, modulation %#x, loop %u): switched off (%d)\n",
+			 l.ibias, l.imod, l.loop, ret);
+		return -EBUSY;
+	}
 	dev_warn(&priv->client->dev,
 		 "transmitter not idle (bias %#x, modulation %#x, loop %u, light %u): unplug the power for 10 s first\n",
 		 l.ibias, l.imod, l.loop & EN7571_LOOP_RUN, !!(l.stat & EN7571_TX_SD));
@@ -206,10 +260,13 @@ static int en7571_read_temp(struct en7571 *priv, s32 *chip_mc)
 	int ret;
 
 	ret = en7571_adc_input(priv, EN7571_REG_ADC_MUX, EN7571_MUX_MASK,
-			       EN7571_MUX_TEMP, 1, &code);
+			       EN7571_MUX_TEMP, is_en7570(priv) ? EN7570_TEMP_SAMPLES : 1, &code);
 	if (ret)
 		return ret;
-	*chip_mc = en7571_chip_mc(en7571_adc_uv(&priv->adc, code), priv->efuse_mc);
+	if (is_en7570(priv))
+		*chip_mc = en7570_chip_mc(priv->cal, en7571_adc_uv(&priv->adc, code));
+	else
+		*chip_mc = en7571_chip_mc(en7571_adc_uv(&priv->adc, code), priv->efuse_mc);
 	return en7571_temp_sane(*chip_mc) ? 0 : -ERANGE;
 }
 
@@ -227,6 +284,31 @@ static int en7571_read_supply(struct en7571 *priv, u32 *uv)
 	return ret ?: ret2;
 }
 
+/* The same on an EN7570: a few samples of the ADC (stock mt7570_RSSI_current()). */
+static int en7570_read_rssi(struct en7571 *priv, u32 *rssi)
+{
+	u32 avg = 0, sum, v = 0;
+	int gain, i, ret, ret2;
+
+	ret = en7571_update(priv, EN7571_REG_ADC_MUX, EN7571_MUX_MASK, EN7571_MUX_RSSI);
+	for (gain = EN7571_RSSI_GAIN_MAX; !ret; gain--) {
+		ret = en7571_update(priv, EN7571_REG_RSSI_GAIN, 0x07, gain);
+		for (i = 0, sum = 0; !ret && i < EN7570_RSSI_SAMPLES; i++) {
+			ret = en7571_adc_latch(priv, &v);
+			sum += v;
+		}
+		avg = (sum + EN7570_RSSI_SAMPLES / 2) / EN7570_RSSI_SAMPLES;
+		if (!gain || en7571_rssi_enough(priv->rssi_vref, avg))
+			break;
+	}
+	ret2 = en7571_update(priv, EN7571_REG_RSSI_GAIN, 0x07, EN7571_RSSI_GAIN_MAX);
+	ret2 = en7571_update(priv, EN7571_REG_ADC_MUX, EN7571_MUX_MASK, 0) ?: ret2;
+	if (ret || ret2)
+		return ret ?: ret2;
+	*rssi = en7571_rssi(priv->rssi_vref, avg, gain);
+	return 0;
+}
+
 /* Current of the receiving photodiode: 1024 samples, from the top gain down. */
 static int en7571_read_rssi(struct en7571 *priv, u32 *rssi)
 {
@@ -234,6 +316,8 @@ static int en7571_read_rssi(struct en7571 *priv, u32 *rssi)
 	u32 avg = 0;
 	u8 b[4];
 
+	if (is_en7570(priv))
+		return en7570_read_rssi(priv, rssi);
 	ret = en7571_update(priv, EN7571_REG_ADC_MUX, EN7571_MUX_MASK, EN7571_MUX_RSSI);
 	ret = ret ?: en7571_update(priv, EN7571_REG_RSSI_CTRL, 0x70, EN7571_RSSI_1024);
 	for (gain = EN7571_RSSI_GAIN_MAX; !ret && gain >= 0; gain--) {
@@ -300,14 +384,16 @@ static int en7571_ddm_start(struct en7571 *priv)
 	if (vzero <= priv->rssi_vref)
 		dev_warn(dev, "RSSI calibration failed (%#x, %#x)\n", priv->rssi_vref, vzero);
 
-	ret = en7571_update(priv, EN7571_REG_EFUSE_TRIG, 0x01, 0x01);
-	if (ret)
-		return ret;
-	msleep(50);
-	ret = en7571_read(priv, EN7571_REG_EFUSE, &v, 1);
-	if (ret)
-		return ret;
-	priv->efuse_mc = en7571_efuse_mc(v);
+	if (!is_en7570(priv)) {		/* which has no such trim */
+		ret = en7571_update(priv, EN7571_REG_EFUSE_TRIG, 0x01, 0x01);
+		if (ret)
+			return ret;
+		msleep(50);
+		ret = en7571_read(priv, EN7571_REG_EFUSE, &v, 1);
+		if (ret)
+			return ret;
+		priv->efuse_mc = en7571_efuse_mc(v);
+	}
 
 	ret = en7571_read_temp(priv, &mc);
 	if (ret) {
@@ -342,7 +428,10 @@ static int en7571_apd_set(struct en7571 *priv)
 	ret = en7571_read_temp(priv, &mc);
 	if (ret)
 		return ret;
-	code = en7571_apd_code(priv->cal, en7571_bosa_mc(priv->cal, mc), &mv);
+	if (is_en7570(priv))
+		code = en7570_apd_code(priv->cal, en7570_bosa_mc(priv->cal, mc), &mv);
+	else
+		code = en7571_apd_code(priv->cal, en7571_bosa_mc(priv->cal, mc), &mv);
 	if (code < 0)
 		return code;
 	ret = en7571_update(priv, EN7571_REG_APD_DAC, 0xff, code);
@@ -375,8 +464,13 @@ static int en7571_rx_start(struct en7571 *priv)
 		return ret;
 
 	priv->open |= EN7571_GRP_LOS;
-	en7571_los_thresholds(priv->cal, &los, &sd);
-	ret = en7571_update(priv, EN7571_REG_LOS_CAL, 0x01, 0x01);
+	if (is_en7570(priv)) {
+		en7570_los_thresholds(priv->cal, &los, &sd);
+		ret = en7571_update(priv, EN7571_REG_RSSI_GAIN, 0x07, EN7571_RSSI_GAIN_MAX);
+	} else {
+		en7571_los_thresholds(priv->cal, &los, &sd);
+	}
+	ret = ret ?: en7571_update(priv, EN7571_REG_LOS_CAL, 0x01, 0x01);
 	ret = ret ?: en7571_update(priv, EN7571_REG_LOS_STABLE, 0x1f, 0x1f);
 	ret = ret ?: en7571_update(priv, EN7571_REG_LOS_ADC2, 0x04, 0x04);
 	ret = ret ?: en7571_update(priv, EN7571_REG_LOS_ADC1, 0x40, 0x40);
@@ -530,7 +624,9 @@ static int en7571_measure(struct en7571 *priv, struct optical_frontend_telemetry
 	if (ret && ret != -ENODATA)
 		return ret;
 	/* without the photodiode bias the figure would be far too low */
-	if (!ret && priv->rx_on && en7571_rx_power_nw(priv->cal, rssi, &t->rx_power_nw))
+	if (!ret && priv->rx_on &&
+	    (is_en7570(priv) ? en7570_rx_power_nw(priv->cal, rssi, &t->rx_power_nw) :
+			       en7571_rx_power_nw(priv->cal, rssi, &t->rx_power_nw)))
 		t->valid |= OPTICAL_FRONTEND_TELEMETRY_F_RX_POWER;
 	return 0;
 }
@@ -547,19 +643,24 @@ static int en7571_get_telemetry(struct optical_frontend *frontend,
 	return ret;
 }
 
-static const struct optical_frontend_desc en7571_desc = {
-	.name = "en7571",
-	.type = "lddla",
-	.vendor_name = "EcoNet",
-	.part_number = "EN7571",
-	.protocols = OPTICAL_FRONTEND_PROTO_GPON,
-	.capabilities = OPTICAL_FRONTEND_CAP_TEMPERATURE |
-		OPTICAL_FRONTEND_CAP_VOLTAGE | OPTICAL_FRONTEND_CAP_BIAS |
-		OPTICAL_FRONTEND_CAP_RX_POWER | OPTICAL_FRONTEND_CAP_TX_FAULT |
-		OPTICAL_FRONTEND_CAP_RX_LOS | OPTICAL_FRONTEND_CAP_APD |
-		OPTICAL_FRONTEND_CAP_BURST_TX,
-	.telemetry_cache_ms = 1000,
-};
+#define EN7571_DESC(_name, _part) { \
+	.name = _name, \
+	.type = "lddla", \
+	.vendor_name = "EcoNet", \
+	.part_number = _part, \
+	.protocols = OPTICAL_FRONTEND_PROTO_GPON, \
+	.capabilities = OPTICAL_FRONTEND_CAP_TEMPERATURE | \
+		OPTICAL_FRONTEND_CAP_VOLTAGE | OPTICAL_FRONTEND_CAP_BIAS | \
+		OPTICAL_FRONTEND_CAP_RX_POWER | OPTICAL_FRONTEND_CAP_TX_FAULT | \
+		OPTICAL_FRONTEND_CAP_RX_LOS | OPTICAL_FRONTEND_CAP_APD | \
+		OPTICAL_FRONTEND_CAP_BURST_TX, \
+	.telemetry_cache_ms = 1000, \
+}
+
+static const struct optical_frontend_desc en7571_desc = EN7571_DESC("en7571", "EN7571");
+#ifndef EN7571_ALLOW_LASER_TRANSMIT
+static const struct optical_frontend_desc en7570_desc = EN7571_DESC("en7570", "EN7570");
+#endif
 
 static const struct optical_frontend_ops en7571_ops = {
 	.set_mode = en7571_set_mode,
@@ -755,14 +856,16 @@ static ssize_t status_show(struct device *dev, struct device_attribute *attr, ch
 		"apd_mv=%d\n"
 		"rx_los=%u\n"
 		"tx_fault=%u\n"
-		"tx_light=%u\n"
+		"%s"
 		"tx_loop=%u\n"
 		"tx_bias_code=%u\n"
 		"tx_mod_code=%u\n"
 		"tx_enabled=%u\n",
 		priv->id, priv->rev, priv->cal_ok, priv->ddm_on, priv->rx_on,
 		priv->writes, priv->apd_mv, !!(los & EN7571_LOS),
-		!!(l.safe & EN7571_SAFE_TX_FAULT), !!(l.stat & EN7571_TX_SD),
+		!!(l.safe & EN7571_SAFE_TX_FAULT),
+		is_en7570(priv) ? "chip=EN7570\ntested=0\n" :
+		l.stat & EN7571_TX_SD ? "tx_light=1\n" : "tx_light=0\n",
 		l.loop & EN7571_LOOP_RUN, l.ibias, l.imod, !en7571_laser_dark(&l));
 	mutex_unlock(&priv->lock);
 
@@ -900,11 +1003,13 @@ static int en7571_load_cal(struct en7571 *priv)
 	}
 	if (len >= EN7571_CAL_MAGIC + 4) {
 		en7571_cal_parse(priv->cal, raw, len);
-		priv->cal_ok = en7571_cal_ok(priv->cal);
+		priv->cal_ok = is_en7570(priv) ? en7570_cal_ok(priv->cal) :
+						 en7571_cal_ok(priv->cal);
 	}
 	kfree_sensitive(raw);
 	if (!priv->cal_ok)
-		dev_warn(dev, "the calibration is not one for GPON on an EN7571\n");
+		dev_warn(dev, "the calibration is not one for GPON on an %s\n",
+			 is_en7570(priv) ? "EN7570" : "EN7571");
 	return 0;
 }
 
@@ -935,9 +1040,20 @@ static int en7571_probe(struct i2c_client *client)
 	case EN757X_EN7571:
 		break;
 	case EN757X_EN7570:
+#ifdef EN7571_ALLOW_LASER_TRANSMIT
 		return dev_err_probe(dev, -ENODEV,
-				     "EN7570 (revision %u): its registers differ, not supported\n",
+				     "EN7570 (revision %u): only the receive-only en7571.ko knows it\n",
 				     priv->rev);
+#else
+		dev_warn(dev, "EN7570 (revision %u): UNTESTED, please report how it does\n",
+			 priv->rev);
+		mutex_lock(&priv->lock);
+		ret = en7570_laser_off(priv);
+		mutex_unlock(&priv->lock);
+		if (ret)
+			return dev_err_probe(dev, ret, "the laser current does not go to 0\n");
+		break;
+#endif
 	default:
 		return dev_err_probe(dev, -ENODEV, "unknown chip (ID %#x, revision %#x)\n",
 				     priv->id, priv->rev);
@@ -959,7 +1075,11 @@ static int en7571_probe(struct i2c_client *client)
 	if (ret)
 		return ret;
 
-	priv->frontend = devm_optical_frontend_register(dev, &en7571_desc, &en7571_ops, priv);
+	priv->frontend = devm_optical_frontend_register(dev,
+#ifndef EN7571_ALLOW_LASER_TRANSMIT
+			is_en7570(priv) ? &en7570_desc :
+#endif
+			&en7571_desc, &en7571_ops, priv);
 	if (IS_ERR(priv->frontend))
 		return PTR_ERR(priv->frontend);
 	ret = devm_optical_frontend_hwmon_register(priv->frontend);
@@ -980,8 +1100,8 @@ static int en7571_probe(struct i2c_client *client)
 	if (ret)
 		return ret;
 
-	dev_info(dev, "EN7571 revision %u, " EN7571_BUILD " build, calibration %s, transmitter %s\n",
-		 priv->rev, priv->cal_ok ? "found" : "missing",
+	dev_info(dev, "%s revision %u, " EN7571_BUILD " build, calibration %s, transmitter %s\n",
+		 is_en7570(priv) ? "EN7570" : "EN7571", priv->rev, priv->cal_ok ? "found" : "missing",
 		 en7571_laser_dark(&l) ? "idle" : "NOT IDLE");
 	return 0;
 }

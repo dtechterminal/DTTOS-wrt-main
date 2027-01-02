@@ -4,7 +4,8 @@
  * against a fake chip that keeps every byte written, and checks above all
  * that the receive-only build never writes to a transmitter register. With
  * -DEN7571_ALLOW_LASER_TRANSMIT it tests the locks on the transmitter code
- * instead. All calibration values in here are made up.
+ * instead. An EN7570 is tested too, in the receive-only build.
+ * All calibration values in here are made up.
  */
 #include <stdarg.h>
 #include "kstub.h"
@@ -22,6 +23,11 @@ static const char *cur = "";
 int warned;
 void klog(const char *fmt, ...) { (void)fmt; }
 
+/* --trace: every transfer and every wait, for tests/expected */
+static bool tracing;
+#define TRACE(...) do { if (tracing) printf(__VA_ARGS__); } while (0)
+void trace_sleep(int ms) { TRACE("wait %d\n", ms); }
+
 /* --- fake chip ---------------------------------------------------------- */
 static struct {
 	u8 reg[0x400];
@@ -34,6 +40,11 @@ static struct {
 	bool bright;		/* a write that must be dark, with the pin low */
 	bool overshoot;		/* a DAC above both its old and its new value */
 	int max_dac;
+	bool is70;		/* an EN7570 */
+	u32 loop_current;	/* what its power loops drive, when they do */
+	bool stuck_current;	/* a laser current nothing takes away */
+	int forbidden;		/* writes an EN7570 must never see */
+	struct { u32 bg1v76, bg0v875, temp, vcc; } adc;
 } chip;
 static struct i2c_adapter adap;
 static struct i2c_client client;
@@ -54,15 +65,20 @@ static void sample(void)
 	if (chip.stuck_adc)
 		v = 0x3ff;
 	else if ((chip.reg[0x25] & 0x4c) == 0x4c)
-		v = 160;		/* 0.875 V */
+		v = chip.adc.bg0v875;	/* 0.875 V */
 	else if (mux == 6)
-		v = 322;		/* 1.76 V */
+		v = chip.adc.bg1v76;	/* 1.76 V */
 	else if (mux == 8)
-		v = 254;		/* about 1.39 V: 35 degC or so */
-	else if (mux == 2)
+		v = chip.adc.temp;	/* about 1.39 V: 35 degC or so */
+	else if (mux == 2 && !(chip.reg[0x15] & 0x10)) {
+		static const u32 f[] = { 1, 4, 16, 64, 128, 256, 256, 256 };
+		u32 off = chip.light / f[chip.reg[0x16] & 7];
+
+		v = off < chip.vref ? chip.vref - off : 0;
+	} else if (mux == 2)
 		v = (chip.reg[0x15] & 0x40) ? chip.vref : chip.vref + 20;
 	else
-		v = chip.reg[0x14] & 0x10 ? 302 : 0;	/* 3.3 V / 2 */
+		v = chip.reg[0x14] & 0x10 ? chip.adc.vcc : 0;	/* 3.3 V / 2 */
 	chip.reg[0x154] = v;
 	chip.reg[0x155] = v >> 8;
 }
@@ -70,14 +86,46 @@ static void sample(void)
 /* the monitor diode shows 97 uW: this many samples, -1 for good */
 static int mon_high;
 
+/*
+ * What a write to an EN7570's transmitter may be, listed apart from the driver:
+ * a current of 0, or "the current set by hand". Anything else there counts.
+ */
+static bool tx_register(unsigned int r);
+static void put70(u16 reg, u8 old, u8 v)
+{
+	int i;
+
+	if (reg == 0x138 || reg == 0x139 || reg == 0x148 || reg == 0x149)
+		chip.forbidden += v != 0;
+	else if (reg == 0x13c || reg == 0x14c)
+		chip.forbidden += (v & 3) != 2 || ((v ^ old) & ~3);
+	else if (tx_register(reg))
+		chip.forbidden++;
+	for (i = 0; i < 2; i++) {	/* bias, modulation */
+		u16 at = i ? 0x148 : 0x138;
+		u32 now = (chip.reg[at + 4] & 3) == 2 ? chip.reg[at] | chip.reg[at + 1] << 8 :
+			  chip.reg[at + 4] & 1 ? chip.loop_current : 0;
+
+		if (chip.stuck_current)
+			now = 0x55;
+		chip.reg[at + 6] = now;
+		chip.reg[at + 7] = (chip.reg[at + 7] & 0xf0) | (now >> 8 & 0xf);
+	}
+}
+
 static void put(u16 reg, u8 v)
 {
+	u8 old;
+
 	CHECK(reg < sizeof(chip.reg));
+	old = chip.reg[reg];
 	chip.changed[reg] |= chip.reg[reg] ^ v;
 	chip.reg[reg] = v;
 	chip.hits[reg]++;
 	chip.writes++;
 	chip.write_seq++;
+	if (chip.is70)
+		put70(reg, old, v);
 	if (reg == 0x159 && (v & 0x10))
 		sample();
 	if (reg == 0x229 && (v & 1)) {
@@ -128,6 +176,7 @@ int i2c_transfer(struct i2c_adapter *a, struct i2c_msg *m, int n)
 	if (bus_dead())
 		return -EIO;
 	memcpy(m[1].buf, chip.reg + reg, m[1].len);
+	TRACE("r %03x %d\n", reg, m[1].len);
 	return n;
 }
 
@@ -138,6 +187,10 @@ int i2c_master_send(const struct i2c_client *c, const u8 *buf, int len)
 	(void)c;
 	if (bus_dead())
 		return -EIO;
+	TRACE("w %03x", buf[0] << 8 | buf[1]);
+	for (i = 2; i < len; i++)
+		TRACE(" %02x", buf[i]);
+	TRACE("\n");
 	for (i = 2; i < len; i++)
 		put((buf[0] << 8 | buf[1]) + i - 2, buf[i]);
 	return len;
@@ -227,6 +280,10 @@ static void fresh(const char *name)
 	chip.reg[0x169] = 0;
 	chip.reg[0x229] = 0xa0;
 	chip.vref = 300;
+	chip.adc.bg1v76 = 322;
+	chip.adc.bg0v875 = 160;
+	chip.adc.temp = 254;
+	chip.adc.vcc = 302;
 	warned = 0;
 	nacts = 0;
 	while (nmem)
@@ -380,9 +437,15 @@ static void test_maths(void)
 
 static void test_other_chips(void)
 {
+#ifdef EN7571_ALLOW_LASER_TRANSMIT
+	/* the build that can send never touches one, whatever it is given */
+	laser_unlock = true;
 	fresh("EN7570");
 	chip.reg[0x15c] = 1;
+	word(0x94, 0x07050700);
 	CHECK(probe() == -ENODEV && !chip.writes);
+	laser_unlock = false;
+#endif
 	fresh("no chip");
 	chip.reg[0x170] = 0xff;
 	CHECK(probe() == -ENODEV && !chip.writes);
@@ -520,6 +583,263 @@ static void test_bus_errors(void)
 		no_tx_writes();
 	}
 }
+
+#ifndef EN7571_ALLOW_LASER_TRANSMIT
+/* --- EN7570 ------------------------------------------------------------------- */
+/* as the stock firmware leaves it: currents set, both power loops running */
+static void fresh70(const char *name)
+{
+	fresh(name);
+	chip.is70 = true;
+	chip.loop_current = 0x3ff;
+	chip.reg[0x15c] = 1;
+	chip.reg[0x138] = 0x68; chip.reg[0x139] = 0x01; chip.reg[0x13c] = 0x05;
+	chip.reg[0x148] = 0x80; chip.reg[0x149] = 0x04; chip.reg[0x14c] = 0x05;
+	chip.reg[0x13e] = 0xff; chip.reg[0x13f] = 0x03;
+	chip.reg[0x14e] = 0xff; chip.reg[0x14f] = 0x03;
+	memset(blob, 0xff, sizeof(blob));
+	word(0x20, 0x28);
+	word(0x24, 0x18);
+	word(0x50, 40000U << 16 | 20000);
+	word(0x54, 10000U << 16 | 5000);
+	word(0x58, 1000U << 16 | 600);
+	word(0x94, EN7570_MAGIC_GPON);
+}
+
+static bool dark70(void)
+{
+	return !chip.reg[0x138] && !chip.reg[0x139] && !chip.reg[0x148] && !chip.reg[0x149] &&
+	       (chip.reg[0x13c] & 3) == 2 && (chip.reg[0x14c] & 3) == 2 &&
+	       !chip.reg[0x13e] && !(chip.reg[0x13f] & 0xf) && !chip.reg[0x14e] && !(chip.reg[0x14f] & 0xf);
+}
+
+/* only bits the lists name were changed, and the transmitter only to "off" */
+static void clean70(void)
+{
+	unsigned int r, i;
+
+	CHECK(!chip.forbidden && !warned);
+	for (r = 0; r < sizeof(chip.reg); r++) {
+		u8 mask = 0;
+
+		if (tx_register(r) || !chip.hits[r])
+			continue;
+		for (i = 0; i < ARRAY_SIZE(en7571_rx_fields); i++)
+			if (en7571_rx_fields[i].reg == r)
+				mask = en7571_rx_fields[i].mask;
+		CHECK(mask && !(chip.changed[r] & ~mask));
+	}
+}
+
+static void test_en7570_maths(void)
+{
+	u32 cal[EN7571_CAL_WORDS], nw, r, v;
+	s32 mv;
+	u8 los, sd;
+	int m, n = 0;
+
+	fresh70("EN7570: maths");
+	/* every value in the chip's registers; above them the two that are ever let through */
+	for (r = 0; r <= 0xffff; r++)
+		for (m = 0; m < 256; m++)
+			for (v = 0; v < (r < sizeof(chip.reg) ? 256 : 3); v++)
+				n += en7570_off_write_ok(r, m, v);
+	CHECK(n == 6);			/* a seventh is a decision */
+	en7571_cal_parse(cal, blob, sizeof(blob));
+	CHECK(en7570_cal_ok(cal) && !en7571_cal_ok(cal));
+	cal[0x94 / 4] = EN7571_MAGIC_GPON;
+	CHECK(!en7570_cal_ok(cal));
+	cal[0x94 / 4] = 0xa7050700;	/* stock gives up on it too */
+	CHECK(!en7570_cal_ok(cal));
+	/* 495.8 - 327.5 * 1.4 = 37.3, and 5 less */
+	CHECK(en7570_chip_mc(cal, 1400000) == 37300 && en7570_bosa_mc(cal, 37300) == 32300);
+	cal[0x80 / 4] = 3300U << 16 | 4970;
+	cal[0x84 / 4] = 100U << 16 | 8;
+	CHECK(en7570_chip_mc(cal, 1400000) == 35000 && en7570_bosa_mc(cal, 35000) == 27000);
+	en7570_los_thresholds(cal, &los, &sd);
+	CHECK(los == 0x18 && sd == 0x28);
+	cal[0x24 / 4] = EN7571_CAL_UNSET;
+	en7570_los_thresholds(cal, &los, &sd);
+	CHECK(los == 0x20 && sd == 0x30);
+	/* lines, then the parabola: both go through the three points */
+	CHECK(en7570_rx_power_nw(cal, 2800, &nw) && nw == 55000);
+	cal[0x5c / 4] = 1;
+	CHECK(!en7571_rx_power_nw(cal, 2800, &nw));
+	CHECK(en7570_rx_power_nw(cal, 600, &nw) && nw == 10000);
+	CHECK(en7570_rx_power_nw(cal, 5000, &nw) && nw == 100000);
+	CHECK(en7570_rx_power_nw(cal, 20000, &nw) && nw == 400000);
+	CHECK(en7570_rx_power_nw(cal, 256 * 1023, &nw) && nw <= 6553500);
+	/* photodiode: 35 V at 25 degC on 30 V + 0.09375 V a code */
+	CHECK(en7570_apd_code(cal, 25000, &mv) == 53 && mv == 35000);
+	cal[0x30 / 4] = 100;
+	cal[0x34 / 4] = 2900;
+	CHECK(en7570_apd_code(cal, 25000, &mv) == 60);
+	cal[0x34 / 4] = 3600;		/* code 0 is above what is wanted */
+	CHECK(en7570_apd_code(cal, 25000, &mv) == -ERANGE);
+	cal[0x34 / 4] = 1000;		/* too far up */
+	CHECK(en7570_apd_code(cal, 25000, &mv) == -ERANGE);
+	cal[0x30 / 4] = 0;
+	CHECK(en7570_apd_code(cal, 25000, &mv) == -EINVAL);
+	cal[0x30 / 4] = 300U << 16 | 360;
+	cal[0x34 / 4] = 420U << 16 | 456;
+	CHECK(en7570_apd_code(cal, 35000, &mv) == en7571_apd_code(cal, 35000, &mv) && mv == 36000);
+}
+
+static void test_en7570(void)
+{
+	struct optical_frontend_telemetry t = {};
+	struct optical_frontend_state s = {};
+	static char buf[4096];
+	int w;
+
+	fresh70("EN7570: after the stock firmware");
+	CHECK(!probe());
+	CHECK(dark70() && chip.writes == 6);
+	CHECK(!fe.ops->get_state(&fe, &s) && s.present && !s.ready && !s.tx_enabled);
+	CHECK(status_show(&client.dev, NULL, buf) > 0 && strstr(buf, "chip=EN7570\ntested=0\n") &&
+	      !strstr(buf, "tx_light"));
+	CHECK(say(rx_start_store, "1") == -EAGAIN);
+	CHECK(!say(ddm_start_store, "1") && !say(rx_start_store, "1"));
+	CHECK((chip.reg[0x31] & 1) && (chip.reg[0x32] & 0x20) && (chip.reg[0x16] & 7) == 5);
+	CHECK((chip.reg[0x11f] & 0x7f) == 0x18 && (chip.reg[0x11e] & 0x7f) == 0x28);
+	CHECK(!chip.hits[0x46] && !chip.hits[0x203]);	/* not on this chip */
+	chip.light = 5000;
+	CHECK(!fe.ops->get_telemetry(&fe, &t) && (t.valid & OPTICAL_FRONTEND_TELEMETRY_F_RX_POWER));
+	CHECK(t.rx_power_nw > 95000 && t.rx_power_nw < 105000);
+	CHECK(t.voltage_uv > 3200000 && t.voltage_uv < 3400000 && !t.bias_ua);
+	CHECK(t.temperature_mc > 20000 && t.temperature_mc < 50000);
+	CHECK(!(t.valid & OPTICAL_FRONTEND_TELEMETRY_F_TX_POWER));
+	w = chip.writes;
+	CHECK(fe.ops->tx_enable(&fe, true) == -EPERM && fe.ops->tx_rearm(&fe) == -EPERM && chip.writes == w);
+	drv()->apd_work.fn(&drv()->apd_work.work);
+	CHECK(drv()->rx_on && dark70());
+
+	cur = "EN7570: the chip restarted by itself";
+	chip.reg[0x13c] = chip.reg[0x14c] = 0x05;
+	chip.reg[0x13e] = chip.reg[0x14e] = 0xff;
+	drv()->apd_work.fn(&drv()->apd_work.work);
+	CHECK(!drv()->rx_on && !(chip.reg[0x31] & 1) && dark70());
+	CHECK(!say(ddm_start_store, "1") && !say(rx_start_store, "1"));
+	remove_drv();
+	CHECK(!(chip.reg[0x31] & 1) && !chip.reg[0x30] && dark70());
+	clean70();
+
+	fresh70("EN7570: after a power cut");
+	memset(chip.reg + 0x138, 0, 0x18);
+	CHECK(!probe() && dark70() && !say(ddm_start_store, "1") && !say(rx_start_store, "1"));
+	remove_drv();
+	clean70();
+
+	fresh70("EN7570: a current that stays");
+	chip.stuck_current = true;
+	CHECK(probe() == -EBUSY && chip.writes == 6);
+	clean70();
+
+	fresh70("EN7570: an EN7571's calibration");
+	word(0x94, EN7571_MAGIC_XPON);
+	CHECK(!probe() && !say(ddm_start_store, "1") && say(rx_start_store, "1") == -ENODATA);
+	CHECK(!chip.hits[0x31] && dark70());
+	remove_drv();
+	clean70();
+
+	/* nothing but "off" passes the gate, and none of it on an EN7571 */
+	fresh70("EN7570: gate");
+	CHECK(!probe());
+	w = chip.writes;
+	drv()->open = 0xff;
+	CHECK(en7571_update(drv(), 0x138, 0xff, 1) == -EPERM && en7571_update(drv(), 0x13c, 0x03, 0x01) == -EPERM);
+	CHECK(en7571_update(drv(), 0x13c, 0x01, 0x01) == -EPERM && en7571_update(drv(), 0x300, 0x07, 0x01) == -EPERM);
+	CHECK(warned == 4 && chip.writes == w);
+	remove_drv();
+	fresh("EN7571: gate");
+	CHECK(!probe());
+	CHECK(en7571_update(drv(), 0x138, 0xff, 0) == -EPERM && en7571_update(drv(), 0x13c, 0x03, 0x02) == -EPERM);
+	CHECK(!chip.writes);
+	remove_drv();
+	warned = 0;
+}
+
+static void test_en7570_noise(void)
+{
+	unsigned int i, n, started = 0;
+	u32 x = 7;
+
+	/* the bus dies for good after n transfers */
+	for (n = 1; n < 500; n++) {
+		fresh70("EN7570: bus dies");
+		chip.fail_after = n;
+		if (!probe()) {
+			if (!say(ddm_start_store, "1"))
+				say(rx_start_store, "1");
+			chip.fail_after = 0;
+			remove_drv();
+			CHECK(dark70());
+		}
+		clean70();
+	}
+	/* whatever the calibration holds, as long as its mark is right */
+	for (n = 0; n < 20000; n++) {
+		fresh70("EN7570: noise for a calibration");
+		for (i = 0; i < sizeof(blob); i++)
+			blob[i] = (x = x * 1103515245 + 12345) >> 16;
+		if (n & 1) {		/* and one that gets further */
+			word(0x10, x >> 8 & 15);
+			word(0x14, x >> 12 & 15);
+			word(0x18, 3000 + (x >> 4 & 0x3ff));
+			word(0x30, EN7571_CAL_UNSET);
+			word(0x34, EN7571_CAL_UNSET);
+			word(0x80, EN7571_CAL_UNSET);
+			word(0x84, EN7571_CAL_UNSET);
+		}
+		word(0x94, EN7570_MAGIC_GPON);
+		chip.light = x >> 16;
+		CHECK(!probe());
+		if (!say(ddm_start_store, "1") && !say(rx_start_store, "1")) {
+			struct optical_frontend_telemetry t = {};
+
+			started++;
+			CHECK(chip.reg[0x30] < 0xc0);
+			CHECK(!fe.ops->get_telemetry(&fe, &t));
+		} else {
+			CHECK(!chip.hits[0x31] || !(chip.reg[0x31] & 1));
+		}
+		CHECK(dark70());
+		remove_drv();
+		clean70();
+	}
+	CHECK(started > 5000);
+}
+
+/* For gpon/tools/en7570_emu.py: the registers and the readings we end up with. */
+static int show_en7570(char **a)
+{
+	struct optical_frontend_telemetry t = {};
+	FILE *f = fopen(a[0], "rb");
+	unsigned int i;
+	int ret;
+
+	fresh70("");
+	if (!f || fread(blob, 1, sizeof(blob), f) != sizeof(blob))
+		return 2;
+	fclose(f);
+	chip.adc.bg1v76 = atoi(a[1]);
+	chip.adc.bg0v875 = atoi(a[2]);
+	chip.adc.temp = atoi(a[3]);
+	chip.adc.vcc = atoi(a[4]);
+	chip.vref = atoi(a[5]);
+	chip.light = atoi(a[6]);
+	ret = probe() ?: say(ddm_start_store, "1") ?: say(rx_start_store, "1");
+	if (ret) {
+		printf("%d\n", ret);
+		return 1;
+	}
+	fe.ops->get_telemetry(&fe, &t);
+	for (i = 0; i < sizeof(chip.reg); i++)
+		printf("%02x", chip.reg[i]);
+	printf(" %d %d %u %u\n", t.temperature_mc, drv()->apd_mv, t.rx_power_nw, t.voltage_uv);
+	return 0;
+}
+#endif
 
 #ifdef EN7571_ALLOW_LASER_TRANSMIT
 static const struct onu_optics_ops *ops = &g2425g_en7571_optics;
@@ -692,12 +1012,108 @@ static void test_tx_bus_errors(void)
 }
 #endif
 
-int main(void)
+/*
+ * What an EN7571 gets, transfer by transfer. tests/expected holds the output
+ * of the driver of 2026-12-25, the one that runs on a live line: a
+ * change for another chip must not change a byte of it.
+ */
+#define STEP(name) do { cur = name; printf("# %s\n", name); } while (0)
+
+static void trace_readings(void)
 {
+	struct optical_frontend_telemetry t = {};
+	struct optical_frontend_state s = {};
+	static char buf[4096];
+
+	fe.ops->get_state(&fe, &s);
+	printf("state valid=%x ready=%d los=%d fault=%d on=%d\n", (unsigned)s.valid, s.ready, s.rx_los, s.tx_fault, s.tx_enabled);
+	fe.ops->get_telemetry(&fe, &t);
+	printf("telemetry valid=%x %d mdegC %u uV %u uA %u nW\n", (unsigned)t.valid, t.temperature_mc,
+	       t.voltage_uv, t.bias_ua, t.rx_power_nw);
+	status_show(&client.dev, NULL, buf);
+	printf("%s", buf);
+}
+
+static void trace(void)
+{
+#ifdef EN7571_ALLOW_LASER_TRANSMIT
+	const struct onu_optics_ops *o = &g2425g_en7571_optics;
+	struct onu_optics_ddm d;
+	int i, k;
+
+	laser_unlock = true;
+#endif
+	fresh("");
+	tracing = true;
+	STEP("load");
+	chip.light = 5000;
+	printf("= %d\n", probe());
+	trace_readings();
+#ifndef EN7571_ALLOW_LASER_TRANSMIT
+	STEP("ddm_start");
+	printf("= %d\n", say(ddm_start_store, "1"));
+	trace_readings();
+	STEP("rx_start");
+	printf("= %d\n", say(rx_start_store, "1"));
+	trace_readings();
+	STEP("once a minute");
+	drv()->apd_work.fn(&drv()->apd_work.work);
+	STEP("rx_start off and on");
+	printf("= %d %d\n", say(rx_start_store, "0"), say(rx_start_store, "1"));
+#else
+	for (k = 0; k < 2; k++) {
+		STEP("laser on");
+		printf("= %d\n", o->soft_tx_disable(drv(), false));
+		pin_off = false;
+		printf("= %d\n", o->released(drv()));
+		STEP("32 seconds in O5");
+		for (i = 0; i < 32; i++) {
+			chip.reg[0x2a4] = ibias() * 3 / 2;
+			chip.reg[0x2a5] = ibias() * 3 / 2 >> 8;
+			o->track(drv(), true);
+			o->read_ddm(drv(), &d);
+			printf("ddm %d mdegC %u uV %u uA tx %u uW rx %u nW fault=%d los=%d\n", d.temperature_mc,
+			       d.voltage_uv, d.bias_ua, d.tx_power_uw, d.rx_power_nw, d.tx_fault, d.rx_los);
+		}
+		STEP("laser off");
+		pin_off = true;
+		printf("= %d\n", o->soft_tx_disable(drv(), true));
+	}
+	STEP("once a minute");
+	drv()->apd_work.fn(&drv()->apd_work.work);
+#endif
+	STEP("unload");
+	remove_drv();
+	STEP("after a start of the stock firmware");
+	tracing = false;
+	fresh(cur);
+	tracing = true;
+	chip.reg[0x13e] = 0x80;
+	printf("= %d\n", probe());
+#ifndef EN7571_ALLOW_LASER_TRANSMIT
+	printf("= %d %d\n", say(ddm_start_store, "1"), say(rx_start_store, "1"));
+#endif
+	remove_drv();
+	tracing = false;
+}
+
+int main(int argc, char **argv)
+{
+	if (argc > 1 && !strcmp(argv[1], "--trace")) {
+		trace();
+		return failures != 0;
+	}
+#ifndef EN7571_ALLOW_LASER_TRANSMIT
+	if (argc == 9 && !strcmp(argv[1], "--en7570"))
+		return show_en7570(argv + 2);
+#endif
+	test_other_chips();
 #ifndef EN7571_ALLOW_LASER_TRANSMIT
 	test_list();
 	test_maths();
-	test_other_chips();
+	test_en7570_maths();
+	test_en7570();
+	test_en7570_noise();
 	test_rx();
 	test_refusals();
 	test_bus_errors();

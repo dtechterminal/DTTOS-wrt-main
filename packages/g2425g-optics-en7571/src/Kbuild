@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-only
-# EN7571 optics. Receive-only: en7571.ko.
+# EN7571 and EN7570 optics. Receive-only: en7571.ko.
 #
 # The transmitter is left out unless make is called with
 # EN7571_ALLOW_LASER_TRANSMIT=y, and then the module has another name:

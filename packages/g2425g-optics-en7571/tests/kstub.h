@@ -28,8 +28,9 @@ typedef int32_t s32; typedef int64_t s64;
 #define container_of(p, t, m) ((t *)((char *)(p) - offsetof(t, m)))
 #define clamp(v, lo, hi) ((v) < (lo) ? (lo) : (v) > (hi) ? (hi) : (v))
 #define kfree_sensitive free
-#define usleep_range(a, b) ((void)0)
-#define msleep(ms)	((void)0)
+void trace_sleep(int ms);
+#define usleep_range(a, b) trace_sleep((a) / 1000)
+#define msleep(ms)	trace_sleep(ms)
 #define lockdep_assert_held(l) ((void)0)
 #define ERR_PTR(e)	((void *)(intptr_t)(e))
 #define ERR_CAST(p)	((void *)(p))
@@ -112,6 +113,7 @@ struct file_operations { int x; };
 #define devm_ioremap(d, a, n)	((void)(d), (void)(n), (void *)(uintptr_t)(a))
 u32 readl(const void *addr);
 bool of_machine_is_compatible(const char *c);
+static inline s64 div64_s64(s64 a, s64 b) { return a / b; }
 #define abs(x)		((x) < 0 ? -(x) : (x))
 #define min(a, b)	((a) < (b) ? (a) : (b))
 

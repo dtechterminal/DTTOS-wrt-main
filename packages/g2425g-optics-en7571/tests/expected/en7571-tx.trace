@@ -1,0 +1,2219 @@
+# load
+r 170 1
+r 15c 1
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 300 1
+w 300 a1
+wait 1
+r 15d 1
+w 15d a0
+r 15d 1
+w 15d a1
+r 024 1
+w 024 a7
+r 159 1
+w 159 b1
+r 154 2
+r 159 1
+w 159 b1
+r 154 2
+r 159 1
+w 159 b1
+r 154 2
+r 159 1
+w 159 b1
+r 154 2
+r 159 1
+w 159 b1
+r 154 2
+r 159 1
+w 159 b1
+r 154 2
+r 159 1
+w 159 b1
+r 154 2
+r 159 1
+w 159 b1
+r 154 2
+r 024 1
+w 024 a1
+r 025 1
+w 025 ed
+r 159 1
+w 159 b1
+r 154 2
+r 159 1
+w 159 b1
+r 154 2
+r 159 1
+w 159 b1
+r 154 2
+r 159 1
+w 159 b1
+r 154 2
+r 159 1
+w 159 b1
+r 154 2
+r 159 1
+w 159 b1
+r 154 2
+r 159 1
+w 159 b1
+r 154 2
+r 159 1
+w 159 b1
+r 154 2
+r 025 1
+w 025 a1
+r 015 1
+w 015 f1
+r 024 1
+w 024 a3
+r 159 1
+w 159 b1
+r 154 2
+r 024 1
+w 024 a1
+r 015 1
+w 015 b1
+r 024 1
+w 024 a3
+r 159 1
+w 159 b1
+r 154 2
+r 024 1
+w 024 a1
+r 015 1
+w 015 a1
+r 046 1
+w 046 a1
+wait 50
+r 044 1
+r 024 1
+w 024 a9
+r 159 1
+w 159 b1
+r 154 2
+r 024 1
+w 024 a1
+r 11c 1
+w 11c a1
+r 11d 1
+w 11d bf
+r 027 1
+w 027 a5
+r 026 1
+w 026 e1
+r 121 1
+w 121 bf
+r 120 1
+w 120 85
+r 11f 1
+w 11f 98
+r 11e 1
+w 11e a8
+r 024 1
+w 024 a9
+r 159 1
+w 159 b1
+r 154 2
+r 024 1
+w 024 a1
+r 030 1
+w 030 3a
+r 032 1
+w 032 a1
+r 031 1
+w 031 a1
+r 228 1
+w 228 a1
+r 03b 1
+w 03b b1
+r 20b 1
+w 20b a7
+r 20b 1
+w 20b a7
+wait 20
+r 208 4
+r 20b 1
+w 20b 20
+r 03b 1
+w 03b a1
+r 000 1
+w 000 a1
+r 2b4 1
+w 2b4 a1
+r 008 1
+w 008 77
+r 009 1
+w 009 22
+r 00a 1
+w 00a 33
+wait 10
+r 00b 1
+w 00b a1
+wait 10
+r 00b 1
+w 00b 81
+wait 10
+r 00b 1
+w 00b 89
+w 240 00 00 ff 0f
+w 244 00 00 ff 0f
+r 222 1
+w 222 80
+r 223 1
+w 223 a0
+r 226 1
+w 226 32
+r 227 1
+w 227 a0
+r 234 1
+w 234 a2
+r 235 1
+w 235 bf
+r 236 1
+w 236 a5
+r 237 1
+w 237 bf
+r 238 1
+w 238 a5
+r 239 1
+w 239 bf
+r 23a 1
+w 23a a5
+r 248 1
+w 248 04
+r 249 1
+w 249 02
+r 24b 1
+w 24b a1
+r 25b 1
+w 25b a3
+r 23c 1
+w 23c 07
+r 23d 1
+w 23d a0
+r 22c 1
+w 22c a7
+r 22f 1
+w 22f 82
+r 263 1
+w 263 a3
+r 256 1
+w 256 00
+r 257 1
+w 257 00
+r 252 1
+w 252 80
+r 230 1
+w 230 a0
+w 24c 50 04 80 05
+w 27c 50 04 80 05
+w 25c 34 02 23 01
+w 280 23 01 34 02
+r 000 1
+r 000 1
+w 000 a9
+r 20b 1
+w 20b a0
+r 204 2
+r 000 1
+w 000 a3
+r 00c 1
+w 00c 00
+r 00d 1
+w 00d a0
+r 20b 1
+w 20b a0
+r 204 2
+r 00c 1
+w 00c 19
+r 00d 1
+w 00d a0
+w 000 a1
+r 236 1
+w 236 80
+r 23a 1
+w 23a 80
+r 238 1
+w 238 80
+r 008 1
+w 008 70
+r 15d 1
+w 15d a5
+r 24c 4
+r 25c 4
+r 169 1
+w 169 01
+r 101 1
+w 101 e1
+= 0
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 133 1
+state valid=1f ready=1 los=1 fault=1 on=0
+r 13e 2
+r 014 1
+w 014 b1
+r 024 1
+w 024 a1
+r 159 1
+w 159 b1
+r 154 2
+r 024 1
+w 024 a1
+r 014 1
+w 014 a1
+r 024 1
+w 024 a9
+r 159 1
+w 159 b1
+r 154 2
+r 024 1
+w 024 a1
+r 024 1
+w 024 a3
+r 203 1
+w 203 f1
+r 016 1
+w 016 a5
+r 203 1
+w 203 f1
+wait 20
+r 200 4
+r 016 1
+w 016 a4
+r 203 1
+w 203 f1
+wait 20
+r 200 4
+r 016 1
+w 016 a3
+r 203 1
+w 203 f1
+wait 20
+r 200 4
+r 203 1
+w 203 01
+r 016 1
+w 016 a5
+r 024 1
+w 024 a1
+telemetry valid=17 34621 mdegC 3301482 uV 0 uA 99836 nW
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 133 1
+r 13e 2
+r 014 1
+w 014 b1
+r 024 1
+w 024 a1
+r 159 1
+w 159 b1
+r 154 2
+r 024 1
+w 024 a1
+r 014 1
+w 014 a1
+r 024 1
+w 024 a9
+r 159 1
+w 159 b1
+r 154 2
+r 024 1
+w 024 a1
+r 024 1
+w 024 a3
+r 203 1
+w 203 71
+r 016 1
+w 016 a5
+r 203 1
+w 203 f1
+wait 20
+r 200 4
+r 016 1
+w 016 a4
+r 203 1
+w 203 f1
+wait 20
+r 200 4
+r 016 1
+w 016 a3
+r 203 1
+w 203 f1
+wait 20
+r 200 4
+r 203 1
+w 203 01
+r 016 1
+w 016 a5
+r 024 1
+w 024 a1
+driver=en7571 0.1
+build=LASER-TRANSMIT
+id=3
+revision=3
+calibration=1
+ddm_on=1
+rx_on=1
+writes=85
+apd_mv=35460
+rx_los=1
+tx_fault=1
+tx_light=0
+tx_loop=0
+tx_bias_code=0
+tx_mod_code=0
+tx_enabled=0
+temperature_mc=34621
+voltage_uv=3301482
+bias_ua=0
+rx_power_nw=99836
+laser_setup=0
+laser_programmed=1
+laser_released=0
+laser_held_off=1
+set_bias_code=0
+set_mod_code=0
+current_percent=0
+# laser on
+r 139 1
+w 139 a1
+w 138 68
+r 149 1
+w 149 a5
+w 148 80
+r 13c 1
+w 13c 02
+r 14c 1
+w 14c 02
+r 169 1
+w 169 01
+r 101 1
+w 101 e1
+r 229 1
+w 229 a1
+r 20b 1
+w 20b 27
+r 20b 1
+w 20b a7
+wait 20
+r 208 4
+r 20b 1
+w 20b 20
+= 0
+r 169 1
+w 169 01
+r 101 1
+w 101 e1
+= 0
+# 32 seconds in O5
+r 2a4 2
+r 2a4 2
+w 138 6c
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 133 1
+r 20b 1
+w 20b 27
+r 20b 1
+w 20b a7
+wait 20
+r 208 4
+r 20b 1
+w 20b 20
+r 024 1
+w 024 a3
+r 203 1
+w 203 71
+r 016 1
+w 016 a5
+r 203 1
+w 203 f1
+wait 20
+r 200 4
+r 016 1
+w 016 a4
+r 203 1
+w 203 f1
+wait 20
+r 200 4
+r 016 1
+w 016 a3
+r 203 1
+w 203 f1
+wait 20
+r 200 4
+r 203 1
+w 203 01
+r 016 1
+w 016 a5
+r 024 1
+w 024 a1
+ddm 0 mdegC 0 uV 0 uA tx 0 uW rx 99836 nW fault=1 los=1
+r 2a4 2
+r 2a4 2
+w 138 6f
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 133 1
+r 20b 1
+w 20b 27
+r 20b 1
+w 20b a7
+wait 20
+r 208 4
+r 20b 1
+w 20b 20
+ddm 0 mdegC 0 uV 0 uA tx 0 uW rx 99836 nW fault=1 los=1
+r 2a4 2
+r 2a4 2
+w 138 73
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 133 1
+r 20b 1
+w 20b 27
+r 20b 1
+w 20b a7
+wait 20
+r 208 4
+r 20b 1
+w 20b 20
+r 014 1
+w 014 b1
+r 024 1
+w 024 a1
+r 159 1
+w 159 b1
+r 154 2
+r 024 1
+w 024 a1
+r 014 1
+w 014 a1
+ddm 0 mdegC 3301482 uV 0 uA tx 0 uW rx 99836 nW fault=1 los=1
+r 2a4 2
+r 2a4 2
+w 138 76
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 133 1
+r 20b 1
+w 20b 27
+r 20b 1
+w 20b a7
+wait 20
+r 208 4
+r 20b 1
+w 20b 20
+ddm 0 mdegC 3301482 uV 0 uA tx 0 uW rx 99836 nW fault=1 los=1
+r 2a4 2
+r 2a4 2
+w 138 7a
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 133 1
+r 20b 1
+w 20b 27
+r 20b 1
+w 20b a7
+wait 20
+r 208 4
+r 20b 1
+w 20b 20
+r 024 1
+w 024 a9
+r 159 1
+w 159 b1
+r 154 2
+r 024 1
+w 024 a1
+ddm 34621 mdegC 3301482 uV 0 uA tx 0 uW rx 99836 nW fault=1 los=1
+r 2a4 2
+r 2a4 2
+w 138 76
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 133 1
+r 20b 1
+w 20b 27
+r 20b 1
+w 20b a7
+wait 20
+r 208 4
+r 20b 1
+w 20b 20
+ddm 34621 mdegC 3301482 uV 0 uA tx 0 uW rx 99836 nW fault=1 los=1
+r 2a4 2
+r 2a4 2
+w 138 7a
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 133 1
+r 20b 1
+w 20b 27
+r 20b 1
+w 20b a7
+wait 20
+r 208 4
+r 20b 1
+w 20b 20
+ddm 34621 mdegC 3301482 uV 0 uA tx 0 uW rx 99836 nW fault=1 los=1
+r 2a4 2
+r 2a4 2
+w 138 76
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 133 1
+r 20b 1
+w 20b 27
+r 20b 1
+w 20b a7
+wait 20
+r 208 4
+r 20b 1
+w 20b 20
+ddm 34621 mdegC 3301482 uV 0 uA tx 0 uW rx 99836 nW fault=1 los=1
+r 2a4 2
+r 2a4 2
+w 138 7a
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 133 1
+r 20b 1
+w 20b 27
+r 20b 1
+w 20b a7
+wait 20
+r 208 4
+r 20b 1
+w 20b 20
+ddm 34621 mdegC 3301482 uV 0 uA tx 0 uW rx 99836 nW fault=1 los=1
+r 2a4 2
+r 2a4 2
+w 138 76
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 133 1
+r 20b 1
+w 20b 27
+r 20b 1
+w 20b a7
+wait 20
+r 208 4
+r 20b 1
+w 20b 20
+ddm 34621 mdegC 3301482 uV 0 uA tx 0 uW rx 99836 nW fault=1 los=1
+r 2a4 2
+r 2a4 2
+w 138 7a
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 133 1
+r 20b 1
+w 20b 27
+r 20b 1
+w 20b a7
+wait 20
+r 208 4
+r 20b 1
+w 20b 20
+r 024 1
+w 024 a3
+r 203 1
+w 203 71
+r 016 1
+w 016 a5
+r 203 1
+w 203 f1
+wait 20
+r 200 4
+r 016 1
+w 016 a4
+r 203 1
+w 203 f1
+wait 20
+r 200 4
+r 016 1
+w 016 a3
+r 203 1
+w 203 f1
+wait 20
+r 200 4
+r 203 1
+w 203 01
+r 016 1
+w 016 a5
+r 024 1
+w 024 a1
+ddm 34621 mdegC 3301482 uV 0 uA tx 0 uW rx 99836 nW fault=1 los=1
+r 2a4 2
+r 2a4 2
+w 138 76
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 133 1
+r 20b 1
+w 20b 27
+r 20b 1
+w 20b a7
+wait 20
+r 208 4
+r 20b 1
+w 20b 20
+ddm 34621 mdegC 3301482 uV 0 uA tx 0 uW rx 99836 nW fault=1 los=1
+r 2a4 2
+r 2a4 2
+w 138 7a
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 133 1
+r 20b 1
+w 20b 27
+r 20b 1
+w 20b a7
+wait 20
+r 208 4
+r 20b 1
+w 20b 20
+r 014 1
+w 014 b1
+r 024 1
+w 024 a1
+r 159 1
+w 159 b1
+r 154 2
+r 024 1
+w 024 a1
+r 014 1
+w 014 a1
+ddm 34621 mdegC 3301482 uV 0 uA tx 0 uW rx 99836 nW fault=1 los=1
+r 2a4 2
+r 2a4 2
+w 138 76
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 133 1
+r 20b 1
+w 20b 27
+r 20b 1
+w 20b a7
+wait 20
+r 208 4
+r 20b 1
+w 20b 20
+ddm 34621 mdegC 3301482 uV 0 uA tx 0 uW rx 99836 nW fault=1 los=1
+r 2a4 2
+r 2a4 2
+w 138 7a
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 133 1
+r 20b 1
+w 20b 27
+r 20b 1
+w 20b a7
+wait 20
+r 208 4
+r 20b 1
+w 20b 20
+r 024 1
+w 024 a9
+r 159 1
+w 159 b1
+r 154 2
+r 024 1
+w 024 a1
+ddm 34621 mdegC 3301482 uV 0 uA tx 0 uW rx 99836 nW fault=1 los=1
+r 2a4 2
+r 2a4 2
+w 138 76
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 133 1
+r 20b 1
+w 20b 27
+r 20b 1
+w 20b a7
+wait 20
+r 208 4
+r 20b 1
+w 20b 20
+ddm 34621 mdegC 3301482 uV 0 uA tx 0 uW rx 99836 nW fault=1 los=1
+r 2a4 2
+r 2a4 2
+w 138 7a
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 133 1
+r 20b 1
+w 20b 27
+r 20b 1
+w 20b a7
+wait 20
+r 208 4
+r 20b 1
+w 20b 20
+ddm 34621 mdegC 3301482 uV 0 uA tx 0 uW rx 99836 nW fault=1 los=1
+r 2a4 2
+r 2a4 2
+w 138 76
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 133 1
+r 20b 1
+w 20b 27
+r 20b 1
+w 20b a7
+wait 20
+r 208 4
+r 20b 1
+w 20b 20
+ddm 34621 mdegC 3301482 uV 0 uA tx 0 uW rx 99836 nW fault=1 los=1
+r 2a4 2
+r 2a4 2
+w 138 7a
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 133 1
+r 20b 1
+w 20b 27
+r 20b 1
+w 20b a7
+wait 20
+r 208 4
+r 20b 1
+w 20b 20
+ddm 34621 mdegC 3301482 uV 0 uA tx 0 uW rx 99836 nW fault=1 los=1
+r 2a4 2
+r 2a4 2
+w 138 76
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 133 1
+r 20b 1
+w 20b 27
+r 20b 1
+w 20b a7
+wait 20
+r 208 4
+r 20b 1
+w 20b 20
+ddm 34621 mdegC 3301482 uV 0 uA tx 0 uW rx 99836 nW fault=1 los=1
+r 2a4 2
+r 2a4 2
+w 138 7a
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 133 1
+r 20b 1
+w 20b 27
+r 20b 1
+w 20b a7
+wait 20
+r 208 4
+r 20b 1
+w 20b 20
+r 024 1
+w 024 a3
+r 203 1
+w 203 71
+r 016 1
+w 016 a5
+r 203 1
+w 203 f1
+wait 20
+r 200 4
+r 016 1
+w 016 a4
+r 203 1
+w 203 f1
+wait 20
+r 200 4
+r 016 1
+w 016 a3
+r 203 1
+w 203 f1
+wait 20
+r 200 4
+r 203 1
+w 203 01
+r 016 1
+w 016 a5
+r 024 1
+w 024 a1
+ddm 34621 mdegC 3301482 uV 0 uA tx 0 uW rx 99836 nW fault=1 los=1
+r 2a4 2
+r 2a4 2
+w 138 76
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 133 1
+r 20b 1
+w 20b 27
+r 20b 1
+w 20b a7
+wait 20
+r 208 4
+r 20b 1
+w 20b 20
+ddm 34621 mdegC 3301482 uV 0 uA tx 0 uW rx 99836 nW fault=1 los=1
+r 2a4 2
+r 2a4 2
+w 138 7a
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 133 1
+r 20b 1
+w 20b 27
+r 20b 1
+w 20b a7
+wait 20
+r 208 4
+r 20b 1
+w 20b 20
+r 014 1
+w 014 b1
+r 024 1
+w 024 a1
+r 159 1
+w 159 b1
+r 154 2
+r 024 1
+w 024 a1
+r 014 1
+w 014 a1
+ddm 34621 mdegC 3301482 uV 0 uA tx 0 uW rx 99836 nW fault=1 los=1
+r 2a4 2
+r 2a4 2
+w 138 76
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 133 1
+r 20b 1
+w 20b 27
+r 20b 1
+w 20b a7
+wait 20
+r 208 4
+r 20b 1
+w 20b 20
+ddm 34621 mdegC 3301482 uV 0 uA tx 0 uW rx 99836 nW fault=1 los=1
+r 2a4 2
+r 2a4 2
+w 138 7a
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 133 1
+r 20b 1
+w 20b 27
+r 20b 1
+w 20b a7
+wait 20
+r 208 4
+r 20b 1
+w 20b 20
+r 024 1
+w 024 a9
+r 159 1
+w 159 b1
+r 154 2
+r 024 1
+w 024 a1
+ddm 34621 mdegC 3301482 uV 0 uA tx 0 uW rx 99836 nW fault=1 los=1
+r 2a4 2
+r 2a4 2
+w 138 76
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 133 1
+r 20b 1
+w 20b 27
+r 20b 1
+w 20b a7
+wait 20
+r 208 4
+r 20b 1
+w 20b 20
+ddm 34621 mdegC 3301482 uV 0 uA tx 0 uW rx 99836 nW fault=1 los=1
+r 2a4 2
+r 2a4 2
+w 138 7a
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 133 1
+r 20b 1
+w 20b 27
+r 20b 1
+w 20b a7
+wait 20
+r 208 4
+r 20b 1
+w 20b 20
+ddm 34621 mdegC 3301482 uV 0 uA tx 0 uW rx 99836 nW fault=1 los=1
+w 148 86
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 133 1
+r 20b 1
+w 20b 27
+r 20b 1
+w 20b a7
+wait 20
+r 208 4
+r 20b 1
+w 20b 20
+ddm 34621 mdegC 3301482 uV 0 uA tx 0 uW rx 99836 nW fault=1 los=1
+r 2a4 2
+r 2a4 2
+w 138 76
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 133 1
+r 20b 1
+w 20b 27
+r 20b 1
+w 20b a7
+wait 20
+r 208 4
+r 20b 1
+w 20b 20
+ddm 34621 mdegC 3301482 uV 0 uA tx 0 uW rx 99836 nW fault=1 los=1
+r 2a4 2
+r 2a4 2
+w 138 7a
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 133 1
+r 20b 1
+w 20b 27
+r 20b 1
+w 20b a7
+wait 20
+r 208 4
+r 20b 1
+w 20b 20
+ddm 34621 mdegC 3301482 uV 0 uA tx 0 uW rx 99836 nW fault=1 los=1
+r 2a4 2
+r 2a4 2
+w 138 76
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 133 1
+r 20b 1
+w 20b 27
+r 20b 1
+w 20b a7
+wait 20
+r 208 4
+r 20b 1
+w 20b 20
+r 024 1
+w 024 a3
+r 203 1
+w 203 71
+r 016 1
+w 016 a5
+r 203 1
+w 203 f1
+wait 20
+r 200 4
+r 016 1
+w 016 a4
+r 203 1
+w 203 f1
+wait 20
+r 200 4
+r 016 1
+w 016 a3
+r 203 1
+w 203 f1
+wait 20
+r 200 4
+r 203 1
+w 203 01
+r 016 1
+w 016 a5
+r 024 1
+w 024 a1
+ddm 34621 mdegC 3301482 uV 0 uA tx 0 uW rx 99836 nW fault=1 los=1
+r 2a4 2
+r 2a4 2
+w 138 7a
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 133 1
+r 20b 1
+w 20b 27
+r 20b 1
+w 20b a7
+wait 20
+r 208 4
+r 20b 1
+w 20b 20
+ddm 34621 mdegC 3301482 uV 0 uA tx 0 uW rx 99836 nW fault=1 los=1
+# laser off
+r 229 1
+w 229 a0
+r 13c 1
+w 13c 00
+r 14c 1
+w 14c 00
+= 0
+# laser on
+r 139 1
+w 139 a1
+w 138 68
+r 149 1
+w 149 a5
+w 148 80
+r 13c 1
+w 13c 02
+r 14c 1
+w 14c 02
+r 169 1
+w 169 01
+r 101 1
+w 101 e1
+r 229 1
+w 229 a1
+r 20b 1
+w 20b 27
+r 20b 1
+w 20b a7
+wait 20
+r 208 4
+r 20b 1
+w 20b 20
+= 0
+r 169 1
+w 169 01
+r 101 1
+w 101 e1
+= 0
+# 32 seconds in O5
+r 2a4 2
+r 2a4 2
+w 138 6c
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 133 1
+r 20b 1
+w 20b 27
+r 20b 1
+w 20b a7
+wait 20
+r 208 4
+r 20b 1
+w 20b 20
+r 014 1
+w 014 b1
+r 024 1
+w 024 a1
+r 159 1
+w 159 b1
+r 154 2
+r 024 1
+w 024 a1
+r 014 1
+w 014 a1
+ddm 34621 mdegC 3301482 uV 0 uA tx 0 uW rx 99836 nW fault=1 los=1
+r 2a4 2
+r 2a4 2
+w 138 6f
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 133 1
+r 20b 1
+w 20b 27
+r 20b 1
+w 20b a7
+wait 20
+r 208 4
+r 20b 1
+w 20b 20
+ddm 34621 mdegC 3301482 uV 0 uA tx 0 uW rx 99836 nW fault=1 los=1
+r 2a4 2
+r 2a4 2
+w 138 73
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 133 1
+r 20b 1
+w 20b 27
+r 20b 1
+w 20b a7
+wait 20
+r 208 4
+r 20b 1
+w 20b 20
+r 024 1
+w 024 a9
+r 159 1
+w 159 b1
+r 154 2
+r 024 1
+w 024 a1
+ddm 34621 mdegC 3301482 uV 0 uA tx 0 uW rx 99836 nW fault=1 los=1
+r 2a4 2
+r 2a4 2
+w 138 76
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 133 1
+r 20b 1
+w 20b 27
+r 20b 1
+w 20b a7
+wait 20
+r 208 4
+r 20b 1
+w 20b 20
+ddm 34621 mdegC 3301482 uV 0 uA tx 0 uW rx 99836 nW fault=1 los=1
+r 2a4 2
+r 2a4 2
+w 138 7a
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 133 1
+r 20b 1
+w 20b 27
+r 20b 1
+w 20b a7
+wait 20
+r 208 4
+r 20b 1
+w 20b 20
+ddm 34621 mdegC 3301482 uV 0 uA tx 0 uW rx 99836 nW fault=1 los=1
+r 2a4 2
+r 2a4 2
+w 138 76
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 133 1
+r 20b 1
+w 20b 27
+r 20b 1
+w 20b a7
+wait 20
+r 208 4
+r 20b 1
+w 20b 20
+ddm 34621 mdegC 3301482 uV 0 uA tx 0 uW rx 99836 nW fault=1 los=1
+r 2a4 2
+r 2a4 2
+w 138 7a
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 133 1
+r 20b 1
+w 20b 27
+r 20b 1
+w 20b a7
+wait 20
+r 208 4
+r 20b 1
+w 20b 20
+ddm 34621 mdegC 3301482 uV 0 uA tx 0 uW rx 99836 nW fault=1 los=1
+r 2a4 2
+r 2a4 2
+w 138 76
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 133 1
+r 20b 1
+w 20b 27
+r 20b 1
+w 20b a7
+wait 20
+r 208 4
+r 20b 1
+w 20b 20
+ddm 34621 mdegC 3301482 uV 0 uA tx 0 uW rx 99836 nW fault=1 los=1
+r 2a4 2
+r 2a4 2
+w 138 7a
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 133 1
+r 20b 1
+w 20b 27
+r 20b 1
+w 20b a7
+wait 20
+r 208 4
+r 20b 1
+w 20b 20
+r 024 1
+w 024 a3
+r 203 1
+w 203 71
+r 016 1
+w 016 a5
+r 203 1
+w 203 f1
+wait 20
+r 200 4
+r 016 1
+w 016 a4
+r 203 1
+w 203 f1
+wait 20
+r 200 4
+r 016 1
+w 016 a3
+r 203 1
+w 203 f1
+wait 20
+r 200 4
+r 203 1
+w 203 01
+r 016 1
+w 016 a5
+r 024 1
+w 024 a1
+ddm 34621 mdegC 3301482 uV 0 uA tx 0 uW rx 99836 nW fault=1 los=1
+r 2a4 2
+r 2a4 2
+w 138 76
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 133 1
+r 20b 1
+w 20b 27
+r 20b 1
+w 20b a7
+wait 20
+r 208 4
+r 20b 1
+w 20b 20
+ddm 34621 mdegC 3301482 uV 0 uA tx 0 uW rx 99836 nW fault=1 los=1
+r 2a4 2
+r 2a4 2
+w 138 7a
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 133 1
+r 20b 1
+w 20b 27
+r 20b 1
+w 20b a7
+wait 20
+r 208 4
+r 20b 1
+w 20b 20
+r 014 1
+w 014 b1
+r 024 1
+w 024 a1
+r 159 1
+w 159 b1
+r 154 2
+r 024 1
+w 024 a1
+r 014 1
+w 014 a1
+ddm 34621 mdegC 3301482 uV 0 uA tx 0 uW rx 99836 nW fault=1 los=1
+r 2a4 2
+r 2a4 2
+w 138 76
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 133 1
+r 20b 1
+w 20b 27
+r 20b 1
+w 20b a7
+wait 20
+r 208 4
+r 20b 1
+w 20b 20
+ddm 34621 mdegC 3301482 uV 0 uA tx 0 uW rx 99836 nW fault=1 los=1
+r 2a4 2
+r 2a4 2
+w 138 7a
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 133 1
+r 20b 1
+w 20b 27
+r 20b 1
+w 20b a7
+wait 20
+r 208 4
+r 20b 1
+w 20b 20
+r 024 1
+w 024 a9
+r 159 1
+w 159 b1
+r 154 2
+r 024 1
+w 024 a1
+ddm 34621 mdegC 3301482 uV 0 uA tx 0 uW rx 99836 nW fault=1 los=1
+r 2a4 2
+r 2a4 2
+w 138 76
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 133 1
+r 20b 1
+w 20b 27
+r 20b 1
+w 20b a7
+wait 20
+r 208 4
+r 20b 1
+w 20b 20
+ddm 34621 mdegC 3301482 uV 0 uA tx 0 uW rx 99836 nW fault=1 los=1
+r 2a4 2
+r 2a4 2
+w 138 7a
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 133 1
+r 20b 1
+w 20b 27
+r 20b 1
+w 20b a7
+wait 20
+r 208 4
+r 20b 1
+w 20b 20
+ddm 34621 mdegC 3301482 uV 0 uA tx 0 uW rx 99836 nW fault=1 los=1
+r 2a4 2
+r 2a4 2
+w 138 76
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 133 1
+r 20b 1
+w 20b 27
+r 20b 1
+w 20b a7
+wait 20
+r 208 4
+r 20b 1
+w 20b 20
+ddm 34621 mdegC 3301482 uV 0 uA tx 0 uW rx 99836 nW fault=1 los=1
+r 2a4 2
+r 2a4 2
+w 138 7a
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 133 1
+r 20b 1
+w 20b 27
+r 20b 1
+w 20b a7
+wait 20
+r 208 4
+r 20b 1
+w 20b 20
+ddm 34621 mdegC 3301482 uV 0 uA tx 0 uW rx 99836 nW fault=1 los=1
+r 2a4 2
+r 2a4 2
+w 138 76
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 133 1
+r 20b 1
+w 20b 27
+r 20b 1
+w 20b a7
+wait 20
+r 208 4
+r 20b 1
+w 20b 20
+ddm 34621 mdegC 3301482 uV 0 uA tx 0 uW rx 99836 nW fault=1 los=1
+r 2a4 2
+r 2a4 2
+w 138 7a
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 133 1
+r 20b 1
+w 20b 27
+r 20b 1
+w 20b a7
+wait 20
+r 208 4
+r 20b 1
+w 20b 20
+r 024 1
+w 024 a3
+r 203 1
+w 203 71
+r 016 1
+w 016 a5
+r 203 1
+w 203 f1
+wait 20
+r 200 4
+r 016 1
+w 016 a4
+r 203 1
+w 203 f1
+wait 20
+r 200 4
+r 016 1
+w 016 a3
+r 203 1
+w 203 f1
+wait 20
+r 200 4
+r 203 1
+w 203 01
+r 016 1
+w 016 a5
+r 024 1
+w 024 a1
+ddm 34621 mdegC 3301482 uV 0 uA tx 0 uW rx 99836 nW fault=1 los=1
+r 2a4 2
+r 2a4 2
+w 138 76
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 133 1
+r 20b 1
+w 20b 27
+r 20b 1
+w 20b a7
+wait 20
+r 208 4
+r 20b 1
+w 20b 20
+ddm 34621 mdegC 3301482 uV 0 uA tx 0 uW rx 99836 nW fault=1 los=1
+r 2a4 2
+r 2a4 2
+w 138 7a
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 133 1
+r 20b 1
+w 20b 27
+r 20b 1
+w 20b a7
+wait 20
+r 208 4
+r 20b 1
+w 20b 20
+r 014 1
+w 014 b1
+r 024 1
+w 024 a1
+r 159 1
+w 159 b1
+r 154 2
+r 024 1
+w 024 a1
+r 014 1
+w 014 a1
+ddm 34621 mdegC 3301482 uV 0 uA tx 0 uW rx 99836 nW fault=1 los=1
+r 2a4 2
+r 2a4 2
+w 138 76
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 133 1
+r 20b 1
+w 20b 27
+r 20b 1
+w 20b a7
+wait 20
+r 208 4
+r 20b 1
+w 20b 20
+ddm 34621 mdegC 3301482 uV 0 uA tx 0 uW rx 99836 nW fault=1 los=1
+r 2a4 2
+r 2a4 2
+w 138 7a
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 133 1
+r 20b 1
+w 20b 27
+r 20b 1
+w 20b a7
+wait 20
+r 208 4
+r 20b 1
+w 20b 20
+r 024 1
+w 024 a9
+r 159 1
+w 159 b1
+r 154 2
+r 024 1
+w 024 a1
+ddm 34621 mdegC 3301482 uV 0 uA tx 0 uW rx 99836 nW fault=1 los=1
+r 2a4 2
+r 2a4 2
+w 138 76
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 133 1
+r 20b 1
+w 20b 27
+r 20b 1
+w 20b a7
+wait 20
+r 208 4
+r 20b 1
+w 20b 20
+ddm 34621 mdegC 3301482 uV 0 uA tx 0 uW rx 99836 nW fault=1 los=1
+r 2a4 2
+r 2a4 2
+w 138 7a
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 133 1
+r 20b 1
+w 20b 27
+r 20b 1
+w 20b a7
+wait 20
+r 208 4
+r 20b 1
+w 20b 20
+ddm 34621 mdegC 3301482 uV 0 uA tx 0 uW rx 99836 nW fault=1 los=1
+r 2a4 2
+r 2a4 2
+w 138 76
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 133 1
+r 20b 1
+w 20b 27
+r 20b 1
+w 20b a7
+wait 20
+r 208 4
+r 20b 1
+w 20b 20
+ddm 34621 mdegC 3301482 uV 0 uA tx 0 uW rx 99836 nW fault=1 los=1
+r 2a4 2
+r 2a4 2
+w 138 7a
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 133 1
+r 20b 1
+w 20b 27
+r 20b 1
+w 20b a7
+wait 20
+r 208 4
+r 20b 1
+w 20b 20
+ddm 34621 mdegC 3301482 uV 0 uA tx 0 uW rx 99836 nW fault=1 los=1
+w 148 86
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 133 1
+r 20b 1
+w 20b 27
+r 20b 1
+w 20b a7
+wait 20
+r 208 4
+r 20b 1
+w 20b 20
+ddm 34621 mdegC 3301482 uV 0 uA tx 0 uW rx 99836 nW fault=1 los=1
+r 2a4 2
+r 2a4 2
+w 138 76
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 133 1
+r 20b 1
+w 20b 27
+r 20b 1
+w 20b a7
+wait 20
+r 208 4
+r 20b 1
+w 20b 20
+r 024 1
+w 024 a3
+r 203 1
+w 203 71
+r 016 1
+w 016 a5
+r 203 1
+w 203 f1
+wait 20
+r 200 4
+r 016 1
+w 016 a4
+r 203 1
+w 203 f1
+wait 20
+r 200 4
+r 016 1
+w 016 a3
+r 203 1
+w 203 f1
+wait 20
+r 200 4
+r 203 1
+w 203 01
+r 016 1
+w 016 a5
+r 024 1
+w 024 a1
+ddm 34621 mdegC 3301482 uV 0 uA tx 0 uW rx 99836 nW fault=1 los=1
+r 2a4 2
+r 2a4 2
+w 138 7a
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 133 1
+r 20b 1
+w 20b 27
+r 20b 1
+w 20b a7
+wait 20
+r 208 4
+r 20b 1
+w 20b 20
+ddm 34621 mdegC 3301482 uV 0 uA tx 0 uW rx 99836 nW fault=1 los=1
+r 2a4 2
+r 2a4 2
+w 138 76
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 133 1
+r 20b 1
+w 20b 27
+r 20b 1
+w 20b a7
+wait 20
+r 208 4
+r 20b 1
+w 20b 20
+r 014 1
+w 014 b1
+r 024 1
+w 024 a1
+r 159 1
+w 159 b1
+r 154 2
+r 024 1
+w 024 a1
+r 014 1
+w 014 a1
+ddm 34621 mdegC 3301482 uV 0 uA tx 0 uW rx 99836 nW fault=1 los=1
+r 2a4 2
+r 2a4 2
+w 138 7a
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 133 1
+r 20b 1
+w 20b 27
+r 20b 1
+w 20b a7
+wait 20
+r 208 4
+r 20b 1
+w 20b 20
+ddm 34621 mdegC 3301482 uV 0 uA tx 0 uW rx 99836 nW fault=1 los=1
+# laser off
+r 229 1
+w 229 a0
+r 13c 1
+w 13c 00
+r 14c 1
+w 14c 00
+= 0
+# once a minute
+r 024 1
+w 024 a9
+r 159 1
+w 159 b1
+r 154 2
+r 024 1
+w 024 a1
+r 030 1
+w 030 3a
+# unload
+r 229 1
+w 229 a0
+r 13c 1
+w 13c 00
+r 14c 1
+w 14c 00
+r 031 1
+w 031 a0
+r 030 1
+w 030 00
+# after a start of the stock firmware
+r 170 1
+r 15c 1
+r 13e 2
+r 14e 2
+r 101 1
+r 169 1
+r 229 1
+r 300 1
+w 300 a1
+wait 1
+r 15d 1
+w 15d a0
+r 15d 1
+w 15d a1
+r 024 1
+w 024 a7
+r 159 1
+w 159 b1
+r 154 2
+r 159 1
+w 159 b1
+r 154 2
+r 159 1
+w 159 b1
+r 154 2
+r 159 1
+w 159 b1
+r 154 2
+r 159 1
+w 159 b1
+r 154 2
+r 159 1
+w 159 b1
+r 154 2
+r 159 1
+w 159 b1
+r 154 2
+r 159 1
+w 159 b1
+r 154 2
+r 024 1
+w 024 a1
+r 025 1
+w 025 ed
+r 159 1
+w 159 b1
+r 154 2
+r 159 1
+w 159 b1
+r 154 2
+r 159 1
+w 159 b1
+r 154 2
+r 159 1
+w 159 b1
+r 154 2
+r 159 1
+w 159 b1
+r 154 2
+r 159 1
+w 159 b1
+r 154 2
+r 159 1
+w 159 b1
+r 154 2
+r 159 1
+w 159 b1
+r 154 2
+r 025 1
+w 025 a1
+r 015 1
+w 015 f1
+r 024 1
+w 024 a3
+r 159 1
+w 159 b1
+r 154 2
+r 024 1
+w 024 a1
+r 015 1
+w 015 b1
+r 024 1
+w 024 a3
+r 159 1
+w 159 b1
+r 154 2
+r 024 1
+w 024 a1
+r 015 1
+w 015 a1
+r 046 1
+w 046 a1
+wait 50
+r 044 1
+r 024 1
+w 024 a9
+r 159 1
+w 159 b1
+r 154 2
+r 024 1
+w 024 a1
+r 11c 1
+w 11c a1
+r 11d 1
+w 11d bf
+r 027 1
+w 027 a5
+r 026 1
+w 026 e1
+r 121 1
+w 121 bf
+r 120 1
+w 120 85
+r 11f 1
+w 11f 98
+r 11e 1
+w 11e a8
+r 024 1
+w 024 a9
+r 159 1
+w 159 b1
+r 154 2
+r 024 1
+w 024 a1
+r 030 1
+w 030 3a
+r 032 1
+w 032 a1
+r 031 1
+w 031 a1
+r 228 1
+w 228 a1
+r 03b 1
+w 03b b1
+r 20b 1
+w 20b a7
+r 20b 1
+w 20b a7
+wait 20
+r 208 4
+r 20b 1
+w 20b 20
+r 03b 1
+w 03b a1
+r 000 1
+w 000 a1
+r 2b4 1
+w 2b4 a1
+r 008 1
+w 008 77
+r 009 1
+w 009 22
+r 00a 1
+w 00a 33
+wait 10
+r 00b 1
+w 00b a1
+wait 10
+r 00b 1
+w 00b 81
+wait 10
+r 00b 1
+w 00b 89
+w 240 00 00 ff 0f
+w 244 00 00 ff 0f
+r 222 1
+w 222 80
+r 223 1
+w 223 a0
+r 226 1
+w 226 32
+r 227 1
+w 227 a0
+r 234 1
+w 234 a2
+r 235 1
+w 235 bf
+r 236 1
+w 236 a5
+r 237 1
+w 237 bf
+r 238 1
+w 238 a5
+r 239 1
+w 239 bf
+r 23a 1
+w 23a a5
+r 248 1
+w 248 04
+r 249 1
+w 249 02
+r 24b 1
+w 24b a1
+r 25b 1
+w 25b a3
+r 23c 1
+w 23c 07
+r 23d 1
+w 23d a0
+r 22c 1
+w 22c a7
+r 22f 1
+w 22f 82
+r 263 1
+w 263 a3
+r 256 1
+w 256 00
+r 257 1
+w 257 00
+r 252 1
+w 252 80
+r 230 1
+w 230 a0
+w 24c 50 04 80 05
+w 27c 50 04 80 05
+w 25c 34 02 23 01
+w 280 23 01 34 02
+r 000 1
+r 000 1
+w 000 a9
+r 20b 1
+w 20b a0
+r 204 2
+r 000 1
+w 000 a3
+r 00c 1
+w 00c 00
+r 00d 1
+w 00d a0
+r 20b 1
+w 20b a0
+r 204 2
+r 00c 1
+w 00c 19
+r 00d 1
+w 00d a0
+w 000 a1
+r 236 1
+w 236 80
+r 23a 1
+w 23a 80
+r 238 1
+w 238 80
+r 008 1
+w 008 70
+r 15d 1
+w 15d a5
+r 24c 4
+r 25c 4
+r 169 1
+w 169 01
+r 101 1
+w 101 e1
+= 0
+r 229 1
+w 229 a0
+r 13c 1
+w 13c 00
+r 14c 1
+w 14c 00
+r 031 1
+w 031 a0
+r 030 1
+w 030 00

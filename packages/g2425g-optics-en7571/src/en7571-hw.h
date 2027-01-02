@@ -12,6 +12,8 @@
  * The chip has a flat file of 32-bit little-endian registers at 16-bit byte
  * addresses. Every address here is that of one byte.
  *
+ * The EN7570 has most of these registers too; what differs is in en7570-hw.h.
+ *
  * Sources: the stock phy.ko of the Richerlink RH821GWV-DG (functions en7571_*),
  * and the GPL-2.0 driver drivers/net/optical/airoha/en7571* of
  * github.com/Sirherobrine23/airoha_kernel, commit
@@ -291,7 +293,7 @@ static inline u32 en7571_rssi(u32 vref, u32 avg, unsigned int gain)
  * Three factory points, straight lines between them, through zero below the
  * lowest (stock en7571_RxPower_get_8472()). False: the points are not usable.
  */
-static inline bool en7571_rx_power_nw(const u32 *cal, u32 rssi, u32 *nw)
+static inline bool en7571_rx_lines_nw(const u32 *cal, u32 rssi, u32 *nw)
 {
 	u32 w1 = en7571_cal(cal, EN7571_CAL_RX_P1);
 	u32 w2 = en7571_cal(cal, EN7571_CAL_RX_P2);
@@ -300,7 +302,6 @@ static inline bool en7571_rx_power_nw(const u32 *cal, u32 rssi, u32 *nw)
 	s64 r3 = w3 & 0xffff, p3 = w3 >> 16, p;
 
 	if (w1 == EN7571_CAL_UNSET || w2 == EN7571_CAL_UNSET || w3 == EN7571_CAL_UNSET ||
-	    (en7571_cal(cal, EN7571_CAL_RX_FIT) & 0xf) == 1 ||
 	    !r3 || r2 <= r3 || r1 <= r2 || p2 < p3 || p1 < p2)
 		return false;
 
@@ -315,24 +316,22 @@ static inline bool en7571_rx_power_nw(const u32 *cal, u32 rssi, u32 *nw)
 	return true;
 }
 
+static inline bool en7571_rx_power_nw(const u32 *cal, u32 rssi, u32 *nw)
+{
+	return (en7571_cal(cal, EN7571_CAL_RX_FIT) & 0xf) != 1 &&
+	       en7571_rx_lines_nw(cal, rssi, nw);
+}
+
 /* --- photodiode bias (APD) --------------------------------------------- */
-/*
- * The voltage for a BOSA temperature, and its DAC code (stock
- * en7571_APD_control()). Negative: do not switch the bias on. Stock has no
- * upper limit; this stops at the DAC's 0xc0 point (45.6 V by default).
- */
-static inline int en7571_apd_code(const u32 *cal, s32 bosa_mc, s32 *mv)
+/* The voltage for a BOSA temperature. False: the numbers make no sense. */
+static inline bool en7571_apd_mv(const u32 *cal, s32 bosa_mc, s32 *mv)
 {
 	u32 up = en7571_cal(cal, EN7571_CAL_APD_UP);
 	u32 down = en7571_cal(cal, EN7571_CAL_APD_DOWN);
 	u32 v25 = en7571_cal(cal, EN7571_CAL_APD_25C);
-	u32 w1 = en7571_cal(cal, EN7571_CAL_APD_V1);
-	u32 w2 = en7571_cal(cal, EN7571_CAL_APD_V2);
-	s32 pt[4] = { 30000, 36000, 42000, 45600 }, v;
-	int i;
 
 	if (!en7571_temp_sane(bosa_mc))
-		return -EINVAL;
+		return false;
 	if (up == EN7571_CAL_UNSET)
 		up = 10;
 	if (down == EN7571_CAL_UNSET)
@@ -340,15 +339,32 @@ static inline int en7571_apd_code(const u32 *cal, s32 bosa_mc, s32 *mv)
 	if (v25 == EN7571_CAL_UNSET)
 		v25 = 3500;
 	if (up > 100 || down > 100 || v25 > 6000)
+		return false;
+	*mv = v25 * 10 + (bosa_mc - 25000) / 100 * (s32)(bosa_mc > 25000 ? up : down);
+	return true;
+}
+
+/*
+ * That voltage and its DAC code (stock
+ * en7571_APD_control()). Negative: do not switch the bias on. Stock has no
+ * upper limit; this stops at the DAC's 0xc0 point (45.6 V by default).
+ */
+static inline int en7571_apd_code(const u32 *cal, s32 bosa_mc, s32 *mv)
+{
+	u32 w1 = en7571_cal(cal, EN7571_CAL_APD_V1);
+	u32 w2 = en7571_cal(cal, EN7571_CAL_APD_V2);
+	s32 pt[4] = { 30000, 36000, 42000, 45600 }, v;
+	int i;
+
+	if (!en7571_apd_mv(cal, bosa_mc, &v))
 		return -EINVAL;
+	*mv = v;
 	if ((w1 | w2) != EN7571_CAL_UNSET) {
 		pt[0] = (w1 >> 16) * 100;
 		pt[1] = (w1 & 0xffff) * 100;
 		pt[2] = (w2 >> 16) * 100;
 		pt[3] = (w2 & 0xffff) * 100;
 	}
-	v = v25 * 10 + (bosa_mc - 25000) / 100 * (s32)(bosa_mc > 25000 ? up : down);
-	*mv = v;
 	if (v < pt[0] || v >= pt[3])
 		return -ERANGE;
 	for (i = 0; i < 3; i++) {

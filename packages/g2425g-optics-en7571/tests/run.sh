@@ -23,13 +23,21 @@ build() {
 		-fsanitize=address,undefined -fno-sanitize-recover=undefined \
 		-I"$tmp/inc" -I"$here" -I"$here/../../g2425g-gpon-onu/src" "$@" -o "$tmp/$out" "$here/test_en7571.c"
 }
-build rx
-build tx -DEN7571_ALLOW_LASER_TRANSMIT
-"$tmp/rx"
-"$tmp/tx"
+# the two builds side by side
+{ build rx && "$tmp/rx"; } &
+rx=$!
+{ build tx -DEN7571_ALLOW_LASER_TRANSMIT && "$tmp/tx"; } &
+tx=$!
+wait $rx
+wait $tx
 
 bad=0
 no() { echo "FAIL $*"; bad=1; }
+# an EN7571 gets the same transfers in the same order as before the EN7570
+for b in rx tx; do
+	"$tmp/$b" --trace >"$tmp/$b.trace" || no "$b: the trace run failed"
+	diff "$here/expected/en7571-$b.trace" "$tmp/$b.trace" | head -20 | grep . && no "$b: the EN7571's transfers changed"
+done
 # the build option is off unless make is given it, and the package says "n"
 grep -q 'KERNEL_MAKE.*EN7571_ALLOW_LASER_TRANSMIT=n modules' "$here/../Makefile" ||
 	no "the package Makefile does not pass EN7571_ALLOW_LASER_TRANSMIT=n"
