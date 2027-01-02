@@ -35,10 +35,18 @@ def update():
     pid = lambda s: {l.split()[0]: l.split()[1] for l in s.splitlines()}
     a, b = pid(s0), pid(r.read('/tmp/fake/services'))
     new = sorted(n for n in a if a[n] != b.get(n))
-    # the services whose program is another one now, and no others
+    # the services whose program, or a module of it, is another one now, and no others
     now = r.tree()
     prog = {l.split()[0]: [w for w in l.split()[2:] if w in before] for l in s0.splitlines()}
-    want = sorted(n for n in a if any(before[w][0] != now[w][0] for w in prog[n]))
+
+    def uses(w, seen):
+        # itself and the cortex modules it imports
+        if w in now and w not in seen and not isinstance(now[w], str):
+            seen.add(w)
+            for m in re.findall(rb'''(?:from|require\()[ \t]*['"](cortex\.[a-z0-9_.]+)['"]''', now[w][0]):
+                uses('/usr/share/ucode/' + m.decode().replace('.', '/') + '.uc', seen)
+        return seen
+    want = sorted(n for n in a if any(w not in before or before[w][0] != now[w][0] for p in prog[n] for w in uses(p, set())))
     must(want and len(want) < len(a), f'the release has to change some of the services, not {want} of {sorted(a)}')
     # a package may restart its own service when it is upgraded
     with tarfile.open(fileobj=io.BytesIO(now['/lib/apk/db/scripts.tar.gz'][0])) as t:
@@ -52,6 +60,67 @@ def update():
     r.boot()
     r.complete(NEW)
     return 'restarted only ' + ', '.join(new)
+
+
+@case
+def service_gone():
+    """the new version has one start script less: its service stops, and no other does"""
+    r = Router()
+    db = r.read('/lib/apk/db/installed')
+    at = db.index('\nF:', db.index('\nP:luci-app-cortex\n'))
+    script = '#!/bin/sh /etc/rc.common\nSTART=95\nSTOP=9\n'
+    # with its sum: apk leaves a file that somebody changed
+    sha = base64.b64encode(hashlib.sha256(script.encode()).digest()[:20]).decode()
+    r.write('/lib/apk/db/installed', db[:at] + f'\nF:etc/init.d\nR:cortex-old\na:0:0:755\nZ:Q1{sha}' + db[at:])
+    for n in ('cortex-old', 'by-hand'):
+        r.write('/etc/init.d/' + n, script)
+        os.chmod(r.r + '/etc/init.d/' + n, 0o755)
+        for l in ('S95', 'K9'):
+            os.symlink('../init.d/' + n, f'{r.r}/etc/rc.d/{l}{n}')
+        r.write('/tmp/fake/services', r.read('/tmp/fake/services') + f'{n} 77 /usr/sbin/{n}\n')
+    a = {l.split()[0] for l in r.read('/tmp/fake/services').splitlines()}
+    expect(r, r.update(), True)
+    r.complete(NEW)
+    b = {l.split()[0] for l in r.read('/tmp/fake/services').splitlines()}
+    must(a - b == {'cortex-old'}, f'stopped: {sorted(a - b)}')
+    links = lambda n: sorted(l for l in os.listdir(r.r + '/etc/rc.d') if l.endswith(n))
+    must(r.read('/etc/init.d/cortex-old') is None and not links('cortex-old'), f'left: {links("cortex-old")}')
+    must(links('by-hand') == ['K9by-hand', 'S95by-hand'], 'the links of another service')
+    dead = [l for l in os.listdir(r.r + '/etc/rc.d') if not os.path.lexists(f'{r.r}/etc/init.d/' + re.sub(r'^[SK]\d+', '', l))]
+    must(not dead, f'links to nothing: {dead}')
+    must(re.findall(r'^(\S+) delete$', r.read('/tmp/fake/log'), re.M) == ['cortex-old'], 'asked procd for more than that')
+
+
+@case
+def service_new_and_back():
+    """the new version starts one service more, and does not work: it stops again"""
+    r = Router()
+    n = 'cortex-latency'
+    must(re.search(rf'^{n} ', r.read('/tmp/fake/services'), re.M), 'it runs in the image')
+    db = r.read('/lib/apk/db/installed')
+    must(f'\nR:{n}\n' in db, 'its script is a package\'s')
+    i = db.index('\nF:etc/init.d\n', db.index(f'\nP:{n}\n'))
+    j = db.index(f'\nR:{n}\n', i)
+    k = re.compile(r'\n(?![aZ]:)').search(db, j + 1).start()
+    r.write('/lib/apk/db/installed', db[:j] + db[k:])
+    r.run(f'/etc/init.d/{n} stop; /etc/init.d/{n} disable; rm /etc/init.d/{n}')
+    # an older one is installed, so that the update brings the script
+    s = r.read('/lib/apk/db/installed')
+    m = re.compile(rf'(P:{n}\nV:)[^\n]*').search(s)
+    r.write('/lib/apk/db/installed', s[:m.start()] + f'P:{n}\nV:0.9-r1' + s[m.end():])
+    before = r.tree()
+    r.cli('cortex-check')
+    shutil.copy(D + '/x86/bin/curl', r.ram + '/curl')
+    s = open(r.ram + '/curl').read().replace('https://127.0.0.1/*)', f'https://127.0.0.1/*) [ "$(cat /lib/cortex/version)" = 1.400.10 ] || {{ /etc/init.d/{n} start; /etc/init.d/{n} enable; exit 7; }};')
+    open(r.ram + '/curl', 'w').write(s)
+    sh('mount', '--bind', r.ram + '/curl', r.r + '/usr/bin/curl')
+    res = r.cli('cortex-install --wait')
+    expect(r, res, False, 'login page')
+    must(res.get('back') is True, 'did not go back')
+    must(not re.search(rf'^{n} ', r.read('/tmp/fake/services'), re.M), 'it still runs')
+    asked = re.findall(r'^(\S+) delete$', r.read('/tmp/fake/log'), re.M)
+    must(n in asked and not [x for x in asked if f'/etc/init.d/{x}' in before], f'asked procd to stop {asked}')
+    r.same_as(before, what='after going back', skip=('/usr/bin/curl', '/etc/init.d/rpcd'))
 
 
 @case
