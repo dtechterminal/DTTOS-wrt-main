@@ -1,0 +1,4 @@
+# topic mdns: mDNS between networks. The start script in the feed patch is the
+# home of its networks, its firewall rule and how the program is started.
+\bmdns_repeater\b	settings of mDNS between networks: the start script of mdns-repeater (feed patch 120)	configs/feed-patches/packages/120-mdns-repeater-networks.patch|tools/test/mdns-networks/test.sh	-	uci set mdns_repeater.main.enabled=1
+224\.0\.0\.251	the firewall rule for mDNS: the start script of mdns-repeater makes it and takes it away	configs/feed-patches/packages/120-mdns-repeater-networks.patch|tools/test/mdns-networks/test.sh|tools/test/mdns-networks/real.py|etc/uci-defaults/90-g2425g-igmp-snooping	-	option dest_ip '224.0.0.251'

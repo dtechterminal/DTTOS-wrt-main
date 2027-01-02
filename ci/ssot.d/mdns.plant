@@ -1,0 +1,2 @@
+uci set mdns_repeater.main.enabled=1
+	option dest_ip '224.0.0.251'
