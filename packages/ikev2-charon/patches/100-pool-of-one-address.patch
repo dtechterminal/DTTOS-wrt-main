@@ -1,0 +1,21 @@
+Subject: a pool of one address gives it to its device again at once
+
+Every device of the IKEv2 VPN has a pool with one address. A phone that lost
+its connection and comes back from another network (WiFi to mobile, or IPv6
+after IPv4) got no address until its dead tunnel had ended, which takes
+minutes. The pool counts how often an address is in use already, and the
+newest tunnel gets the traffic.
+
+--- a/src/libcharon/attributes/mem_pool.c
++++ b/src/libcharon/attributes/mem_pool.c
+@@ -294,7 +294,9 @@
+ 		enumerator = array_create_enumerator(entry->online);
+ 		while (enumerator->enumerate(enumerator, &lease))
+ 		{
+-			if (lease->hash == hash_addr(peer) &&
++			/* an address of its own is the device's, wherever it connects from
++			 * now: its old tunnel may not have ended yet */
++			if ((lease->hash == hash_addr(peer) || this->size == 1) &&
+ 				(requested->is_anyaddr(requested) ||
+ 				 lease->offset == host2offset(this, requested)))
+ 			{

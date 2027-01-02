@@ -1,0 +1,2 @@
+# The IKEv2 VPN's firmware part: packages/ikev2-charon, kmod-ikev2.
+strongswan-[0-9]|PACKAGE_strongswan[a-z-]*=|PACKAGE_kmod-ipsec[46]?=	strongSwan: packages/ikev2-charon (version and checksum: OpenWrt's package feed); IPsec: kmod-ikev2 (openwrt-patches/0098). The feed's strongswan and kmod-ipsec bring old ciphers	packages/ikev2-charon/Makefile	packages/*,configs/*,ci/*.sh	CONFIG_PACKAGE_strongswan-minimal=y
