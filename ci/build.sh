@@ -256,20 +256,41 @@ prepare_tree() {
 # configs/feed-patches/<feed>/*.patch: our changes to feed packages (git
 # patches against the pinned feed). Undone before a feed update and applied
 # again after it; applying twice is a no-op.
+# A patch may change lines that one before it wrote. So whether they are in is
+# asked of all of them together, and they come out last one first.
 feed_patches() {
-	local mode=$1 p feed
-	for p in "$TOP"/configs/feed-patches/*/*.patch; do
-		[ -f "$p" ] || continue
-		feed=$(basename "$(dirname "$p")")
-		[ -d "$OPENWRT_DIR/feeds/$feed/.git" ] || continue
-		if git -C "$OPENWRT_DIR/feeds/$feed" apply -R --check "$p" 2>/dev/null; then
-			# already applied: undo takes it out, apply has nothing to do (an
-			# "[ ] && ..." here would end the loop, and with set -e the script)
-			if [ "$mode" = undo ]; then git -C "$OPENWRT_DIR/feeds/$feed" apply -R "$p"; fi
-		elif [ "$mode" = apply ]; then
-			git -C "$OPENWRT_DIR/feeds/$feed" apply "$p" || die "feed patch $p does not apply"
-		fi
+	local mode=$1 dir feed i patches
+	for dir in "$TOP"/configs/feed-patches/*/; do
+		feed=$OPENWRT_DIR/feeds/$(basename "$dir")
+		[ -d "$feed/.git" ] || continue
+		patches=("$dir"*.patch)
+		[ -f "${patches[0]}" ] || continue
+		# nothing to do: no file gets a new date, and nothing is built again
+		if [ "$mode" = apply ] && feed_patched "$feed" "${patches[@]}"; then continue; fi
+		for ((i = ${#patches[@]} - 1; i >= 0; i--)); do
+			! git -C "$feed" apply -R --check "${patches[i]}" 2>/dev/null || git -C "$feed" apply -R "${patches[i]}"
+		done
+		[ "$mode" = apply ] || continue
+		for i in "${patches[@]}"; do
+			git -C "$feed" apply "$i" || die "feed patch $i does not apply"
+		done
 	done
+}
+
+# feed_patched FEED PATCH...: are the files the patches change as they are with
+# all of them in? (Worked out in an index of its own; the feed stays as it is.)
+feed_patched() {
+	local feed=$1 rc=0 tmp; shift
+	tmp=$(mktemp -d)
+	(
+		export GIT_INDEX_FILE=$tmp/index
+		cd "$feed" && git read-tree HEAD && git apply --cached "$@" 2>/dev/null || exit 1
+		git diff --cached --name-only -z HEAD > "$tmp/files"
+		git update-index -q --refresh >/dev/null || true
+		xargs -0 -r git diff --quiet -- < "$tmp/files"
+	) || rc=1
+	rm -rf -- "$tmp"
+	return $rc
 }
 
 prepare_feeds() {
