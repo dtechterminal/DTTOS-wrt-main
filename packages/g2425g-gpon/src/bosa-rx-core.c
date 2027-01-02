@@ -6,8 +6,9 @@
  *
  * g2425g-gpon loads it only after ux3320.ko found no UX3320 in the same
  * device-tree node; it never takes a UX3320 itself. bosa_rx_write() is the one
- * write path: the page register, "soft TX disable on", and what the chip's own
- * write_ok() lists. A chip nobody here knows gets only page selects.
+ * write path: the page register, "soft TX disable on", a MACOM chip's access
+ * code, and what the chip's own write_ok() lists. A chip nobody here knows gets
+ * only page selects.
  */
 #include <linux/delay.h>
 #include <linux/i2c.h>
@@ -25,7 +26,7 @@
 
 static char *chip;
 module_param(chip, charp, 0444);
-MODULE_PARM_DESC(chip, "treat the chip as this one (gn25l98, gn28l95) when its ID is not known");
+MODULE_PARM_DESC(chip, "treat the chip as this one (gn25l98, gn28l95, m02180, m02181c) when its ID is not known");
 
 static bool startup_key;
 module_param(startup_key, bool, 0444);
@@ -35,12 +36,16 @@ static const struct bosa_rx_chip ux3361 = {
 	.name = "UX3361", .vendor = "Xiamen UX", .level = BOSA_LEVEL_NONE,
 };
 
-static const struct bosa_rx_chip m02181 = {
-	.name = "M02180/M02181", .vendor = "MACOM", .level = BOSA_LEVEL_NONE,
-};
-
 static const struct bosa_rx_chip unknown = {
 	.name = "unknown", .vendor = "unknown", .level = BOSA_LEVEL_NONE,
+};
+
+/* the chips the factory's mark or the chip= option can name */
+static const struct { const char *mark; const struct bosa_rx_chip *chip; } bosa_rx_known[] = {
+	{ "bosa_gn25l98", &bosa_rx_gn25l98 },
+	{ "bosa_gn28l95", &bosa_rx_gn28l95 },
+	{ "bosa_m02181c", bosa_rx_m02181c },
+	{ "bosa_m02180", bosa_rx_m02180 },
 };
 
 static bool bosa_rx_page_ok(u8 page)
@@ -55,6 +60,7 @@ static bool bosa_rx_page_ok(u8 page)
 int bosa_rx_write(struct bosa_rx *b, u8 reg, u8 val)
 {
 	u8 buf[] = { reg, val };
+	struct i2c_msg msg = { .addr = b->addr, .len = sizeof(buf), .buf = buf };
 	bool ok;
 	int ret;
 
@@ -62,14 +68,16 @@ int bosa_rx_write(struct bosa_rx *b, u8 reg, u8 val)
 		ok = bosa_rx_page_ok(val) || val == b->bank_at_probe;
 	else if (reg == BOSA_STATUS)
 		ok = val == BOSA_ST_SOFT_TX_DISABLE && b->chip && b->chip->level > BOSA_LEVEL_NONE;
+	else if (reg >= BOSA_CODE && reg < BOSA_CODE + BOSA_CODE_LEN)
+		ok = b->code && val == b->code[reg - BOSA_CODE];
 	else
 		ok = reg >= BOSA_UPPER && b->chip && b->chip->write_ok &&
 		     b->chip->write_ok(b, reg, val);
 	if (WARN_ON_ONCE(!ok))
 		return -EPERM;
 
-	ret = i2c_master_send(b->client, buf, sizeof(buf));
-	ret = ret == sizeof(buf) ? 0 : ret < 0 ? ret : -EIO;
+	ret = i2c_transfer(b->client->adapter, &msg, 1);
+	ret = ret == 1 ? 0 : ret < 0 ? ret : -EIO;
 	if (reg == BOSA_PAGE_SELECT)
 		b->bank = ret ? -1 : val;
 	else
@@ -80,8 +88,8 @@ int bosa_rx_write(struct bosa_rx *b, u8 reg, u8 val)
 int bosa_rx_read(struct bosa_rx *b, u8 reg, void *data, u16 len)
 {
 	struct i2c_msg msgs[] = {
-		{ .addr = b->client->addr, .len = 1, .buf = &reg },
-		{ .addr = b->client->addr, .flags = I2C_M_RD, .len = len, .buf = data },
+		{ .addr = b->addr, .len = 1, .buf = &reg },
+		{ .addr = b->addr, .flags = I2C_M_RD, .len = len, .buf = data },
 	};
 	int ret = i2c_transfer(b->client->adapter, msgs, ARRAY_SIZE(msgs));
 
@@ -176,29 +184,27 @@ static void bosa_rx_read_record(struct bosa_rx *b)
 /* the chip whose driver Nokia names somewhere in the "bosa" partition, if any */
 static const struct bosa_rx_chip *bosa_rx_factory_mark(void)
 {
-	static const struct { const char *mark; const struct bosa_rx_chip *chip; } marks[] = {
-		{ "bosa_gn25l98", &bosa_rx_gn25l98 },
-		{ "bosa_gn28l95", &bosa_rx_gn28l95 },
-	};
 	const struct bosa_rx_chip *found = NULL;
 	struct mtd_info *mtd = get_mtd_device_nm("bosa");
-	const size_t step = 1024, mark = 12;
-	size_t at, len, end;
+	const size_t step = 1024, longest = 12;
+	size_t at, len, end, n;
 	unsigned int i, k;
 	u8 *buf;
 
 	if (IS_ERR(mtd))
 		return NULL;
-	buf = kzalloc(step + mark, GFP_KERNEL);
+	buf = kzalloc(step + longest, GFP_KERNEL);
 	end = min_t(u64, mtd->size, 128 * 1024);
 	for (at = 0; buf && !found && at < end; at += step) {
-		len = min_t(size_t, step + mark, end - at);
+		len = min_t(size_t, step + longest, end - at);
 		if (bosa_rx_flash_read(mtd, at, len, buf))
 			break;
-		for (i = 0; !found && i + mark <= len; i++)
-			for (k = 0; k < ARRAY_SIZE(marks); k++)
-				if (!memcmp(buf + i, marks[k].mark, mark))
-					found = marks[k].chip;
+		for (i = 0; !found && i < len; i++)
+			for (k = 0; buf[i] == 'b' && k < ARRAY_SIZE(bosa_rx_known); k++) {
+				n = strlen(bosa_rx_known[k].mark);
+				if (i + n <= len && !memcmp(buf + i, bosa_rx_known[k].mark, n))
+					found = bosa_rx_known[k].chip;
+			}
 	}
 	kfree_sensitive(buf);
 	put_mtd_device(mtd);
@@ -244,10 +250,17 @@ static int bosa_rx_read_ids(struct bosa_rx *b)
 	return 0;
 }
 
+static bool bosa_rx_is_macom(const struct bosa_rx_chip *c)
+{
+	return c == bosa_rx_m02180 || c == bosa_rx_m02181c;
+}
+
 static int bosa_rx_identify(struct bosa_rx *b)
 {
-	const struct bosa_rx_chip *factory;
+	const struct bosa_rx_chip *factory, *macom, *found = NULL;
+	bool away, claimed_twice;
 	const u8 *ux = b->ids.ux;
+	unsigned int i;
 	int ret = bosa_rx_read_ids(b);
 
 	if (ret)
@@ -256,30 +269,44 @@ static int bosa_rx_identify(struct bosa_rx *b)
 	if (!memcmp(ux, "UX3320", 6) || !memchr_inv(ux, 0xff, sizeof(b->ids.ux)))
 		return -ENODEV;
 
+	/* only a MACOM chip is ever at the other address */
+	away = b->addr != b->client->addr;
 	factory = bosa_rx_factory_mark();
 	b->identified_by = "chip";
 	if (!memcmp(ux, "UX336", 5))
-		b->chip = &ux3361;
-	else
-		b->chip = bosa_rx_semtech_identify(b);
-	if (!b->chip && b->ids.banked && factory) {
-		b->chip = factory;
+		found = &ux3361;
+	else if (!away)
+		found = bosa_rx_semtech_identify(b);
+	macom = bosa_rx_macom_named(b);
+	if (IS_ERR(macom))
+		return PTR_ERR(macom);
+	/* bank 4 is a laser table in one family, commands in the other: no guess */
+	claimed_twice = found && macom;
+	if (claimed_twice) {
+		found = factory == found || factory == macom ? factory : NULL;
+		b->identified_by = "factory-mark";
+	} else if (macom) {
+		found = macom;
+	}
+	if (!found && !claimed_twice && factory &&
+	    (bosa_rx_is_macom(factory) || (b->ids.banked && !away))) {
+		found = factory;
 		b->identified_by = "factory-mark";
 	}
-	if (!b->chip && b->ids.banked && chip) {
-		if (!strcasecmp(chip, bosa_rx_gn25l98.name))
-			b->chip = &bosa_rx_gn25l98;
-		else if (!strcasecmp(chip, bosa_rx_gn28l95.name))
-			b->chip = &bosa_rx_gn28l95;
-		if (b->chip)
+	for (i = 0; !found && !claimed_twice && chip && i < ARRAY_SIZE(bosa_rx_known); i++) {
+		const struct bosa_rx_chip *c = bosa_rx_known[i].chip;
+
+		if (!strcasecmp(chip, c->name) && (bosa_rx_is_macom(c) || (b->ids.banked && !away))) {
+			found = c;
 			b->identified_by = "option";
+		}
 	}
-	if (!b->chip && b->ids.banked &&
-	    ((b->ids.macom & 0xf0) == 0x10 || (b->ids.macom & 0xf0) == 0x80 ||
-	     (b->ids.macom & 0xf0) == 0x90)) {
-		b->chip = &m02181;
-		b->identified_by = "guess";
+	if (bosa_rx_is_macom(found) || (!found && away)) {
+		found = bosa_rx_macom_open(b, found);
+		if (IS_ERR(found))
+			return PTR_ERR(found);
 	}
+	b->chip = found;
 	if (!b->chip) {
 		b->chip = &unknown;
 		b->identified_by = "none";
@@ -408,10 +435,12 @@ static ssize_t status_show(struct device *dev, struct device_attribute *attr, ch
 		"tested=%u\n"
 		"level=%s\n"
 		"identified_by=%s\n"
-		"id_raw=b3f5:%8phN bff80:%8phN b2d1:%02x b82a9:%02x banked:%u\n",
+		"address=0x%02x\n"
+		"code_sent=%u\n"
+		"id_raw=b3f5:%8phN bff80:%8phN b2d1:%02x b82a9:%02x c0:%02x banked:%u\n",
 		b->chip->name, b->chip->name, b->chip->vendor, b->chip->tested,
-		bosa_rx_levels[b->chip->level], b->identified_by,
-		id->ux, id->name, id->gn25, id->macom, id->banked);
+		bosa_rx_levels[b->chip->level], b->identified_by, b->addr, !!b->code,
+		id->ux, id->name, id->gn25, id->macom, id->macom_addr, id->banked);
 	if (b->chip->level == BOSA_LEVEL_NONE)
 		return n;
 
@@ -505,6 +534,7 @@ static int bosa_rx_probe(struct i2c_client *client)
 	if (!b)
 		return -ENOMEM;
 	b->client = client;
+	b->addr = client->addr;
 	b->bank = -1;
 	b->want_key = startup_key;
 	b->record = "none";
@@ -513,6 +543,10 @@ static int bosa_rx_probe(struct i2c_client *client)
 
 	mutex_lock(&b->lock);
 	ret = bosa_rx_read(b, BOSA_PAGE_SELECT, &b->bank_at_probe, 1);
+	if (ret && client->addr == BOSA_ADDR) {	/* nothing there: the other address */
+		b->addr = BOSA_ADDR_BLANK;
+		ret = bosa_rx_read(b, BOSA_PAGE_SELECT, &b->bank_at_probe, 1);
+	}
 	if (!ret)
 		ret = bosa_rx_identify(b);
 	if (!ret && b->chip->level > BOSA_LEVEL_NONE)
@@ -532,8 +566,8 @@ static int bosa_rx_probe(struct i2c_client *client)
 		if (ret)
 			return ret;
 	}
-	dev_info(dev, "%s (%s, by %s): %s, UNTESTED on a real unit; record %s, laser held off\n",
-		 b->chip->name, b->chip->vendor, b->identified_by,
+	dev_info(dev, "%s (%s, by %s) at 0x%02x: %s, UNTESTED on a real unit; record %s, laser held off\n",
+		 b->chip->name, b->chip->vendor, b->identified_by, b->addr,
 		 bosa_rx_levels[b->chip->level], b->record);
 	return 0;
 }

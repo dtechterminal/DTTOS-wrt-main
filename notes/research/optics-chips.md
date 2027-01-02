@@ -47,7 +47,7 @@ On a UX3320 unit nothing is different (the traces in
   the chip's "soft TX disable", reads light level, temperature and supply
   (SFF-8472 places, the same in all of them), reads and checks the factory
   record, and offers the chip to the PON PHY and monitor.
-- One small part per chip family (`bosa-rx-semtech.c`): a `struct bosa_rx_chip`
+- One small part per chip family (`bosa-rx-semtech.c`, `bosa-rx-macom.c`): a `struct bosa_rx_chip`
   with its name, its level (`none`: only named, `readings`, `receive`), the
   record's length and checksum place, and for `receive` three functions:
   `write_ok()` (the complete list of what may be written), `setup()`, `safe()`.
@@ -121,12 +121,61 @@ open driver, written from the data sheet, offers only 10G modes. A G-2425G has a
 2.5G receiver, so no such unit is to be expected. GN28L96 and GN28L97 are named
 (bank 0xff from 0x80 reads `GN28L96 `), held off and read. GN28L98 is only named.
 
+## M02180, M02181C (Mindspeed, now MACOM)
+
+Both have an EEPROM of their own and load every setting from it: laser, receiver,
+APD voltage by temperature, scales of the readings. Nokia's drivers are mostly
+the factory's tools. When they start they write no setting. *Read; run* with the
+2020 and the 2022 drivers, whose code is the same: the M02180's sends the access
+code (and moves the chip, see below), the M02181C's writes nothing. So
+`bosa-rx-macom.c` writes no setting either. What can reach the chip is the page
+register, soft TX disable and the access code: nothing in a page, where bank 4
+and bank 0x82 hold reset and "save to the EEPROM".
+
+- **Name:** bank 0x82 register 0xa9, high half 1 = M02181C, 8 or 9 = M02180.
+  *Read; run* (only the M02181C's driver asks; the M02180's asks for no name).
+- **Address:** 0x51, or 0x4f when the EEPROM was not loaded. The chip keeps it,
+  halved, in the low six bits of register 0xc0 (M02180: bank 2, M02181C: bank
+  0x80). *Read.* We want name and address to agree before we call it a MACOM
+  chip. Stock moves an M02180 from 0x4f to 0x51; we talk to it where it is. At
+  0x4f nothing has set the receiver up, so there are readings only. The
+  M02181C's driver searches every address; we look at these two.
+- **Access code:** four bytes into 0x7b to 0x7e, the same in both drivers. Stock
+  sends it before it reads the name. Its value is not in this repository. The
+  driver takes it from the option `code=`, and sends it only to a chip that is
+  known as MACOM (its name, the mark in `bosa`, the option `chip=`, or the address
+  0x4f) and that can't be read or held off without it.
+- **Soft TX disable:** 0x6e bit 6. *Read* for the M02180 (its driver switches it
+  on while it measures the temperature scale). The M02181C's driver never uses
+  it. We read it back: a chip that does not take it is named and nothing more.
+- **Readings:** 0x60 to 0x69 and loss of signal in 0x6e bit 1, the usual units.
+  *Read.*
+- **APD:** register 0x97 of the settings bank is 0x14 when the voltage follows the
+  chip's table. *Read.* Shown as `apd_set`; another value is named in `differs`.
+- The M02180's driver also knows a 512-byte record in `bosa` (CRC in the last two
+  bytes). Nothing in its start-up uses it, so we don't read it.
+
+A chip that looks like a GN25L98 and like a MACOM chip at once is called unknown,
+unless the factory's mark decides.
+
+Not known until a unit has run it: whether the chip can be read without the code
+(stock never tries), whether the M02181C has the soft TX disable, what a locked
+chip answers. If it answers 0xff everywhere, `ux3320.ko` takes it for a UX3320
+with a blank name; the laser is held off by the board's line then, and the fibre
+service most likely stops at `no-rxinit`, which it does when the `bosa` partition
+holds no valid UX3320 record.
+The start scripts we have read accept neither chip on a G-2425G; the unit in issue
+224 is said to have one for Mindspeed chips.
+
+Try by hand, the laser held off: `g2425g-gpon unload`, then
+`OPTICS_OPTS="chip=m02181c" g2425g-gpon load mac` (the option only if the chip is
+shown as unknown), then `g2425g-gpon status`.
+
 ## Named only so far, the laser held off by the board's line
 
 | Chip | Known | Missing |
 |---|---|---|
 | UX3361 (Xiamen UX) | name in bank 3 register 0xf5, like the UX3320 (*open*, a ZTE tool in coolsnowwolf/lede) | stock driver |
-| M02180, M02181C (Mindspeed, now MACOM) | M02181C: bank 0x82 register 0xa9 high half 1, 8 or 9 (*read*); the record is 512 bytes, CRC in the last two | being worked on |
 | HLC10P6 (HiLight) | a 10G/10G laser driver and amplifier with APD control (maker's guide) | how to recognise it, its registers, stock driver |
 | GN25L95 | bank 2 register 0xd1 high half 0xa (*open*) | no Nokia driver for it seen |
 | EN7570 (Airoha) | see `en7570.md` | being worked on |

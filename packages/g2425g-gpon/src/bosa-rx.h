@@ -4,7 +4,7 @@
  *
  * bosa-rx-core.c finds out which chip answers, keeps its laser off, reads the
  * light level, temperature and supply and publishes them; each chip family
- * adds one small part (bosa-rx-semtech.c). Facts and their sources, what is
+ * adds one small part (bosa-rx-semtech.c, bosa-rx-macom.c). Facts and their sources, what is
  * proven and what is not: notes/research/optics-chips.md.
  *
  * Every chip here is UNTESTED until a real unit has run it: "tested" below.
@@ -16,6 +16,11 @@
 #include <linux/mutex.h>
 #include <linux/types.h>
 
+#define BOSA_ADDR		0x51
+#define BOSA_ADDR_BLANK		0x4f	/* a MACOM chip whose EEPROM was not loaded */
+
+#define BOSA_CODE		0x7b	/* access code, a MACOM chip's only */
+#define BOSA_CODE_LEN		4
 #define BOSA_PAGE_SELECT	0x7f
 #define BOSA_UPPER		0x80	/* first register of a bank */
 #define BOSA_BANK_LEN		0x80
@@ -73,11 +78,13 @@ struct bosa_rx_ids {
 	u8 gn25;		/* bank 2, 0xd1 */
 	u8 gn25l98_key;		/* bank 2, 0x98 */
 	u8 macom;		/* bank 0x82, 0xa9 */
+	u8 macom_addr;		/* settings bank, 0xc0: read only after a MACOM name */
 	bool banked;		/* 0x7f takes a page and the pages differ */
 };
 
 struct bosa_rx {
 	struct i2c_client *client;
+	u16 addr;		/* where the chip answered */
 	struct optical_frontend *frontend;
 	struct mutex lock;	/* the chip and its page register */
 	const struct bosa_rx_chip *chip;
@@ -87,6 +94,7 @@ struct bosa_rx {
 	int bank;		/* last page written, -1 unknown */
 	unsigned int writes;
 	bool want_key;		/* the startup_key option */
+	const u8 *code;		/* the access code, once the chip was given it */
 
 	/* what the chip's part found, for the status */
 	bool eeprom;
@@ -106,5 +114,10 @@ int bosa_rx_bank(struct bosa_rx *b, u8 bank);
 
 extern const struct bosa_rx_chip bosa_rx_gn25l98, bosa_rx_gn28l95;
 const struct bosa_rx_chip *bosa_rx_semtech_identify(struct bosa_rx *b);
+
+/* by level; the first one only names the chip */
+extern const struct bosa_rx_chip bosa_rx_m02180[], bosa_rx_m02181c[];
+const struct bosa_rx_chip *bosa_rx_macom_named(struct bosa_rx *b);
+const struct bosa_rx_chip *bosa_rx_macom_open(struct bosa_rx *b, const struct bosa_rx_chip *chip);
 
 #endif /* G2425G_BOSA_RX_H */

@@ -6,6 +6,8 @@
  * could make its laser shine. No value here is from a real unit.
  *
  *   test-optics                    run
+ *   test-optics --writes CHIP ADDR CODE   every write to a MACOM chip that wants
+ *                                  the access code CODE
  *   test-optics --image CHIP FILE  the chip's pages after the set-up with the
  *                                  record in FILE, as hex (gpon/tools/optics_emu.py)
  */
@@ -13,6 +15,7 @@
 #include "kstub.h"
 #include <linux/optical_frontend.h>
 #include "../src/bosa-rx-core.c"
+#include "../src/bosa-rx-macom.c"
 
 struct i2c_driver *ux3320_driver_get(void);
 
@@ -23,12 +26,16 @@ static bool stuck_soft, keep_key, no_answer;
 static int fail_at, n_write, n_xfer;	/* the n-th transfer fails */
 static int sick_bias;			/* bias reading, 2 uA units */
 static struct { u8 bank, reg, val; } log_[8192];
+/* a MACOM chip: its address, what it refuses without its code (made up here) */
+static u16 chip_at;
+static bool lock_banks, lock_soft;
+static u8 chip_code[4], code_in[4];
 int warned;
 static char last_log[512], all_log[16384];
 static int passed, failed;
 
 /* what of the chip drives the laser: bank 2 registers by model */
-enum model { GN25L98, GN28L95, GN28L96, UX3320, UX3361, OTHER };
+enum model { GN25L98, GN28L95, GN28L96, UX3320, UX3361, M02180, M02181C, OTHER };
 static enum model model;
 
 static void ok(bool c, const char *fmt, ...)
@@ -52,6 +59,9 @@ static u8 *reg_at(u8 reg)
 	return reg < 0x80 ? &lower[reg] : &bank[paged ? lower[0x7f] : 0][reg - 0x80];
 }
 
+static bool is_macom(void) { return model == M02180 || model == M02181C; }
+static bool locked(bool what) { return what && memcmp(code_in, chip_code, sizeof(code_in)); }
+
 static void chip_write(u8 reg, u8 val)
 {
 	if (n_write < (int)ARRAY_SIZE(log_)) {
@@ -61,6 +71,12 @@ static void chip_write(u8 reg, u8 val)
 	}
 	n_write++;
 	if (reg == 0x7f && !paged)
+		return;
+	if (is_macom() && reg >= 0x7b && reg <= 0x7e) {
+		code_in[reg - 0x7b] = val;
+		return;
+	}
+	if (is_macom() && (reg == 0x6e ? locked(lock_soft) : reg >= 0x80 && locked(lock_banks)))
 		return;
 	if (reg == 0x6e) {	/* bits 6 is the switch, the others are states */
 		if (!stuck_soft)
@@ -80,6 +96,8 @@ static u8 chip_read(u8 reg)
 		return sick_bias >> 8;
 	if (reg == 0x65)
 		return sick_bias;
+	if (is_macom() && reg >= 0x80 && locked(lock_banks))
+		return 0;
 	return *reg_at(reg);
 }
 
@@ -89,6 +107,8 @@ int i2c_master_send(struct i2c_client *c, const u8 *buf, int len)
 
 	if (no_answer || ++n_xfer == fail_at)
 		return -EIO;
+	if (c->addr != chip_at)
+		return -ENXIO;
 	for (i = 1; i < len; i++)
 		chip_write(buf[0] + i - 1, buf[i]);
 	return len;
@@ -100,6 +120,13 @@ int i2c_transfer(struct i2c_adapter *a, struct i2c_msg *m, int n)
 
 	if (no_answer || ++n_xfer == fail_at)
 		return -EIO;
+	if (m[0].addr != chip_at)
+		return -ENXIO;
+	if (n == 1) {
+		for (i = 1; i < m[0].len; i++)
+			chip_write(m[0].buf[0] + i - 1, m[0].buf[i]);
+		return n;
+	}
 	for (i = 0; i < m[1].len; i++)
 		m[1].buf[i] = chip_read(m[0].buf[0] + i);
 	return n;
@@ -187,6 +214,11 @@ static void fresh(enum model m, bool warm)
 	fail_at = n_xfer = n_write = warned = sick_bias = 0;
 	fe_ops = NULL;
 	chip = NULL;
+	code = NULL;
+	chip_at = 0x51;
+	lock_banks = lock_soft = false;
+	memset(code_in, 0, sizeof(code_in));
+	memcpy(chip_code, "\xa1\xb2\xc3\xd4", sizeof(chip_code));
 	startup_key = false;
 	all_log[0] = 0;
 	model = m;
@@ -225,6 +257,18 @@ static void fresh(enum model m, bool warm)
 		break;
 	case UX3361:
 		memcpy(bank[3] + 0x75, "UX3361B0", 8);
+		break;
+	case M02180:
+	case M02181C:
+		/* settings, and a laser that the chip's EEPROM has set up */
+		memset(bank[2], 0x5a, 128);
+		memset(bank[0x80], 0x5a, 128);
+		memset(bank[4], 0x66, 128);
+		bank[0x82][0x29] = m == M02180 ? 0x93 : 0x12;
+		bank[m == M02180 ? 2 : 0x80][0x40] = m == M02180 ? 0x28 : 0xe8;
+		bank[m == M02180 ? 2 : 0x80][0x17] = 0x14;
+		if (warm)
+			lower[0x6e] = 0x04;
 		break;
 	case OTHER:
 		break;
@@ -304,7 +348,10 @@ static void no_light(const char *what, bool key_allowed)
 
 		if (r == 0x7f)
 			continue;
-		if (r < 0x80)
+		if (is_macom())		/* nothing above 0x7f: bank 4 and 0x82 take commands */
+			bad = !(r == 0x6e && v == 0x40) &&
+			      !(key_allowed && r >= 0x7b && r <= 0x7e && v == chip_code[r - 0x7b]);
+		else if (r < 0x80)
 			bad = r != 0x6e || v != 0x40;
 		else if (b == 4 || b == 5)
 			bad = v != 0;
@@ -558,6 +605,230 @@ static void test_others(void)
 	ok(probe() != 0, "nothing answers");
 }
 
+static bool pages_only(void)
+{
+	int i;
+
+	for (i = 0; i < n_write; i++)
+		if (log_[i].reg != 0x7f)
+			return false;
+	return true;
+}
+
+static void test_macom(enum model m, const char *name, const char *mark)
+{
+	static u8 before[256][128];
+	struct optical_frontend_telemetry t;
+	struct optical_frontend_state st;
+	u8 settings = m == M02180 ? 2 : 0x80;
+	int i, k, total;
+
+	/* open: named, held off and read; the code stays out even when it is given */
+	for (i = 0; i < 4; i++) {
+		fresh(m, i & 1);
+		code = i & 2 ? "a1b2c3d4" : NULL;
+		memcpy(before, bank, sizeof(bank));
+		ok(probe() == 0, "%s probes: %s", name, all_log);
+		no_light(name, false);
+		ok(!memcmp(before, bank, sizeof(bank)), "%s: not one setting changed", name);
+		ok(lower[0x7f] == 0, "%s: page put back", name);
+		is(name, "chip", name);
+		is(name, "identified_by", "chip");
+		is(name, "level", "receive");
+		is(name, "tested", "0");
+		is(name, "address", "0x51");
+		is(name, "code_sent", "0");
+		is(name, "soft_tx_disable", "1");
+		is(name, "tx_enabled", "0");
+		is(name, "temperature_mc", "30000");
+		is(name, "voltage_uv", "3300000");
+		is(name, "rx_power_nw", "10000");
+		is(name, "record", "in-chip");
+		is(name, "apd_set", "1");
+		is(name, "differs", "");
+	}
+	ok(!fe_ops->get_telemetry(NULL, &t) && t.rx_power_nw == 10000, "%s: telemetry", name);
+	lower[0x6e] = 0x02;
+	ok(!fe_ops->get_state(NULL, &st) && st.rx_los && !st.tx_enabled && lower[0x6e] & 0x40,
+	   "%s: loss of signal, soft TX disable put back", name);
+	ok(fe_ops->tx_enable(NULL, true) == -EPERM && fe_ops->tx_rearm(NULL) == -EPERM, "%s: no TX", name);
+	bank[settings][0x17] = 0x04;
+	ok(probe() == 0, "%s: APD voltage fixed", name);
+	is(name, "apd_set", "0");
+	is(name, "differs", "97:04");
+
+	/* the other address: the EEPROM was not loaded, so readings only */
+	fresh(m, false);
+	chip_at = 0x4f;
+	bank[settings][0x40] = m == M02180 ? 0x27 : 0xe7;
+	ok(probe() == 0, "%s at 0x4f: %s", name, all_log);
+	no_light("0x4f", false);
+	is("0x4f", "chip", name);
+	is("0x4f", "address", "0x4f");
+	is("0x4f", "level", "readings");
+	is("0x4f", "apd_set", "0");
+	is("0x4f", "soft_tx_disable", "1");
+	ok(!fe_ops, "%s at 0x4f: no frontend", name);
+
+	/* the address register says something else: not taken */
+	fresh(m, false);
+	bank[settings][0x40] = 0x27;
+	code = "a1b2c3d4";
+	ok(probe() == 0 && !strcmp(stat("chip"), "unknown") && pages_only(), "%s: one sign is not enough", name);
+
+	/* settings locked: nothing tells that it is ours, so no code */
+	fresh(m, false);
+	lock_banks = true;
+	code = "a1b2c3d4";
+	ok(probe() == 0 && !strcmp(stat("chip"), "unknown") && pages_only(), "%s locked, no hint", name);
+	for (i = 0; i < 16; i++) {	/* hint: mark or option; code: none, right, wrong; 0x4f */
+		bool by_mark = i & 1, right = i & 2, at4f = i & 4, soft = i & 8;
+
+		fresh(m, false);
+		lock_banks = true;
+		lock_soft = soft;
+		if (at4f) {
+			chip_at = 0x4f;
+			bank[settings][0x40]--;
+		}
+		if (by_mark)
+			memcpy(flash + sizeof(flash) - strlen(mark), mark, strlen(mark));
+		else
+			chip = (char *)name;
+		code = right ? "a1b2c3d4" : NULL;
+		ok(probe() == 0, "%s locked (%d): %s", name, i, all_log);
+		no_light("locked", right);
+		is("locked", "chip", name);
+		is("locked", "identified_by", by_mark ? "factory-mark" : "option");
+		is("locked", "code_sent", right ? "1" : "0");
+		is("locked", "level", !right ? "none" : at4f ? "readings" : "receive");
+		ok(!!fe_ops == (right && !at4f), "%s locked (%d): frontend", name, i);
+		ok(!strstr(all_log, "a1b2"), "the code is not in the log");
+	}
+	/* named, but without the code it takes no soft TX disable */
+	for (i = 0; i < 2; i++) {
+		fresh(m, true);
+		lock_soft = true;
+		code = i ? "a1b2c3d4" : NULL;
+		ok(probe() == 0, "%s: soft TX disable locked", name);
+		no_light("soft locked", i);
+		is("soft locked", "chip", name);
+		is("soft locked", "level", i ? "receive" : "none");
+		is("soft locked", "code_sent", i ? "1" : "0");
+	}
+	/* another code: still held by the board's line, no driver beyond the name */
+	fresh(m, true);
+	lock_soft = true;
+	memcpy(chip_code, "\1\2\3\4", 4);
+	code = "a1b2c3d4";
+	ok(probe() == 0 && !strcmp(stat("level"), "none"), "%s: wrong code", name);
+	for (i = 0; i < 3; i++) {
+		static const char *const bad[] = { "", "a1b2c3", "a1b2c3dg" };
+
+		fresh(m, true);
+		lock_soft = true;
+		code = (char *)bad[i];
+		ok(probe() == -EINVAL, "%s: no code: '%s'", name, bad[i]);
+		no_light("no code", false);
+	}
+
+	/* laser current although held off, a switch that does not hold */
+	fresh(m, true);
+	sick_bias = 3000;
+	ok(probe() == -EPERM && !fe_ops, "%s: current stops it", name);
+	no_light("current", false);
+	fresh(m, true);
+	stuck_soft = true;
+	ok(probe() == 0 && !strcmp(stat("level"), "none"), "%s: a switch that does not hold", name);
+
+	/* a GN25L98 by its ID register too: neither, unless the factory's mark says */
+	for (i = 0; i < 3; i++) {
+		fresh(m, false);
+		bank[2][0x51] = 0xc2;
+		code = "a1b2c3d4";
+		if (i == 1)
+			memcpy(flash + 700, mark, strlen(mark));
+		if (i == 2)
+			memcpy(flash + 700, "bosa_gn28l95", 12);
+		ok(probe() == 0, "%s: two claims", name);
+		is("two claims", "chip", i == 1 ? name : "unknown");
+		ok(i == 1 || pages_only(), "two claims: page only");
+		no_light("two claims", false);
+	}
+
+	/* every transfer may fail: an error, never more than the three writes */
+	for (k = 0; k < 2; k++) {
+		for (i = 0, total = 0; i <= total; i++) {
+			fresh(m, true);
+			lock_banks = lock_soft = k;
+			chip = (char *)name;
+			code = "a1b2c3d4";
+			fail_at = i;
+			ok(!i == !bosa_rx_driver.probe(&client), "%s: transfer %d fails, probe does not", name, i);
+			no_light("failure", k);
+			if (!i)
+				total = n_xfer;
+			else
+				ok(!fe_ops, "a frontend after a failure");
+		}
+		ok(total > 20, "%d transfers", total);
+	}
+
+	/* any settings at all in the chip */
+	srand(2);
+	for (i = 0; i < 20000; i++) {
+		fresh(m, i & 1);
+		for (k = 0; k < 128; k++)
+			bank[2][k] = bank[4][k] = bank[0x80][k] = bank[0x81][k] = bank[0x82][k] = rand() >> 4;
+		bank[0x82][0x29] = m == M02180 ? 0x80 | (rand() >> 4 & 0x1f) : 0x10 | (rand() >> 4 & 0xf);
+		bank[settings][0x40] = (rand() >> 4 & 0xc0) | 0x28;
+		memcpy(before, bank, sizeof(bank));
+		ok(probe() == 0, "%s: settings %d", name, i);
+		no_light("any settings", false);
+		ok(!memcmp(before, bank, sizeof(bank)), "%s: settings %d changed", name, i);
+		free(client.dev.drvdata);
+	}
+
+	/* the gate itself, every register and value of every page, after the code */
+	fresh(m, false);
+	lock_soft = true;
+	code = "a1b2c3d4";
+	ok(probe() == 0, "%s for the gate", name);
+	for (i = 0; i < 256 * 256 * 6; i++) {
+		static const u8 pages[] = { 0, 2, 4, 0x80, 0x81, 0x82 };
+		struct bosa_rx *b = client.dev.drvdata;
+		u8 reg = i, val = i >> 8;
+		bool may = (reg == 0x6e && val == 0x40) ||
+			   (reg >= 0x7b && reg <= 0x7e && val == chip_code[reg - 0x7b]);
+
+		if (reg == 0x7f)
+			continue;
+		b->bank = pages[i >> 16];
+		if ((bosa_rx_write(b, reg, val) == 0) != may)
+			ok(false, "%s: gate, page %#x reg %#x = %#x", name, b->bank, reg, val);
+	}
+	warned = 0;
+}
+
+static int writes(const char *name, const char *addr, const char *with)
+{
+	int i;
+
+	fresh(!strcmp(name, "m02180") ? M02180 : M02181C, false);
+	chip_at = strtoul(addr, NULL, 0);
+	bank[model == M02180 ? 2 : 0x80][0x40] = chip_at >> 1;
+	lock_banks = lock_soft = true;
+	if (hex2bin(chip_code, with, sizeof(chip_code)))
+		return 1;
+	chip = (char *)name;
+	code = (char *)with;
+	if (probe() || !strcmp(stat("level"), "none"))
+		return 1;
+	for (i = 0; i < n_write; i++)
+		printf("%02x %02x %02x\n", log_[i].bank, log_[i].reg, log_[i].val);
+	return 0;
+}
+
 static int image(const char *name, const char *file)
 {
 	const struct bosa_rx_chip *c = !strcmp(name, "gn28l95") ? &bosa_rx_gn28l95 : &bosa_rx_gn25l98;
@@ -580,9 +851,13 @@ int main(int argc, char **argv)
 {
 	if (argc == 4 && !strcmp(argv[1], "--image"))
 		return image(argv[2], argv[3]);
+	if (argc == 5 && !strcmp(argv[1], "--writes"))
+		return writes(argv[2], argv[3], argv[4]);
 	test_ux3320();
 	test_gn25(GN25L98, &bosa_rx_gn25l98);
 	test_gn25(GN28L95, &bosa_rx_gn28l95);
+	test_macom(M02180, "M02180", "bosa_m02180");
+	test_macom(M02181C, "M02181C", "bosa_m02181c");
 	test_others();
 	printf("optics drivers: %d passed, %d failed\n", passed, failed);
 	return failed != 0;
