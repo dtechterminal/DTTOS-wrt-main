@@ -1,0 +1,523 @@
+From 6e84bd410da3a0ebcfac3f91a9152ccf28a099a9 Mon Sep 17 00:00:00 2001
+From: Ankur Pandey <ankurpandeyvns@gmail.com>
+Date: Sat, 2 Jan 2027 13:59:25 +0530
+Subject: [PATCH 94/94] econet: en7528: EIP-93: AES-GCM in pieces
+
+336 gcm(aes) with the engine's AES-CTR, in pieces of 16 KiB, for encrypted
+    network shares. IPsec with AES-GCM would use it as well.
+---
+ package/kernel/linux/modules/crypto.mk        |   1 +
+ .../336-crypto-eip93-AES-GCM.patch            | 489 ++++++++++++++++++
+ 2 files changed, 490 insertions(+)
+ create mode 100644 target/linux/econet/patches-6.18/336-crypto-eip93-AES-GCM.patch
+
+diff --git a/package/kernel/linux/modules/crypto.mk b/package/kernel/linux/modules/crypto.mk
+index 19f49e9..e2f604f 100644
+--- a/package/kernel/linux/modules/crypto.mk
++++ b/package/kernel/linux/modules/crypto.mk
+@@ -609,6 +609,7 @@ define KernelPackage/crypto-hw-eip93
+ 	+kmod-crypto-cbc \
+ 	+kmod-crypto-cmac \
+ 	+kmod-crypto-des \
++	+kmod-crypto-gcm \
+ 	+kmod-crypto-md5 \
+ 	+kmod-crypto-sha1 \
+ 	+kmod-crypto-sha256
+diff --git a/target/linux/econet/patches-6.18/336-crypto-eip93-AES-GCM.patch b/target/linux/econet/patches-6.18/336-crypto-eip93-AES-GCM.patch
+new file mode 100644
+index 0000000..a912063
+--- /dev/null
++++ b/target/linux/econet/patches-6.18/336-crypto-eip93-AES-GCM.patch
+@@ -0,0 +1,489 @@
++From: Ankur Pandey <ankurpandeyvns@gmail.com>
++Subject: [PATCH] crypto: eip93 - AES-GCM
++
++The engine has AES-CTR but not GHASH. gcm(ctr,ghash) can use its AES-CTR,
++but asks for the whole message and a block of its own in one go. Where DMA
++is not coherent the driver has to copy that into one piece of memory, up to
++4 MiB for an SMB server, and the processor starts to hash when the engine
++has done all of it.
++
++Do it in pieces of 16 KiB: the processor hashes one while the engine has the
++other. The tag is checked before the last piece is decrypted, and with a
++wrong one the destination is cleared. rfc4106(gcm(aes)) for IPsec uses it as
++well.
++
++The processor does up to 512 bytes, and long messages of callers that can't
++wait.
++
++Signed-off-by: Ankur Pandey <ankurpandeyvns@gmail.com>
++---
++--- a/drivers/crypto/inside-secure/eip93/Kconfig
+++++ b/drivers/crypto/inside-secure/eip93/Kconfig
++@@ -8,6 +8,8 @@ config CRYPTO_DEV_EIP93
++ 	select CRYPTO_AEAD
++ 	select CRYPTO_AUTHENC
++ 	select CRYPTO_CMAC
+++	select CRYPTO_GCM
+++	select CRYPTO_LIB_GF128MUL
++ 	select CRYPTO_MD5
++ 	select CRYPTO_SHA1
++ 	select CRYPTO_SHA256
++@@ -18,7 +20,8 @@ config CRYPTO_DEV_EIP93
++ 	  If the IP supports it, this provide offload for AES - ECB, CBC and
++ 	  CTR crypto. Also provide DES and 3DES ECB and CBC.
++ 
++-	  AES-CMAC is done with the CBC mode of the engine.
+++	  AES-CMAC and AES-GCM are done with the CBC and CTR mode of the
+++	  engine.
++ 
++ 	  Also provide AEAD authenc(hmac(x), cipher(y)) for supported algo.
++ 
++--- a/drivers/crypto/inside-secure/eip93/Makefile
+++++ b/drivers/crypto/inside-secure/eip93/Makefile
++@@ -3,4 +3,4 @@ obj-$(CONFIG_CRYPTO_DEV_EIP93) += crypto-hw-eip93.o
++ crypto-hw-eip93-y += eip93-main.o eip93-common.o
++ crypto-hw-eip93-y += eip93-cipher.o eip93-aead.o
++ crypto-hw-eip93-y += eip93-hash.o
++-crypto-hw-eip93-y += eip93-piece.o eip93-cmac.o
+++crypto-hw-eip93-y += eip93-piece.o eip93-cmac.o eip93-gcm.o
++--- a/drivers/crypto/inside-secure/eip93/eip93-aes.h
+++++ b/drivers/crypto/inside-secure/eip93/eip93-aes.h
++@@ -13,5 +13,6 @@ extern struct eip93_alg_template eip93_alg_cbc_aes;
++ extern struct eip93_alg_template eip93_alg_ctr_aes;
++ extern struct eip93_alg_template eip93_alg_rfc3686_aes;
++ extern struct eip93_alg_template eip93_alg_cmac_aes;
+++extern struct eip93_alg_template eip93_alg_gcm_aes;
++ 
++ #endif /* _EIP93_AES_H_ */
++--- /dev/null
+++++ b/drivers/crypto/inside-secure/eip93/eip93-gcm.c
++@@ -0,0 +1,419 @@
+++// SPDX-License-Identifier: GPL-2.0
+++/*
+++ * AES-GCM: the engine does AES-CTR in a buffer of the driver, the processor
+++ * GHASH. Of a long message it hashes one piece while the engine has the other.
+++ *
+++ * gcm(ctr,ghash) can use the engine as well. But it puts a block of its own
+++ * before the message, which makes the driver copy all of it into one piece of
+++ * memory, and it hashes only when the engine has done the whole message.
+++ */
+++
+++#include <crypto/aes.h>
+++#include <crypto/gcm.h>
+++#include <crypto/gf128mul.h>
+++#include <crypto/internal/aead.h>
+++#include <crypto/scatterwalk.h>
+++#include <crypto/utils.h>
+++#include <linux/sched.h>
+++#include <linux/unaligned.h>
+++
+++#include "eip93-aes.h"
+++#include "eip93-cipher.h"
+++#include "eip93-common.h"
+++#include "eip93-main.h"
+++#include "eip93-piece.h"
+++
+++/* Up to here the processor does it: the driver's ctr(aes) would as well */
+++#define EIP93_GCM_SW_MAX_LEN		512
+++/* IPsec and SMB have up to 32 bytes that are only authenticated */
+++#define EIP93_GCM_MAX_ASSOC		1024
+++
+++struct eip93_gcm_ctx {
+++	struct crypto_skcipher *ctr;
+++	struct crypto_aead *soft;
+++	struct gf128mul_4k *ghash;
+++	struct crypto_aes_ctx aes;
+++};
+++
+++struct eip93_gcm_reqctx {
+++	be128 hash;
+++	u8 mask[AES_BLOCK_SIZE];	/* the tag is the hash xor this */
+++	bool enc;
+++	union {
+++		struct aead_request soft;	/* its context follows */
+++		struct eip93_piece piece;	/* its context follows */
+++	};
+++};
+++
+++static int eip93_gcm_setkey(struct crypto_aead *tfm, const u8 *key,
+++			    unsigned int keylen)
+++{
+++	struct eip93_gcm_ctx *ctx = crypto_aead_ctx(tfm);
+++	struct gf128mul_4k *ghash;
+++	be128 h = {};
+++	int err;
+++
+++	err = aes_expandkey(&ctx->aes, key, keylen);
+++	if (err)
+++		return err;
+++
+++	err = crypto_skcipher_setkey(ctx->ctr, key, keylen);
+++	if (err)
+++		return err;
+++
+++	err = crypto_aead_setkey(ctx->soft, key, keylen);
+++	if (err)
+++		return err;
+++
+++	aes_encrypt(&ctx->aes, (u8 *)&h, (u8 *)&h);
+++	ghash = gf128mul_init_4k_lle(&h);
+++	memzero_explicit(&h, sizeof(h));
+++	if (!ghash)
+++		return -ENOMEM;
+++
+++	if (ctx->ghash)
+++		gf128mul_free_4k(ctx->ghash);
+++	ctx->ghash = ghash;
+++
+++	return 0;
+++}
+++
+++static int eip93_gcm_setauthsize(struct crypto_aead *tfm, unsigned int authsize)
+++{
+++	struct eip93_gcm_ctx *ctx = crypto_aead_ctx(tfm);
+++
+++	return crypto_aead_setauthsize(ctx->soft, authsize);
+++}
+++
+++static unsigned int eip93_gcm_textlen(struct aead_request *req, bool enc)
+++{
+++	return enc ? req->cryptlen : req->cryptlen -
+++		     crypto_aead_authsize(crypto_aead_reqtfm(req));
+++}
+++
+++/* A last block that is not full counts as one with zeros: nothing may follow */
+++static void eip93_ghash(be128 *hash, const struct gf128mul_4k *key,
+++			const u8 *p, unsigned int len)
+++{
+++	unsigned int n;
+++
+++	for (; len; p += n, len -= n) {
+++		n = min(len, AES_BLOCK_SIZE);
+++		crypto_xor((u8 *)hash, p, n);
+++		gf128mul_4k_lle(hash, key);
+++	}
+++}
+++
+++static void eip93_gcm_iv(u8 *iv, struct aead_request *req, u32 block)
+++{
+++	memcpy(iv, req->iv, GCM_AES_IV_SIZE);
+++	put_unaligned_be32(block, iv + GCM_AES_IV_SIZE);
+++}
+++
+++/* What is only authenticated, and the mask for the tag */
+++static void eip93_gcm_begin(struct aead_request *req)
+++{
+++	struct eip93_gcm_ctx *ctx = crypto_aead_ctx(crypto_aead_reqtfm(req));
+++	struct eip93_gcm_reqctx *rctx = aead_request_ctx(req);
+++	u8 b[4 * AES_BLOCK_SIZE];
+++	unsigned int at, n;
+++
+++	memset(&rctx->hash, 0, sizeof(rctx->hash));
+++	for (at = 0; at < req->assoclen; at += n) {
+++		n = min(req->assoclen - at, sizeof(b));
+++		memcpy_from_sglist(b, req->src, at, n);
+++		eip93_ghash(&rctx->hash, ctx->ghash, b, n);
+++	}
+++
+++	eip93_gcm_iv(rctx->mask, req, 1);
+++	aes_encrypt(&ctx->aes, rctx->mask, rctx->mask);
+++}
+++
+++/* The hash becomes the tag */
+++static void eip93_gcm_end(struct aead_request *req)
+++{
+++	struct eip93_gcm_ctx *ctx = crypto_aead_ctx(crypto_aead_reqtfm(req));
+++	struct eip93_gcm_reqctx *rctx = aead_request_ctx(req);
+++	be128 bits;
+++
+++	bits.a = cpu_to_be64((u64)req->assoclen * 8);
+++	bits.b = cpu_to_be64((u64)eip93_gcm_textlen(req, rctx->enc) * 8);
+++	eip93_ghash(&rctx->hash, ctx->ghash, (u8 *)&bits, sizeof(bits));
+++	crypto_xor((u8 *)&rctx->hash, rctx->mask, AES_BLOCK_SIZE);
+++}
+++
+++static void eip93_gcm_put_tag(struct aead_request *req)
+++{
+++	struct crypto_aead *tfm = crypto_aead_reqtfm(req);
+++	struct eip93_gcm_reqctx *rctx = aead_request_ctx(req);
+++
+++	eip93_gcm_end(req);
+++	memcpy_to_sglist(req->dst, req->assoclen + req->cryptlen, &rctx->hash,
+++			 crypto_aead_authsize(tfm));
+++}
+++
+++static int eip93_gcm_check_tag(struct aead_request *req)
+++{
+++	struct crypto_aead *tfm = crypto_aead_reqtfm(req);
+++	struct eip93_gcm_reqctx *rctx = aead_request_ctx(req);
+++	unsigned int authsize = crypto_aead_authsize(tfm);
+++	u8 tag[AES_BLOCK_SIZE];
+++
+++	eip93_gcm_end(req);
+++	memcpy_from_sglist(tag, req->src,
+++			   req->assoclen + req->cryptlen - authsize, authsize);
+++
+++	return crypto_memneq(tag, &rctx->hash, authsize) ? -EBADMSG : 0;
+++}
+++
+++/*
+++ * Fetch the piece at @at. A piece to decrypt is hashed here, and with the
+++ * last one the tag is checked before the engine gets it.
+++ */
+++static int eip93_gcm_load(struct aead_request *req, struct eip93_piece *p,
+++			  unsigned int at)
+++{
+++	struct eip93_gcm_ctx *ctx = crypto_aead_ctx(crypto_aead_reqtfm(req));
+++	struct eip93_gcm_reqctx *rctx = aead_request_ctx(req);
+++	unsigned int len = eip93_gcm_textlen(req, rctx->enc);
+++
+++	p->at = at;
+++	p->len = min(len - at, EIP93_PIECE_LEN);
+++	memcpy_from_sglist(p->buf, req->src, req->assoclen + at, p->len);
+++	eip93_gcm_iv(p->iv, req, 2 + at / AES_BLOCK_SIZE);
+++
+++	if (rctx->enc)
+++		return 0;
+++
+++	eip93_ghash(&rctx->hash, ctx->ghash, p->buf, p->len);
+++
+++	return at + p->len == len ? eip93_gcm_check_tag(req) : 0;
+++}
+++
+++/* The engine is done with the piece */
+++static void eip93_gcm_store(struct aead_request *req, struct eip93_piece *p)
+++{
+++	struct eip93_gcm_ctx *ctx = crypto_aead_ctx(crypto_aead_reqtfm(req));
+++	struct eip93_gcm_reqctx *rctx = aead_request_ctx(req);
+++
+++	if (rctx->enc)
+++		eip93_ghash(&rctx->hash, ctx->ghash, p->buf, p->len);
+++	memcpy_to_sglist(req->dst, req->assoclen + p->at, p->buf, p->len);
+++}
+++
+++static void eip93_gcm_forget(struct eip93_gcm_reqctx *rctx)
+++{
+++	memzero_explicit(&rctx->hash, sizeof(rctx->hash));
+++	memzero_explicit(rctx->mask, sizeof(rctx->mask));
+++}
+++
+++static void eip93_gcm_finish(struct aead_request *req, int err)
+++{
+++	struct eip93_gcm_reqctx *rctx = aead_request_ctx(req);
+++
+++	if (!err) {
+++		eip93_gcm_store(req, &rctx->piece);
+++		if (rctx->enc)
+++			eip93_gcm_put_tag(req);
+++	}
+++	eip93_piece_exit(&rctx->piece);
+++	eip93_gcm_forget(rctx);
+++}
+++
+++static void eip93_gcm_done(void *data, int err)
+++{
+++	struct aead_request *req = data;
+++
+++	if (err == -EINPROGRESS)
+++		return;
+++
+++	eip93_gcm_finish(req, err);
+++	aead_request_complete(req, err);
+++}
+++
+++/*
+++ * More than one piece, two at a time. Returns 1 when there is no memory and
+++ * nothing has happened yet.
+++ */
+++static int eip93_gcm_long(struct aead_request *req)
+++{
+++	struct eip93_gcm_ctx *ctx = crypto_aead_ctx(crypto_aead_reqtfm(req));
+++	struct eip93_gcm_reqctx *rctx = aead_request_ctx(req);
+++	unsigned int len = eip93_gcm_textlen(req, rctx->enc), at = 0;
+++	struct eip93_piece *p[2];
+++	bool busy[2] = {};
+++	int err = 1, i;
+++
+++	p[0] = eip93_piece_alloc(ctx->ctr);
+++	p[1] = eip93_piece_alloc(ctx->ctr);
+++	if (!p[0] || !p[1])
+++		goto free;
+++
+++	eip93_gcm_begin(req);
+++
+++	/* i is the piece whose turn it is: the older one, when both are busy */
+++	for (i = 0; at < len || busy[i]; i ^= 1) {
+++		if (busy[i]) {
+++			busy[i] = false;
+++			err = eip93_piece_wait(p[i]);
+++			if (err)
+++				goto stop;
+++			eip93_gcm_store(req, p[i]);
+++		}
+++
+++		if (at < len) {
+++			err = eip93_gcm_load(req, p[i], at);
+++			if (err)
+++				goto stop;
+++			at += p[i]->len;
+++			eip93_piece_start(p[i]);
+++			busy[i] = true;
+++		}
+++		cond_resched();
+++	}
+++
+++	if (rctx->enc)
+++		eip93_gcm_put_tag(req);
+++	err = 0;
+++
+++stop:
+++	for (i = 0; i < 2; i++)
+++		if (busy[i])
+++			eip93_piece_wait(p[i]);
+++
+++	/* Nobody gets plain text of a message that is not authentic */
+++	if (err && !rctx->enc)
+++		sg_zero_buffer(req->dst, sg_nents(req->dst), len,
+++			       req->assoclen);
+++	eip93_gcm_forget(rctx);
+++free:
+++	eip93_piece_free(p[0]);
+++	eip93_piece_free(p[1]);
+++
+++	return err;
+++}
+++
+++static int eip93_gcm_soft(struct aead_request *req)
+++{
+++	struct eip93_gcm_ctx *ctx = crypto_aead_ctx(crypto_aead_reqtfm(req));
+++	struct eip93_gcm_reqctx *rctx = aead_request_ctx(req);
+++
+++	aead_request_set_tfm(&rctx->soft, ctx->soft);
+++	aead_request_set_callback(&rctx->soft, aead_request_flags(req), NULL,
+++				  NULL);
+++	aead_request_set_crypt(&rctx->soft, req->src, req->dst, req->cryptlen,
+++			       req->iv);
+++	aead_request_set_ad(&rctx->soft, req->assoclen);
+++
+++	return rctx->enc ? crypto_aead_encrypt(&rctx->soft) :
+++			   crypto_aead_decrypt(&rctx->soft);
+++}
+++
+++static int eip93_gcm_crypt(struct aead_request *req, bool enc)
+++{
+++	struct eip93_gcm_ctx *ctx = crypto_aead_ctx(crypto_aead_reqtfm(req));
+++	struct eip93_gcm_reqctx *rctx = aead_request_ctx(req);
+++	unsigned int len = eip93_gcm_textlen(req, enc);
+++	struct eip93_piece *p = &rctx->piece;
+++	int err;
+++
+++	rctx->enc = enc;
+++
+++	if (len <= EIP93_GCM_SW_MAX_LEN || req->assoclen > EIP93_GCM_MAX_ASSOC)
+++		return eip93_gcm_soft(req);
+++
+++	if (len > EIP93_PIECE_LEN) {
+++		err = 1;
+++		if (aead_request_flags(req) & CRYPTO_TFM_REQ_MAY_SLEEP)
+++			err = eip93_gcm_long(req);
+++		return err > 0 ? eip93_gcm_soft(req) : err;
+++	}
+++
+++	if (eip93_piece_init(p, ctx->ctr, len, eip93_req_gfp(&req->base)))
+++		return eip93_gcm_soft(req);
+++
+++	eip93_gcm_begin(req);
+++	err = eip93_gcm_load(req, p, 0);
+++	if (!err)
+++		err = eip93_piece_encrypt(p, aead_request_flags(req),
+++					  eip93_gcm_done, req);
+++	if (err == -EINPROGRESS || err == -EBUSY)
+++		return err;
+++
+++	eip93_gcm_finish(req, err);
+++
+++	/* The message is as it was: the processor can still do it */
+++	return err && err != -EBADMSG ? eip93_gcm_soft(req) : err;
+++}
+++
+++static int eip93_gcm_encrypt(struct aead_request *req)
+++{
+++	return eip93_gcm_crypt(req, true);
+++}
+++
+++static int eip93_gcm_decrypt(struct aead_request *req)
+++{
+++	return eip93_gcm_crypt(req, false);
+++}
+++
+++static int eip93_gcm_init_tfm(struct crypto_aead *tfm)
+++{
+++	struct eip93_gcm_ctx *ctx = crypto_aead_ctx(tfm);
+++
+++	ctx->ctr = eip93_piece_cipher("ctr(aes-eip93)");
+++	if (IS_ERR(ctx->ctr))
+++		return PTR_ERR(ctx->ctr);
+++
+++	ctx->soft = crypto_alloc_aead("gcm(aes)", 0, CRYPTO_ALG_ASYNC |
+++					      CRYPTO_ALG_NEED_FALLBACK);
+++	if (IS_ERR(ctx->soft)) {
+++		crypto_free_skcipher(ctx->ctr);
+++		return PTR_ERR(ctx->soft);
+++	}
+++
+++	crypto_aead_set_reqsize(tfm,
+++				offsetof(struct eip93_gcm_reqctx, soft) +
+++				max(sizeof(struct aead_request) +
+++				    crypto_aead_reqsize(ctx->soft),
+++				    eip93_piece_reqsize(ctx->ctr)));
+++
+++	return 0;
+++}
+++
+++static void eip93_gcm_exit_tfm(struct crypto_aead *tfm)
+++{
+++	struct eip93_gcm_ctx *ctx = crypto_aead_ctx(tfm);
+++
+++	if (ctx->ghash)
+++		gf128mul_free_4k(ctx->ghash);
+++	crypto_free_aead(ctx->soft);
+++	crypto_free_skcipher(ctx->ctr);
+++}
+++
+++struct eip93_alg_template eip93_alg_gcm_aes = {
+++	.type = EIP93_ALG_TYPE_AEAD,
+++	.flags = EIP93_MODE_CTR | EIP93_ALG_AES,
+++	.alg.aead = {
+++		.setkey = eip93_gcm_setkey,
+++		.setauthsize = eip93_gcm_setauthsize,
+++		.encrypt = eip93_gcm_encrypt,
+++		.decrypt = eip93_gcm_decrypt,
+++		.init = eip93_gcm_init_tfm,
+++		.exit = eip93_gcm_exit_tfm,
+++		.ivsize = GCM_AES_IV_SIZE,
+++		.maxauthsize = AES_BLOCK_SIZE,
+++		.chunksize = AES_BLOCK_SIZE,
+++		.base = {
+++			.cra_name = "gcm(aes)",
+++			.cra_driver_name = "gcm(aes-eip93)",
+++			.cra_priority = EIP93_CRA_PRIORITY,
+++			.cra_flags = CRYPTO_ALG_ASYNC |
+++				     CRYPTO_ALG_NEED_FALLBACK |
+++				     CRYPTO_ALG_KERN_DRIVER_ONLY |
+++				     CRYPTO_ALG_ALLOCATES_MEMORY,
+++			.cra_blocksize = 1,
+++			.cra_ctxsize = sizeof(struct eip93_gcm_ctx),
+++			.cra_module = THIS_MODULE,
+++		},
+++	},
+++};
++--- a/drivers/crypto/inside-secure/eip93/eip93-main.c
+++++ b/drivers/crypto/inside-secure/eip93/eip93-main.c
++@@ -63,6 +63,7 @@ static struct eip93_alg_template *eip93_algs[] = {
++ 	&eip93_alg_authenc_hmac_sha256_rfc3686_aes,
++ 	/* these use the ciphers above */
++ 	&eip93_alg_cmac_aes,
+++	&eip93_alg_gcm_aes,
++ };
++ 
++ inline void eip93_irq_disable(struct eip93_device *eip93, u32 mask)
+-- 
+2.56.1
+

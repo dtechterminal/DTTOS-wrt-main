@@ -482,6 +482,27 @@ A second run had the driver with AES-CMAC alone (the first one had a draft of ou
 - An encrypted share is slow from the router to the PC. 0093 does not touch that: the CPU time for 1 MB was the same
   before it (202 ms). That speed was not measured before, and why it is slower than the other way is not known.
 
+### 7.2e AES-GCM of our own (2027-01-02, openwrt-patches/0094)
+
+Draft, and better left out: it gains little. Measured together with 7.2d.
+
+- `gcm(aes-eip93)`: the engine does AES-CTR, the CPU does GHASH, in pieces of 16 KiB side by side. Up to 512 B goes to
+  the CPU. The kernel's own GCM over our AES-CTR copies the whole message (up to 4 MiB) through one buffer first and
+  starts GHASH only afterwards. Encrypted shares and IPsec find ours by its priority.
+- **Opening a message:** the tag is compared before the last piece is decrypted. If it is wrong, what was already
+  decrypted is cleared and the request ends with EBADMSG.
+
+| | kernel's own way with the engine | 0094 |
+|---|---|---|
+| 64 KiB / 1 MiB, MB/s [V] | 12.1 / 9.9 | 13.8 / 14.3 |
+| 1,424 B, 8 at once, AES-128 / 256, MB/s [V] | 12.5 / 11.2 | 11.3 / 12.9 |
+| 32 MB file to an encrypted share over WiFi, one run [V] | 12.6 MB/s, 228 ms CPU for 1 MB | 15.2 MB/s, 227 ms |
+
+- GHASH on the CPU is the limit, at 18 MB/s alone.
+- Random data against the CPU: gcm and rfc4106 passed. Large requests: 94 of 94 right, also those with a
+  wrong tag. (The first run reported two wrong. That was the test: it wanted zeros where a message that is refused before
+  anything is decrypted keeps its encrypted bytes.)
+
 ### 7.3 Speed (tcrypt, `sec=1`, AES-128, 8 requests in flight, MB/s, encrypt)
 
 | size | cbc(aes) CPU | cbc(aes-eip93) | cbc eip93 raw¹ | ctr eip93 raw¹ (CPU 9.5-13.9) | 3DES-CBC CPU | 3DES eip93 | authenc sha1+aes CPU | authenc eip93 | authenc sha256+aes CPU | authenc eip93 |
