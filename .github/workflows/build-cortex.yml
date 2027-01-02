@@ -144,15 +144,12 @@ jobs:
           path: openwrt/.ccache
           key: cortex-ccache-${{ steps.keys.outputs.tc }}-${{ github.run_id }}
           restore-keys: cortex-ccache-${{ steps.keys.outputs.tc }}-
-      - name: Mark the restored toolchain as up to date
-        if: steps.tc.outputs.cache-hit == 'true'
-        run: |
-          find "$OPENWRT_DIR/staging_dir" -path '*/stamp/.*' -type f -exec touch {} +
-          touch "$OPENWRT_DIR"/staging_dir/host/.prereq-build 2>/dev/null || true
-      - name: Host tools and toolchain (from the cache, or about 40 minutes)
-        run: |
-          [ "${{ steps.tc.outputs.cache-hit }}" = true ] && make -C "$OPENWRT_DIR" -j"$(nproc)" tools/install toolchain/install ||
-            parent/ci/build.sh toolchain
+      # restored ones are used as they are: the packages need only what is
+      # installed there. OpenWrt's make would build them all again over the
+      # restored ones, and libtool failed on that
+      - name: Host tools and toolchain (about 40 minutes)
+        if: steps.tc.outputs.cache-hit != 'true'
+        run: parent/ci/build.sh toolchain
       - name: Save host tools and toolchain
         if: steps.tc.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
