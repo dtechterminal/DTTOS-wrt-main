@@ -106,7 +106,8 @@ The router CPU stayed ~66 % idle without SQM at these rates.
   point start there (read).
 - **The country and the channel matter** (read, wireless-regdb). Germany: 23 dBm on
   36-48, 14 on 149-165. Emirates: 17 on 36-48, 30 on 149-165. India: 30 on both. Channel
-  AI does not look at this: it may move a German router to 149. Not changed yet.
+  AI weighs this since luci-cortex #86: 9 dB less counts as much as half the airtime
+  taken by others, so a German router goes to 149 only when 36-48 are much busier.
 
 ### Speed
 
