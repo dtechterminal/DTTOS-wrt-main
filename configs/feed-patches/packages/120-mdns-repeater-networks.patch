@@ -1,0 +1,189 @@
+diff --git a/net/mdns-repeater/Makefile b/net/mdns-repeater/Makefile
+index 8cd5549..548fc0c 100644
+--- a/net/mdns-repeater/Makefile
++++ b/net/mdns-repeater/Makefile
+@@ -1,41 +1,45 @@
+ # SPDX-License-Identifier: GPL-2.0-only
+ 
+ include $(TOPDIR)/rules.mk
+ 
+ PKG_NAME:=mdns-repeater
+-PKG_RELEASE:=1
++PKG_RELEASE:=2
+ 
+ PKG_SOURCE_URL:=https://github.com/geekman/mdns-repeater.git
+ PKG_SOURCE_PROTO=git
+ PKG_SOURCE_DATE:=2026-07-16
+ PKG_SOURCE_VERSION:=488feaf7da1a4b54de120ea00f0f3eb629cdfd8e
+ PKG_MIRROR_HASH:=9fd326c4d7874ff5c7145c9bb9c11408dd31cda568aafe7d134a12cb3579bac5
+ 
+ PKG_MAINTAINER:=Alexander Koenig <alex@lisas.de>
+ PKG_LICENSE:=GPL-2.0-or-later
+ PKG_LICENSE_FILES:=LICENSE.txt
+ 
+ include $(INCLUDE_DIR)/package.mk
+ 
+ define Package/mdns-repeater
+   SECTION:=net
+   CATEGORY:=Network
+   TITLE:=Multicast DNS repeater for Linux
+   SUBMENU:=IP Addresses and Names
+   URL:=https://github.com/geekman/mdns-repeater
+ endef
+ 
+ MAKE_FLAGS += HGVERSION='$(VERSION)'
+ 
++define Package/mdns-repeater/conffiles
++/etc/config/mdns_repeater
++endef
++
+ define Package/mdns-repeater/install
+ 	$(INSTALL_DIR) $(1)/usr/sbin
+ 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/mdns-repeater $(1)/usr/sbin/
+ 
+ 	$(INSTALL_DIR) $(1)/etc/init.d
+ 	$(INSTALL_BIN) ./files/mdns-repeater.init $(1)/etc/init.d/mdns-repeater
+ 
+ 	$(INSTALL_DIR) $(1)/etc/config
+ 	$(INSTALL_CONF) ./files/mdns_repeater.conf $(1)/etc/config/mdns_repeater
+ endef
+ 
+ $(eval $(call BuildPackage,mdns-repeater))
+diff --git a/net/mdns-repeater/files/mdns-repeater.init b/net/mdns-repeater/files/mdns-repeater.init
+index 1726ee5..6778872 100755
+--- a/net/mdns-repeater/files/mdns-repeater.init
++++ b/net/mdns-repeater/files/mdns-repeater.init
+@@ -1,36 +1,103 @@
+ #!/bin/sh /etc/rc.common
+ 
+-START=50
+-STOP=50
+-
++START=95
+ USE_PROCD=1
++
+ PROG=/usr/sbin/mdns-repeater
++MAX=16	# sockets the program has room for
++RULE_ZONES=
++
++say() { logger -t mdns-repeater -p daemon.notice "$1"; }
++
++# the firewall zone of a network, from the settings: fw4 may not have read them yet
++zone_has() {
++	local name nets
++	config_get name "$1" name
++	config_get nets "$1" network
++	case " $nets " in *" $2 "*) zone=$name ;; esac
++}
++
++# a network that is up: its device and its address here. Without an address the
++# program would take every packet for one of this network.
++add_network() {
++	local net=$1 dev addr zone=
++	network_get_device dev "$net" && network_get_ipaddr addr "$net" || return 0
++	config_foreach zone_has zone "$net"
++	[ "$zone" != wan ] || { say "$net belongs to the Internet: left out"; return 0; }
++	case " $devices " in *" $dev "*) return 0 ;; esac
++	[ "$count" -lt "$MAX" ] || { say "more than $MAX networks: $net is left out"; return 0; }
++	count=$((count + 1))
++	devices="${devices:+$devices }$dev"
++	addresses="${addresses:+$addresses }$addr"
++	case " $zones " in *" $zone "*) ;; *) zones="${zones:+$zones }$zone" ;; esac
++}
+ 
+ start_service() {
++	local enabled networks net count=0 devices= addresses= zones=
++
++	RULE_ZONES=
+ 	config_load mdns_repeater
+-	local interfaces
+-	config_get interfaces main interface
++	config_get_bool enabled main enabled 0
++	[ "$enabled" = 1 ] || return 0
++
++	config_get networks main network
++
++	. /lib/functions/network.sh
++	network_flush_cache
++	config_load firewall
++	for net in $networks; do add_network "$net"; done
++	# with fewer there is nothing to pass on; the next network that comes up asks again
++	[ "$count" -ge 2 ] || return 0
++	RULE_ZONES=$zones
++
+ 	procd_open_instance
++	procd_set_param command "$PROG" -f $devices
++	# a new address or a device made again: the program has to join anew
++	procd_set_param env "ADDRESSES=$addresses"
++	procd_set_param netdev $devices
+ 	procd_set_param respawn
+-	procd_set_param command $PROG -f $interfaces
+-	# -f generates a lot of debug output
+-	# no forwarding of stderr to logs
+-	procd_set_param file /etc/config/mdns_repeater
++	procd_set_param user nobody
++	procd_set_param group nogroup
++	procd_set_param no_new_privs 1
+ 	procd_close_instance
+ }
+ 
+-reload_service() {
+-	restart
++# The firewall reads these rules from here (fw4). procd tells it when they change,
++# so they come and go with the switch.
++service_data() {
++	local zone
++
++	json_add_array firewall
++	for zone in $RULE_ZONES; do
++		json_add_object ""
++		json_add_string type rule
++		json_add_string src "$zone"
++		json_add_string family ipv4
++		json_add_string proto udp
++		json_add_string dest_ip 224.0.0.251
++		json_add_string dest_port 5353
++		json_add_string target ACCEPT
++		json_close_object
++	done
++	json_close_array
+ }
+ 
+-interface_trigger() {
++# stopped by hand
++service_stopped() {
++	procd_set_config_changed firewall
++}
++
++network_trigger() {
+ 	procd_add_reload_interface_trigger "$1"
+ }
+ 
+ service_triggers() {
+-	procd_add_reload_trigger "mdns_repeater"
++	local enabled
+ 
++	procd_add_reload_trigger mdns_repeater
+ 	config_load mdns_repeater
+-	config_list_foreach main interface interface_trigger
++	config_get_bool enabled main enabled 0
++	[ "$enabled" = 1 ] || return 0
++	procd_add_reload_trigger firewall
++	config_list_foreach main network network_trigger
+ }
+-
+diff --git a/net/mdns-repeater/files/mdns_repeater.conf b/net/mdns-repeater/files/mdns_repeater.conf
+index 2c48b32..5b29e1c 100644
+--- a/net/mdns-repeater/files/mdns_repeater.conf
++++ b/net/mdns-repeater/files/mdns_repeater.conf
+@@ -1,5 +1,6 @@
+-
++# Devices find each other (printers, TVs, speakers) across the networks listed
++# here: at least two, by their names in /etc/config/network.
+ config mdns_repeater 'main'
+-	list interface 'br-lan'
+-	list interface 'eth0.2'
+-
++	option enabled '0'
++#	list network 'lan'
++#	list network 'guest'

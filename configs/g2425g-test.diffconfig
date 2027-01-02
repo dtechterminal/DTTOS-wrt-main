@@ -300,6 +300,9 @@ CONFIG_PACKAGE_luci-proto-relay=y
 CONFIG_PACKAGE_luci-proto-wireguard=y
 CONFIG_PACKAGE_luci-theme-bootstrap=y
 CONFIG_PACKAGE_luci-theme-cortex=y
+# mDNS between networks (Settings > Networks): off until somebody picks networks;
+# 5 KB packed. Its start script is ours (configs/feed-patches/packages/120-*)
+CONFIG_PACKAGE_mdns-repeater=y
 CONFIG_PACKAGE_miniupnpd-nftables=y
 CONFIG_PACKAGE_nlbwmon=y
 CONFIG_PACKAGE_px5g-mbedtls=y
