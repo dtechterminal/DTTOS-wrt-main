@@ -236,7 +236,7 @@ static void le16(unsigned int at, u16 v) { flash[at] = v; flash[at + 1] = v >> 8
 static void seal(const struct bosa_rx_chip *c)
 {
 	le16(0, BOSA_RECORD_HEAD);
-	le16(c->rec_crc_at, bosa_rx_crc16(flash, c->rec_crc_over));
+	le16(c->rec_crc_at, g2425g_bosa_crc16(flash, c->rec_crc_over));
 }
 
 /* a plausible record with round numbers */

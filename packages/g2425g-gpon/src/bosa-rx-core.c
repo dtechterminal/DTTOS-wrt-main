@@ -21,6 +21,7 @@
 
 #include "g2425g_rx_only.h"
 #include "bosa-rx.h"
+#include "g2425g_gn25.h"
 
 static char *chip;
 module_param(chip, charp, 0444);
@@ -135,19 +136,6 @@ static bool bosa_rx_dark(const struct bosa_ddm *d)
 	       (d->bias_ua <= BOSA_DARK_BIAS_UA && d->tx_nw <= BOSA_DARK_TX_NW);
 }
 
-static u16 bosa_rx_crc16(const u8 *d, int n)
-{
-	u16 crc = 0xffff;
-	int i;
-
-	while (n--) {
-		crc ^= *d++;
-		for (i = 0; i < 8; i++)
-			crc = crc & 1 ? (crc >> 1) ^ 0xa001 : crc >> 1;
-	}
-	return crc;
-}
-
 static int bosa_rx_flash_read(struct mtd_info *mtd, loff_t at, size_t len, void *buf)
 {
 	size_t got = 0;
@@ -175,7 +163,7 @@ static void bosa_rx_read_record(struct bosa_rx *b)
 		b->record = "unreadable";
 	else if (get_unaligned_le16(b->rec) != BOSA_RECORD_HEAD)
 		b->record = "missing";
-	else if (get_unaligned_le16(b->rec + c->rec_crc_at) != bosa_rx_crc16(b->rec, c->rec_crc_over))
+	else if (get_unaligned_le16(b->rec + c->rec_crc_at) != g2425g_bosa_crc16(b->rec, c->rec_crc_over))
 		b->record = "bad-checksum";
 	else
 		b->record = "valid";
