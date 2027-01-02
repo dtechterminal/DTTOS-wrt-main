@@ -1,0 +1,349 @@
+From 96d6a276be315a3faeffd8120cc0af91940e8b26 Mon Sep 17 00:00:00 2001
+From: Ankur Pandey <ankurpandeyvns@gmail.com>
+Date: Sat, 2 Jan 2027 20:00:00 +0530
+Subject: [PATCH] econet: en7528: EIP-93: compare the tag of IPsec's packets
+
+336 The driver compares the tag of a message itself: the engine does not.
+3361 An error in any piece of a request counts, not only in the last.
+3362 The software behind cmac(aes) is made before it is needed.
+---
+ ...-compare-the-tag-of-authenc-messages.patch | 190 ++++++++++++++++++
+ ...ror-in-any-piece-of-a-request-counts.patch |  80 ++++++++
+ ...e-the-software-behind-cmac-aes-first.patch |  44 ++++
+ 3 files changed, 314 insertions(+)
+ create mode 100644 target/linux/econet/patches-6.18/336-crypto-eip93-compare-the-tag-of-authenc-messages.patch
+ create mode 100644 target/linux/econet/patches-6.18/3361-crypto-eip93-an-error-in-any-piece-of-a-request-counts.patch
+ create mode 100644 target/linux/econet/patches-6.18/3362-crypto-eip93-make-the-software-behind-cmac-aes-first.patch
+
+diff --git a/target/linux/econet/patches-6.18/336-crypto-eip93-compare-the-tag-of-authenc-messages.patch b/target/linux/econet/patches-6.18/336-crypto-eip93-compare-the-tag-of-authenc-messages.patch
+new file mode 100644
+index 0000000..7c99ceb
+--- /dev/null
++++ b/target/linux/econet/patches-6.18/336-crypto-eip93-compare-the-tag-of-authenc-messages.patch
+@@ -0,0 +1,190 @@
++From: Ankur Pandey <ankurpandeyvns@gmail.com>
++Subject: [PATCH] crypto: eip93 - compare the tag of authenc messages
++
++In the mode this driver uses, the engine makes the digest of a message but
++does not compare it with the tag that came with the message. The driver has
++to, and did not: it relied on an error status that this mode never gives. So
++authenc() did not refuse a message that was not authentic. This is a repair
++of correctness and security.
++
++Let the engine keep its digest in the state record (SAVE_HASH) and compare it
++with the tag in constant time, as crypto4xx does for a related engine. The
++place is cleared before; when nothing came there, the message is refused.
++
++Also refuse a message that is shorter than its tag, and tags that are no whole
++words: the engine cannot make those.
++
++Signed-off-by: Ankur Pandey <ankurpandeyvns@gmail.com>
++---
++diff --git a/drivers/crypto/inside-secure/eip93/eip93-aead.c b/drivers/crypto/inside-secure/eip93/eip93-aead.c
++--- a/drivers/crypto/inside-secure/eip93/eip93-aead.c
+++++ b/drivers/crypto/inside-secure/eip93/eip93-aead.c
++@@ -14,8 +14,10 @@
++ #include <crypto/internal/aead.h>
++ #include <crypto/md5.h>
++ #include <crypto/null.h>
+++#include <crypto/scatterwalk.h>
++ #include <crypto/sha1.h>
++ #include <crypto/sha2.h>
+++#include <crypto/utils.h>
++ 
++ #include <crypto/internal/des.h>
++ 
++@@ -27,6 +29,35 @@
++ #include "eip93-common.h"
++ #include "eip93-regs.h"
++ 
+++/*
+++ * Is the tag of a message right? In the mode used here the engine makes the
+++ * digest but does not compare it with the tag: that is for the driver to do.
+++ * The engine leaves its digest in the state record (SAVE_HASH), and it is
+++ * compared here, in constant time.
+++ *
+++ * The place of the digest was cleared before the engine began. When nothing
+++ * came there, the message is refused.
+++ */
+++static int eip93_aead_check_tag(struct eip93_cipher_reqctx *rctx)
+++{
+++	unsigned int i, words = rctx->authsize / sizeof(u32);
+++	u32 any = 0;
+++	int err = 0;
+++
+++	for (i = 0; i < words; i++) {
+++		any |= rctx->digest[i];
+++		if (!IS_HASH_MD5(rctx->flags))
+++			rctx->digest[i] = (u32 __force)cpu_to_be32(rctx->digest[i]);
+++	}
+++	if (!any || crypto_memneq(rctx->digest, rctx->tag, rctx->authsize))
+++		err = -EBADMSG;
+++
+++	/* nobody else needs the digest */
+++	memzero_explicit(rctx->digest, sizeof(rctx->digest));
+++
+++	return err;
+++}
+++
++ void eip93_aead_handle_result(struct crypto_async_request *async, int err)
++ {
++ 	struct eip93_crypto_ctx *ctx = crypto_tfm_ctx(async->tfm);
++@@ -37,6 +68,9 @@ void eip93_aead_handle_result(struct crypto_async_request *async, int err)
++ 	eip93_unmap_dma(eip93, rctx, req->src, req->dst);
++ 	eip93_handle_result(eip93, rctx, req->iv);
++ 
+++	if (!err && IS_DECRYPT(rctx->flags))
+++		err = eip93_aead_check_tag(rctx);
+++
++ 	aead_request_complete(req, err);
++ }
++ 
++@@ -153,9 +187,13 @@ static int eip93_aead_setkey(struct crypto_aead *ctfm, const u8 *key,
++ 				sa_record->sa_i_digest, sa_record->sa_o_digest,
++ 				false);
++ 
++-	/* inbound: decrypt and verify, do not copy the digest out */
+++	/*
+++	 * inbound: decrypt, and leave the digest in the state record for
+++	 * eip93_aead_check_tag(), not behind the message
+++	 */
++ 	*ctx->sa_record_in = *sa_record;
++-	ctx->sa_record_in->sa_cmd0_word |= EIP93_SA_CMD_DIRECTION_IN;
+++	ctx->sa_record_in->sa_cmd0_word |= EIP93_SA_CMD_DIRECTION_IN |
+++					   EIP93_SA_CMD_SAVE_HASH;
++ 	ctx->sa_record_in->sa_cmd1_word &= ~(EIP93_SA_CMD_COPY_PAD |
++ 					     EIP93_SA_CMD_COPY_DIGEST);
++ 
++@@ -172,6 +210,10 @@ static int eip93_aead_setauthsize(struct crypto_aead *ctfm,
++ 
++ 	int i;
++ 
+++	/* the engine counts in words, and takes 0 for 12 bytes */
+++	if (!authsize || !IS_ALIGNED(authsize, sizeof(u32)))
+++		return -EINVAL;
+++
++ 	ctx->authsize = authsize;
++ 	for (i = 0; i < 2; i++) {
++ 		ctx->sa_record[i].sa_cmd0_word &= ~EIP93_SA_CMD_DIGEST_LENGTH;
++@@ -226,8 +268,13 @@ static int eip93_aead_crypt(struct aead_request *req)
++ 	rctx->ivsize = crypto_aead_ivsize(aead);
++ 	rctx->desc_flags = EIP93_DESC_AEAD;
++ 
++-	if (IS_DECRYPT(rctx->flags))
+++	if (IS_DECRYPT(rctx->flags)) {
++ 		rctx->textsize -= rctx->authsize;
+++		/* before the engine can write anything near it */
+++		scatterwalk_map_and_copy(rctx->tag, req->src,
+++					 req->assoclen + rctx->textsize,
+++					 rctx->authsize, 0);
+++	}
++ 
++ 	ret = eip93_aead_send_req(async);
++ 	if (ret != -EINPROGRESS)
++@@ -274,6 +321,9 @@ static int eip93_aead_decrypt(struct aead_request *req)
++ 		return -EINVAL;
++ 	}
++ 
+++	if (req->cryptlen < ctx->authsize)
+++		return -EINVAL;
+++
++ 	return eip93_aead_crypt(req);
++ }
++ 
++diff --git a/drivers/crypto/inside-secure/eip93/eip93-cipher.h b/drivers/crypto/inside-secure/eip93/eip93-cipher.h
++--- a/drivers/crypto/inside-secure/eip93/eip93-cipher.h
+++++ b/drivers/crypto/inside-secure/eip93/eip93-cipher.h
++@@ -8,6 +8,8 @@
++ #ifndef _EIP93_CIPHER_H_
++ #define _EIP93_CIPHER_H_
++ 
+++#include <crypto/sha2.h>
+++
++ #include "eip93-main.h"
++ 
++ struct eip93_crypto_ctx {
++@@ -36,6 +38,9 @@ struct eip93_cipher_reqctx {
++ 	unsigned int			padsize;
++ 	unsigned int			assoclen;
++ 	unsigned int			authsize;
+++	/* AEAD, opening: the tag that came with the message, and the engine's */
+++	u8				tag[SHA256_DIGEST_SIZE];
+++	u32				digest[SHA256_DIGEST_SIZE / sizeof(u32)];
++ 	dma_addr_t			sa_record_base;
++ 	struct sa_state			*sa_state;
++ 	dma_addr_t			sa_state_base;
++diff --git a/drivers/crypto/inside-secure/eip93/eip93-common.c b/drivers/crypto/inside-secure/eip93/eip93-common.c
++--- a/drivers/crypto/inside-secure/eip93/eip93-common.c
+++++ b/drivers/crypto/inside-secure/eip93/eip93-common.c
++@@ -621,8 +621,10 @@ int eip93_send_req(struct crypto_async_request *async,
++ 		}
++ 	}
++ 
+++	/* the engine reads the IV there, and writes the next one and the digest */
++ 	rctx->sa_state_base = dma_map_single(eip93->dev, rctx->sa_state,
++-					     sizeof(*rctx->sa_state), DMA_TO_DEVICE);
+++					     sizeof(*rctx->sa_state),
+++					     DMA_BIDIRECTIONAL);
++ 	err = dma_mapping_error(eip93->dev, rctx->sa_state_base);
++ 	if (err)
++ 		goto free_sa_state_ctr_dma;
++@@ -689,7 +691,7 @@ free_sa_state_ctr:
++ 	if (rctx->sa_state)
++ 		dma_unmap_single(eip93->dev, rctx->sa_state_base,
++ 				 sizeof(*rctx->sa_state),
++-				 DMA_TO_DEVICE);
+++				 DMA_BIDIRECTIONAL);
++ free_sa_state:
++ 	kfree(rctx->sa_state);
++ 
++@@ -768,7 +770,12 @@ void eip93_handle_result(struct eip93_device *eip93, struct eip93_cipher_reqctx
++ 	if (rctx->sa_state)
++ 		dma_unmap_single(eip93->dev, rctx->sa_state_base,
++ 				 sizeof(*rctx->sa_state),
++-				 DMA_FROM_DEVICE);
+++				 DMA_BIDIRECTIONAL);
+++
+++	/* see eip93_aead_check_tag() */
+++	if (rctx->authsize && rctx->sa_state)
+++		memcpy(rctx->digest, rctx->sa_state->state_i_digest,
+++		       sizeof(rctx->digest));
++ 
++ 	/*
++ 	 * Output IV. The engine increments only the low 32 bits of a CTR
+diff --git a/target/linux/econet/patches-6.18/3361-crypto-eip93-an-error-in-any-piece-of-a-request-counts.patch b/target/linux/econet/patches-6.18/3361-crypto-eip93-an-error-in-any-piece-of-a-request-counts.patch
+new file mode 100644
+index 0000000..23cfd1b
+--- /dev/null
++++ b/target/linux/econet/patches-6.18/3361-crypto-eip93-an-error-in-any-piece-of-a-request-counts.patch
+@@ -0,0 +1,80 @@
++From: Ankur Pandey <ankurpandeyvns@gmail.com>
++Subject: [PATCH] crypto: eip93 - an error in any piece of a request counts
++
++A request can take several descriptors, and only the status of the last one
++was looked at. Collect the errors of all of them.
++
++Signed-off-by: Ankur Pandey <ankurpandeyvns@gmail.com>
++---
++diff --git a/drivers/crypto/inside-secure/eip93/eip93-cipher.h b/drivers/crypto/inside-secure/eip93/eip93-cipher.h
++--- a/drivers/crypto/inside-secure/eip93/eip93-cipher.h
+++++ b/drivers/crypto/inside-secure/eip93/eip93-cipher.h
++@@ -47,6 +47,8 @@ struct eip93_cipher_reqctx {
++ 	struct eip93_descriptor		*cdesc;
++ 	struct scatterlist		*sg_src;
++ 	struct scatterlist		*sg_dst;
+++	/* what the engine said about the pieces so far */
+++	u32				err;
++ 	int				src_nents;
++ 	int				dst_nents;
++ 	struct sa_state			*sa_state_ctr;
++@@ -63,6 +65,8 @@ void eip93_free_bounce(struct eip93_cipher_reqctx *rctx,
++ void eip93_unmap_dma(struct eip93_device *eip93, struct eip93_cipher_reqctx *rctx,
++ 		     struct scatterlist *reqsrc, struct scatterlist *reqdst);
++ 
+++u32 eip93_add_err(struct crypto_async_request *async, u16 desc_flags, u32 err);
+++
++ void eip93_skcipher_handle_result(struct crypto_async_request *async, int err);
++ 
++ int eip93_send_req(struct crypto_async_request *async,
++diff --git a/drivers/crypto/inside-secure/eip93/eip93-common.c b/drivers/crypto/inside-secure/eip93/eip93-common.c
++--- a/drivers/crypto/inside-secure/eip93/eip93-common.c
+++++ b/drivers/crypto/inside-secure/eip93/eip93-common.c
++@@ -568,6 +568,7 @@ int eip93_send_req(struct crypto_async_request *async,
++ 
++ 	rctx->sa_state_ctr = NULL;
++ 	rctx->sa_state = NULL;
+++	rctx->err = 0;
++ 
++ 	if (IS_ECB(flags))
++ 		goto skip_iv;
++@@ -756,6 +757,21 @@ static void eip93_ctr_add(u8 *ctr, u32 n)
++ 	}
++ }
++ 
+++/* Of a cipher or an AEAD. Returns the errors of all pieces of the request so far */
+++u32 eip93_add_err(struct crypto_async_request *async, u16 desc_flags, u32 err)
+++{
+++	struct eip93_cipher_reqctx *rctx;
+++
+++	if (desc_flags & EIP93_DESC_AEAD)
+++		rctx = aead_request_ctx(aead_request_cast(async));
+++	else
+++		rctx = skcipher_request_ctx(skcipher_request_cast(async));
+++
+++	rctx->err |= err;
+++
+++	return rctx->err;
+++}
+++
++ void eip93_handle_result(struct eip93_device *eip93, struct eip93_cipher_reqctx *rctx,
++ 			 u8 *reqiv)
++ {
++diff --git a/drivers/crypto/inside-secure/eip93/eip93-main.c b/drivers/crypto/inside-secure/eip93/eip93-main.c
++--- a/drivers/crypto/inside-secure/eip93/eip93-main.c
+++++ b/drivers/crypto/inside-secure/eip93/eip93-main.c
++@@ -243,6 +243,14 @@ get_more:
++ 		handled++;
++ 		left--;
++ 
+++		/* an error in an earlier piece of a request is its error */
+++		if (desc_flags & (EIP93_DESC_SKCIPHER | EIP93_DESC_AEAD)) {
+++			scoped_guard(spinlock_bh, &eip93->ring->idr_lock)
+++				async = idr_find(&eip93->ring->crypto_async_idr,
+++						 crypto_idr);
+++			err = eip93_add_err(async, desc_flags, err);
+++		}
+++
++ 		if (desc_flags & EIP93_DESC_LAST) {
++ 			last_entry = true;
++ 			break;
+diff --git a/target/linux/econet/patches-6.18/3362-crypto-eip93-make-the-software-behind-cmac-aes-first.patch b/target/linux/econet/patches-6.18/3362-crypto-eip93-make-the-software-behind-cmac-aes-first.patch
+new file mode 100644
+index 0000000..3402431
+--- /dev/null
++++ b/target/linux/econet/patches-6.18/3362-crypto-eip93-make-the-software-behind-cmac-aes-first.patch
+@@ -0,0 +1,44 @@
++From: Ankur Pandey <ankurpandeyvns@gmail.com>
++Subject: [PATCH] crypto: eip93 - make the software behind cmac(aes) first
++
++The crypto API looks for the fallback of a hash with CRYPTO_ALG_REQ_VIRT in
++type and mask. crypto_check_attr_type() in the cmac template refuses that with
++-EINVAL, so the lookup works only when cmac(aes) was made before, for somebody
++else. Otherwise loading the driver said "failed to allocate transform for
++cmac-aes-eip93: -22". Ask for it once before the hash is registered.
++
++Signed-off-by: Ankur Pandey <ankurpandeyvns@gmail.com>
++---
++diff --git a/drivers/crypto/inside-secure/eip93/eip93-main.c b/drivers/crypto/inside-secure/eip93/eip93-main.c
++--- a/drivers/crypto/inside-secure/eip93/eip93-main.c
+++++ b/drivers/crypto/inside-secure/eip93/eip93-main.c
++@@ -132,6 +132,19 @@ static void eip93_unregister_algs(u32 supported_algo_flags, unsigned int i)
++ 	}
++ }
++ 
+++/*
+++ * The crypto API looks for the software behind a hash with CRYPTO_ALG_REQ_VIRT,
+++ * and a template refuses to make one with that flag (-EINVAL). So the software
+++ * is found only when it is there already: when somebody asked for it before.
+++ */
+++static void eip93_make_fallback(const char *name)
+++{
+++	struct crypto_shash *soft = crypto_alloc_shash(name, 0, 0);
+++
+++	if (!IS_ERR(soft))
+++		crypto_free_shash(soft);
+++}
+++
++ static int eip93_register_algs(struct eip93_device *eip93, u32 supported_algo_flags)
++ {
++ 	unsigned int i;
++@@ -172,6 +185,9 @@ static int eip93_register_algs(struct eip93_device *eip93, u32 supported_algo_fl
++ 			ret = crypto_register_aead(&eip93_algs[i]->alg.aead);
++ 			break;
++ 		case EIP93_ALG_TYPE_HASH:
+++			if (eip93_algs[i]->alg.ahash.halg.base.cra_flags &
+++			    CRYPTO_ALG_NEED_FALLBACK)
+++				eip93_make_fallback(eip93_algs[i]->alg.ahash.halg.base.cra_name);
++ 			ret = crypto_register_ahash(&eip93_algs[i]->alg.ahash);
++ 			break;
++ 		}

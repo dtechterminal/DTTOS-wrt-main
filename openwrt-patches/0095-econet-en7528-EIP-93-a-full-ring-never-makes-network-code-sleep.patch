@@ -1,0 +1,116 @@
+From: Ankur Pandey <ankurpandeyvns@gmail.com>
+Date: Sat, 2 Jan 2027 16:30:00 +0530
+Subject: [PATCH] econet: en7528: EIP-93: a full ring never makes network code
+ sleep
+
+338 A request that may not sleep is refused when the engine's ring is full.
+---
+ create mode 100644 target/linux/econet/patches-6.18/338-crypto-eip93-do-not-sleep-for-a-full-ring.patch
+
+diff --git a/target/linux/econet/patches-6.18/338-crypto-eip93-do-not-sleep-for-a-full-ring.patch b/target/linux/econet/patches-6.18/338-crypto-eip93-do-not-sleep-for-a-full-ring.patch
+new file mode 100644
+--- /dev/null
++++ b/target/linux/econet/patches-6.18/338-crypto-eip93-do-not-sleep-for-a-full-ring.patch
+@@ -0,0 +1,99 @@
++From: Ankur Pandey <ankurpandeyvns@gmail.com>
++Subject: [PATCH] crypto: eip93 - do not sleep for a full ring when not allowed
++
++A cipher request waited with usleep_range() for room in the ring, also when
++it came without CRYPTO_TFM_REQ_MAY_SLEEP. IPsec sends its requests so, from
++softirq context. Give such a request all its descriptors at once, or refuse
++it with -ENOSPC before anything of it is queued: the packet is lost, as in
++any full queue. The hash code still waits: with AES-CBC and SHA-256 IPsec
++takes this driver's authenc() and no hash of it.
++
++Signed-off-by: Ankur Pandey <ankurpandeyvns@gmail.com>
++---
++--- a/drivers/crypto/inside-secure/eip93/eip93-common.c
+++++ b/drivers/crypto/inside-secure/eip93/eip93-common.c
++@@ -441,14 +441,26 @@
++ 	sa_record->sa_seqmum_mask[1] = 0x0;
++ }
++ 
+++/* Places left in the ring; the write lock is held */
+++static unsigned int eip93_ring_room(struct eip93_desc_ring *ring)
+++{
+++	int used = (ring->write - READ_ONCE(ring->read)) / (int)ring->offset;
+++
+++	return EIP93_RING_NUM - 1 - (used < 0 ? used + EIP93_RING_NUM : used);
+++}
+++
++ /*
++  * Poor mans Scatter/gather function:
++  * Create a Descriptor for every segment to avoid copying buffers.
++  * For performance better to wait for hardware to perform multiple DMA
+++ *
+++ * A request that may not sleep (IPsec) cannot wait for a full ring: it gets
+++ * all its places at once, or -ENOSPC before anything is queued.
++  */
++ static int eip93_scatter_combine(struct eip93_device *eip93,
++ 				 struct eip93_cipher_reqctx *rctx,
++-				 u32 datalen, u32 split, int offsetin)
+++				 u32 datalen, u32 split, int offsetin,
+++				 bool may_sleep)
++ {
++ 	struct eip93_descriptor *cdesc = rctx->cdesc;
++ 	struct scatterlist *sgsrc = rctx->sg_src;
++@@ -461,9 +473,21 @@
++ 	u32 src_addr, dst_addr, len, n;
++ 	bool nextin = !remainin;
++ 	bool nextout = !remainout;
+++	unsigned long irqflags = 0;
++ 	int offsetout = 0;
++ 	int err;
++ 
+++	if (!may_sleep) {
+++		/* a descriptor ends with a segment, at the split or when it is full */
+++		n = rctx->src_nents + rctx->dst_nents + 2 + datalen / EIP93_MAX_LEN;
+++		spin_lock_irqsave(&eip93->ring->write_lock, irqflags);
+++		if (min(eip93_ring_room(&eip93->ring->cdr),
+++			eip93_ring_room(&eip93->ring->rdr)) < n) {
+++			spin_unlock_irqrestore(&eip93->ring->write_lock, irqflags);
+++			return -ENOSPC;
+++		}
+++	}
+++
++ 	if (IS_ECB(rctx->flags))
++ 		rctx->sa_state_base = eip93->spare_dma;
++ 
++@@ -527,6 +551,12 @@
++ 			cdesc->user_id |= FIELD_PREP(EIP93_PE_USER_ID_DESC_FLAGS,
++ 						     EIP93_DESC_LAST);
++ 
+++		if (!may_sleep) {
+++			eip93_put_descriptor(eip93, cdesc);
+++			writel(1, eip93->base + EIP93_REG_PE_CD_COUNT);
+++			continue;
+++		}
+++
++ 		/*
++ 		 * Loop - Delay - No need to rollback
++ 		 * Maybe refine by slowing down at EIP93_RING_BUSY
++@@ -543,6 +573,9 @@
++ 		writel(1, eip93->base + EIP93_REG_PE_CD_COUNT);
++ 	} while (n);
++ 
+++	if (!may_sleep)
+++		spin_unlock_irqrestore(&eip93->ring->write_lock, irqflags);
+++
++ 	return -EINPROGRESS;
++ }
++ 
++@@ -669,7 +702,10 @@
++ 		}
++ 	}
++ 
++-	return eip93_scatter_combine(eip93, rctx, datalen, split, offsetin);
+++	err = eip93_scatter_combine(eip93, rctx, datalen, split, offsetin,
+++				    gfpflags_allow_blocking(gfp));
+++	if (err == -EINPROGRESS)
+++		return err;
++ 
++ free_src_dma:
++ 	if (src != dst)
+-- 
+2.52.0
+

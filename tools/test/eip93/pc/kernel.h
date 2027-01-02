@@ -53,6 +53,10 @@ typedef u32 dma_addr_t;
 #define SZ_16K				0x4000
 #define cpu_to_be64(x)			htobe64(x)
 #define cond_resched()			do { } while (0)
+#define clamp(v, a, b)			max(a, min(v, b))
+#define cpu_relax()			do { } while (0)
+#define smp_load_acquire(p)		READ_ONCE(*(p))
+#define smp_store_release(p, v)		(*(p) = (v))
 #define min3(a, b, c)			min(min(a, b), c)
 #define min_t(t, a, b)			min((t)(a), (t)(b))
 #define max_t(t, a, b)			max((t)(a), (t)(b))
@@ -96,12 +100,17 @@ void unlock(spinlock_t *l);
 static inline spinlock_t *guard_enter(spinlock_t *l) { lock(l); return l; }
 static inline void guard_exit(spinlock_t **l) { unlock(*l); }
 #define spin_lock_init(l)		((l)->held = 0)
+#define spin_lock_bh(l)			lock(l)
+#define spin_unlock_bh(l)		unlock(l)
+#define spin_lock_irqsave(l, f)		((f) = 1, lock(l))
+#define spin_unlock_irqrestore(l, f)	((void)(f), unlock(l))
 #define scoped_guard(kind, l) \
 	for (spinlock_t *g_ __attribute__((cleanup(guard_exit))) = guard_enter(l), *once_ = g_; once_; once_ = NULL)
 void usleep_range(unsigned long lo, unsigned long hi);
 
 /* memory */
 #define GFP_KERNEL			1U
+#define gfpflags_allow_blocking(f)	((f) == GFP_KERNEL)
 #define GFP_ATOMIC			2U
 #define GFP_DMA				4U
 #define __GFP_NOWARN			8U
@@ -125,6 +134,7 @@ struct device { int unused; };
 enum dma_data_direction { DMA_BIDIRECTIONAL, DMA_TO_DEVICE, DMA_FROM_DEVICE };
 dma_addr_t dma_map_single(struct device *dev, void *p, size_t len, enum dma_data_direction dir);
 void dma_unmap_single(struct device *dev, dma_addr_t a, size_t len, enum dma_data_direction dir);
+void dma_sync_single_for_device(struct device *dev, dma_addr_t a, size_t len, enum dma_data_direction dir);
 int dma_mapping_error(struct device *dev, dma_addr_t a);
 void *dmam_alloc_coherent(struct device *dev, size_t size, dma_addr_t *a, gfp_t gfp);
 #define dev_is_dma_coherent(d)		false
@@ -143,6 +153,8 @@ size_t sg_zero_buffer(struct scatterlist *sg, unsigned int n, size_t len, size_t
 #define memcpy_to_sglist(s, k, b, l)	sg_pcopy(s, (void *)(b), l, k, true)
 #define sg_virt(s)			((s)->addr)
 dma_addr_t sg_phys(struct scatterlist *sg);
+#define sg_page(s)			((s)->addr)
+#define PageHighMem(p)			((void)(p), false)
 #define sg_dma_address(s)		((s)->dma_address)
 #define sg_dma_len(s)			((s)->length)
 #define for_each_sg(l, s, n, i)		for (i = 0, s = (l); i < (n); i++, s = sg_next(s))
@@ -209,6 +221,7 @@ void *devm_platform_ioremap_resource(struct platform_device *pdev, int n);
 #define CRYPTO_ALG_ALLOCATES_MEMORY	0x10000
 #define CRYPTO_TFM_REQ_MAY_SLEEP	0x200
 #define CRYPTO_TFM_REQ_MAY_BACKLOG	0x400
+#define CRYPTO_TFM_REQ_DMA_QUIET	0x1000
 #define AES_BLOCK_SIZE			16
 #define AES_KEYSIZE_128			16
 #define AES_KEYSIZE_192			24
@@ -272,7 +285,7 @@ struct crypto_alg {
 	void (*exit)(void *tfm);
 	bool hash;
 };
-struct crypto_tfm { unsigned int reqsize, authsize, statesize; struct crypto_tfm *fb; struct crypto_alg *__crt_alg; u8 ctx[] __aligned(16); };
+struct crypto_tfm { unsigned int reqsize, authsize, statesize; int maps; struct crypto_tfm *fb; struct crypto_alg *__crt_alg; u8 ctx[] __aligned(16); };
 struct crypto_ahash { struct crypto_tfm base; };
 struct crypto_skcipher { struct crypto_tfm base; };
 struct crypto_aead { struct crypto_tfm base; };
@@ -436,6 +449,11 @@ struct gf128mul_4k *gf128mul_init_4k_lle(const be128 *h);
 void gf128mul_4k_lle(be128 *a, const struct gf128mul_4k *key);
 #define gf128mul_free_4k(t)		kfree(t)
 static inline void crypto_xor(u8 *d, const u8 *s, unsigned int n) { while (n--) *d++ ^= *s++; }
+#define scatterwalk_map_and_copy(buf, sg, at, n, out)	sg_pcopy(sg, buf, n, at, out)
+struct crypto_shash;
+/* the software behind a hash: only there when it was asked for like this */
+struct crypto_shash *crypto_alloc_shash(const char *name, u32 type, u32 mask);
+#define crypto_free_shash(t)		((void)(t))
 #define crypto_memneq(a, b, n)		(memcmp(a, b, n) != 0)
 static inline void put_unaligned_be32(u32 v, void *p) { v = htobe32(v); memcpy(p, &v, 4); }
 #define verify_skcipher_des_key(t, k)	0

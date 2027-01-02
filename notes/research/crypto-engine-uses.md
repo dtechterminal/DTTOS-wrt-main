@@ -1,7 +1,7 @@
 # Where the EIP-93 crypto engine could help (2027-01-02)
 
-A choice for the owner. Nothing here is in a release. Two new modes, AES-CMAC and AES-GCM, are written as a draft
-(openwrt-patches/0093 and 0094) and were measured on a DASAN H660GM-A (**[M]**). The other speeds are from `hw-accel.md` §7.3, `perf-round4.md` and
+A choice for the owner. Nothing here is in a release. Two new modes, AES-CMAC and AES-GCM, were written
+(AES-CMAC is openwrt-patches/0093; AES-GCM stayed a draft, pull request 78) and were measured on a DASAN H660GM-A (**[M]**). The other speeds are from `hw-accel.md` §7.3, `perf-round4.md` and
 `vpn-bench.md`, measured on a Nokia G-2425G with AES-128. **[V]** measured, **[I]** worked out from the
 source or from those numbers, not measured.
 
@@ -36,7 +36,7 @@ Read from the engine's option registers and its register description (EIP-93 3.0
 | Whole packets of IPsec ESP, TLS 1.0/1.1, DTLS, SRTP: header, padding, number and tag | yes, old versions | no. The stock firmware uses ESP. For Linux, patches for ESP on another chip with this engine were posted in May 2026: 17 % faster than with the engine as a plain cipher. Their author withdrew them, because that chip has a faster unit. Something for later, if the VPN is built |
 | Pseudo-random numbers | yes, but it needs a seed from elsewhere | no. Not a source of randomness |
 | CBC-MAC, XCBC, AES-CMAC | **no**, the option bits are 0 | built from AES-CBC: 0093 |
-| AES-GCM, GMAC | **no** GHASH | AES half in the engine: 0094 |
+| AES-GCM, GMAC | **no** GHASH | AES half in the engine: the draft |
 | ChaCha20, Poly1305, SHA-384/512, SHA-3 | **no** | |
 | RSA, curves, post-quantum | **no** | |
 
@@ -51,7 +51,7 @@ Each figure is from one run of 0.7 s, and the router was not quite idle: single 
 | Mode | CPU alone [M] | The kernel's way with the engine [M] | Own version [M] | Verdict |
 |---|---|---|---|---|
 | **AES-CMAC**, 64 KiB and more | 12 MB/s | none | **51-54 MB/s** (0093) | **take it**, 4x |
-| **AES-GCM**, 64 KiB and more | 5-6 MB/s | 10-12 MB/s | 14 MB/s (0094) | little: GHASH stays on the CPU, 18 MB/s alone |
+| **AES-GCM**, 64 KiB and more | 5-6 MB/s | 10-12 MB/s | 14 MB/s (the draft) | little: GHASH stays on the CPU, 18 MB/s alone |
 | AES-GCM for IPsec (rfc4106), 1,424 B | 6-7 MB/s | 11-13 MB/s (plain GCM) | 11-13 MB/s | no gain. AES-CBC + SHA-256 is far better |
 | AES-CBC with HMAC-SHA-256, 1,424 B | 5-6 MB/s | 44-45 MB/s, one pass | not needed | best for IPsec: ~350 Mbit/s |
 | AES-XTS, 4 KiB | 11-14 MB/s | 49-60 MB/s | not worth it, 10-20 % more at best [I] | the kernel's way, once CONFIG_CRYPTO_XTS is on |
@@ -63,7 +63,7 @@ Each figure is from one run of 0.7 s, and the router was not quite idle: single 
 | Use | Cipher, size of a job | Can the engine do it | What the user gets | Cost | Worth it |
 |---|---|---|---|---|---|
 | **Signed network share (SMB3)** | AES-CMAC, up to megabytes | all of it, with 0093 | Windows 11 (24H2 and later) asks for signing by default. Today the CPU signs every byte. Over WiFi a file went to the router at 18.9 MB/s in place of 10.2, with half the CPU time [M] | ~6 KB of driver and up to ~6 KB of ksmbd, unpacked. No setting | **yes, first** |
-| **Encrypted network share (SMB3)** | AES-GCM, up to 4 MiB | the AES half, with 0094 | 0092 already gives ~14 MB/s against 7.8 without the engine [M]. 0094 on top: 15.2 against 12.6 in one run, the same CPU time [M] | in the ~6 KB above | **done with 0092**, 0094 is not needed |
+| **Encrypted network share (SMB3)** | AES-GCM, up to 4 MiB | the AES half, with the draft | 0092 already gives ~14 MB/s against 7.8 without the engine [M]. The draft on top: 15.2 against 12.6 in one run, the same CPU time [M] | in the ~6 KB above | **done with 0092**, the draft is not needed |
 | **IKEv2/IPsec VPN** | AES-CBC + SHA-256, ~1,400 B, many at once | all of it | VPN without an app: iPhone, Android, Windows and Mac have it built in. About line rate of a 100 Mbit/s port, with less CPU than WireGuard [I] | kernel with XFRM (every router's firmware), strongSwan ~0.4 MB packed, some MB of memory while on | **yes, second** |
 | **Encrypted USB drive** (dm-crypt) | AES, 4 KB sectors, many at once | CBC all of it. XTS, the usual one: the AES part, the rest is light CPU work [I] | a lost or stolen drive can't be read. ~40-60 MB/s of AES instead of ~13, so a 100 Mbit/s port (12 MB/s) is full with CPU to spare [I] | kmod-dm, kmod-crypto-xts and cryptsetup. ~0.6 MB packed with its libraries, more if lvm2 comes along | **yes, third** |
 | OpenVPN | program: AES-GCM or ChaCha20, ~1,400 B | not from a program. In the kernel (DCO) only the AES half | little. WireGuard is there and faster | ~0.4 MB and more | no |
@@ -82,7 +82,7 @@ the same engine at 0x1fb70000, but no device tree node, and nobody has tried it.
 
 1. **The signed network share: take 0093.** The code is written, costs about 12 KB and needs no setting. A signed share is
    nearly twice as fast with half the CPU time. It helps everyone with a Windows 11 PC and a USB drive on the router.
-   **Leave 0094 (AES-GCM) out:** it is a lot of security code for little gain. Encrypted shares have what matters from 0092.
+   **Leave the AES-GCM draft out:** it is a lot of security code for little gain. Encrypted shares have what matters from 0092.
 2. **IKEv2 VPN.** The engine does the whole job, at a size where it is 5-6x faster. People notice it: no
    app. It is the most work: kernel, package, UI, tests with phones. WireGuard stays the first choice for
    people who can install an app.
@@ -102,9 +102,9 @@ only over IPv6, as with WireGuard.
 
 ## Plan for the IKEv2 VPN
 
-1. **Driver first.** With a full ring (512 jobs) it sleeps, also for the network code, which must not. Refuse
-   or queue instead (upstream wants the crypto_engine queue). Also limit the wait for the engine at the
-   start, and report errors of every descriptor. Tests: `tools/test/eip93`. 0091 and 0092 have to be in.
+1. **Driver first.** Done in 0094 to 0096 (`hw-accel.md` 7.2e): it compares the tag of every packet, never
+   sleeps for the network code, reports the errors of every descriptor, and copies no packets. Still open: a
+   limit for the wait for the engine at the start. Tests: `tools/test/eip93`.
 2. **Measure before building more.** One test image with XFRM and ESP, and `tools/bench/vpn` with fixed keys, no
    strongSwan. **Go on only if** a tunnel reaches ~80 Mbit/s on a 100 Mbit/s port with less CPU than
    WireGuard's 275 cpu%/100 Mbit/s, and plain routing and hardware NAT are as fast as before. Otherwise stop

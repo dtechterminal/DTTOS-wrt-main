@@ -376,9 +376,8 @@ exactly the tested source.
 
 Not fixed, pre-existing upstream:
 
-- When the descriptor ring (512) is full, `eip93_send_req()` calls `usleep_range()`, even for atomic
-  (IPsec) requests. That would need proper backlog support. Busy-waiting is not an option, because ring
-  slots are only freed by the done tasklet.
+- When the descriptor ring (512) was full, `eip93_send_req()` called `usleep_range()`, even for atomic
+  (IPsec) requests. Repaired in 7.2e.
 - AEAD needs a constant assoclen per tfm (`setassoc`).
 - The standalone hashes (md5/sha*-eip93, hmac) are slower than the CPU at every size. One-shot sha1:
   0.3 vs 4.1 MB/s at 16 B, 12.7 vs 19.2 MB/s at 8 KB. They register at priority 300, the same as the
@@ -411,8 +410,7 @@ as a program, with a made-up engine that only may touch what the driver mapped f
 algorithms with OpenSSL. Without 0091 it says "the engine writes 16 bytes at address 0x0, which nobody gave
 it". It can't know what the chip does on its own (7.2, 1 and 4): that stays with `tm` on a router.
 
-Still open, and to be repaired before anything uses IPsec: with a full ring (512) the driver sleeps, also
-for callers that must not. Upstream wants the crypto_engine queue for that (Herbert Xu, 2026-01-30).
+With a full ring (512) the driver slept, also for callers that must not. 0095 repairs that (7.2e).
 
 ### 7.2c Large requests and three small faults (2027-01-02, openwrt-patches/0092)
 
@@ -481,6 +479,55 @@ A second run had the driver with AES-CMAC alone (the first one had a draft of ou
 - Random data against the CPU passed. Large requests: 46 of 46 right. No warning in the kernel log.
 - An encrypted share is slow from the router to the PC. 0093 does not touch that: the CPU time for 1 MB was the same
   before it (202 ms). That speed was not measured before, and why it is slower than the other way is not known.
+
+### 7.2e The tag of IPsec's packets, a full ring, and no copies (2027-01-02, openwrt-patches/0094 to 0096)
+
+**0094 is a repair of correctness and security.** IPsec packets carry a tag that shows that they are
+authentic. In the mode this driver uses, the engine makes the digest but does not compare it with the
+tag. The driver has to do that and did not, so `authenc()` with this engine did not refuse a packet that was not
+authentic. Our images have no IPsec VPN, and the network share does not use `authenc()`. Who added
+IPsec to an image themself should take one with 0094.
+
+- 336: the engine leaves its digest in the state record, and the driver compares it with the tag in constant
+  time. No digest there, a message shorter than its tag, or a tag of a length the engine can't make: refused.
+- 3361: a request can be several pieces for the engine. An error in any of them is now an error of the request.
+  Before, only the last one counted.
+- 3362: loading the driver said "failed to allocate transform for cmac-aes-eip93: -22" unless something
+  had used `cmac(aes)` before.
+- 338 (0095): a request that may not sleep is refused when the ring is full, before any part of it is queued. The
+  packet is lost, as in any full queue. The hash code still waits; IPsec does not use it.
+- 339 (0096): up to eight results for one interrupt and one register write. The engine writes the result of a
+  command to the same place of the result ring, so no lookup is needed.
+- 340 (0096): IPsec's packets are encrypted where they are. IPsec owns the packet and says with
+  `CRYPTO_TFM_REQ_DMA_QUIET` that nobody touches the cache lines at its ends meanwhile. Requests without
+  that promise get one copy instead of two.
+
+Per packet of 1,424 bytes, 32 waiting, counted by the PC test:
+
+| | With 0094 only | With 0096 |
+|---|---|---|
+| Bytes copied | 2,896 | **0** |
+| Pieces of memory taken | 5 | **0** |
+| Memory flushed from the cache | 3,080 bytes | 1,448 bytes |
+| Registers read / written | 3 / 6 | 0.4 / 0.8 |
+| Interrupts | 1 | 0.13 |
+
+**On an H660GM-A [V]**, modules from memory, AES-CBC + SHA-256, a new packet for each that ends. Busy: 100 is one
+CPU of four; it comes from the clock tick and jumps between 16 and 43 for the same work.
+
+| Packets | With 0094 only, Mbit/s / busy | With 0096 |
+|---|---|---|
+| AES-128, 1,424 bytes, seal | 481 / 108 | **492 / 16** |
+| AES-128, 1,424 bytes, open | 473 / 107 | **506 / 43** |
+| AES-256, 1,424 bytes, seal | 360 / 113 | **366 / 37** |
+| AES-128, 272 bytes, seal | 145 / 101 | **356 / 70** |
+
+The engine is at its limit now, and nearly a whole CPU is free for the rest. Before the timing, 2,360 packets of any
+length and place were compared with the CPU's result: all right, with both drivers, and every one of about 4,700
+changed packets was refused. **Not tested yet: a real IPsec connection**, and other routers than the H660GM-A.
+
+`tools/test/eip93/test.sh` checks all of this with the made-up engine. That engine used to compare the tag itself, so
+the test could not see that the driver did not. Now it behaves like the chip.
 
 ### 7.3 Speed (tcrypt, `sec=1`, AES-128, 8 requests in flight, MB/s, encrypt)
 
