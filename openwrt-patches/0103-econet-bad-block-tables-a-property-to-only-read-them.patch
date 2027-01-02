@@ -1,0 +1,104 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ankur Pandey <ankurpandeyvns@gmail.com>
+Date: Sun, 3 Jan 2027 00:00:39 +0530
+Subject: [PATCH] econet: bad block tables: a property to only read them at
+ start
+
+A board that shares its bad block tables with a vendor firmware must be able to
+go back to that firmware. With econet,bmt-no-init-write in the device tree the
+driver neither writes nor erases when it starts, and the flash is not registered
+when its tables cannot be read: the offsets could be wrong.
+
+Without the property nothing changes. Used by the Richerlink RH821GWV-DG; it was
+in that router's own patch. Here it is in the one kernel all EN7528 routers run.
+---
+ .../econet/files/drivers/mtd/nand/en75_bmt.c  | 28 +++++++++++++++++--
+ ...903-snand-give-up-without-usable-bmt.patch | 23 +++++++++++++++
+ 2 files changed, 48 insertions(+), 3 deletions(-)
+ create mode 100644 target/linux/econet/patches-6.18/903-snand-give-up-without-usable-bmt.patch
+
+diff --git a/target/linux/econet/files/drivers/mtd/nand/en75_bmt.c b/target/linux/econet/files/drivers/mtd/nand/en75_bmt.c
+index 14dfe05..1d8e1a0 100644
+--- a/target/linux/econet/files/drivers/mtd/nand/en75_bmt.c
++++ b/target/linux/econet/files/drivers/mtd/nand/en75_bmt.c
+@@ -112,6 +112,13 @@
+  *   entire table, so this must match the firmware that created the BBT. If
+  *   not specified, defaults to 1000.
+  *
++ * - econet,bmt-no-init-write;
++ *   This boolean property keeps the driver from writing and erasing when it
++ *   starts, for boards that share the tables with a vendor firmware we must
++ *   be able to go back to. What differs from flash stays in memory and is
++ *   written when a block has to be remapped. Without usable tables such a
++ *   board gets no flash device at all (spinand_probe()).
++ *
+  * Copyright (C) 2025 Caleb James DeLisle <cjd@cjdns.fr>
+  */
+ 
+@@ -160,6 +167,7 @@ const char *name_factory_badblocks	= "econet,factory-badblocks";
+ const char *name_enable_remap		= "econet,enable-remap";
+ const char *name_assert_reserve_size	= "econet,assert-reserve-size";
+ const char *name_bbt_table_size	= "econet,bbt-table-size";
++const char *name_no_init_write		= "econet,bmt-no-init-write";
+ 
+ /* To promote readability, most functions must have their inputs passed in. */
+ #define bmtd dont_directly_reference_mtk_bmtd
+@@ -1365,9 +1373,23 @@ static int pub_init(struct device_node *np)
+ 	int ret;
+ 
+ 	ret = w_init(&en75_bmt_m, np);
+-	if (!ret)
+-		w_sync_tables(&en75_bmt_m);
+-	return ret;
++	if (ret)
++		return ret;
++
++	/*
++	 * Boards that share the tables with a vendor firmware we must be able
++	 * to go back to: only read them here. What differs from flash stays
++	 * dirty and is written when a block has to be remapped.
++	 */
++	if (of_property_read_bool(np, name_no_init_write)) {
++		if (en75_bmt_m.bmt_dirty)
++			pr_info("%s: %s: not writing the BMT\n",
++				log_pfx, name_no_init_write);
++		return 0;
++	}
++
++	w_sync_tables(&en75_bmt_m);
++	return 0;
+ }
+ 
+ /*
+diff --git a/target/linux/econet/patches-6.18/903-snand-give-up-without-usable-bmt.patch b/target/linux/econet/patches-6.18/903-snand-give-up-without-usable-bmt.patch
+new file mode 100644
+index 0000000..ffec52e
+--- /dev/null
++++ b/target/linux/econet/patches-6.18/903-snand-give-up-without-usable-bmt.patch
+@@ -0,0 +1,23 @@
++Subject: spinand: no flash when the shared bad block tables cannot be read
++
++With econet,bmt-no-init-write the block tables belong to a vendor firmware
++we must be able to go back to. Without them the offsets may be wrong, so do
++not register the flash at all, instead of going on with physical offsets.
++Other boards keep the old behaviour.
++
++--- a/drivers/mtd/nand/spi/core.c
+++++ b/drivers/mtd/nand/spi/core.c
++@@ -1746,7 +1746,12 @@ static int spinand_probe(struct spi_mem
++ 	if (ret)
++ 		return ret;
++ 
++-	mtk_bmt_attach(mtd);
+++	ret = mtk_bmt_attach(mtd);
+++	if (ret && of_property_read_bool(mem->spi->dev.of_node,
+++					 "econet,bmt-no-init-write")) {
+++		dev_err(&mem->spi->dev, "no usable block tables: %d\n", ret);
+++		goto err_spinand_cleanup;
+++	}
++ 	ret = mtd_device_register(mtd, NULL, 0);
++ 	if (ret)
++ 		goto err_spinand_cleanup;
+-- 
+2.56.1
+
