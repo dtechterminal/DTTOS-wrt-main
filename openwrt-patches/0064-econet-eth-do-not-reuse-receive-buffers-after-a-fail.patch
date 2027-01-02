@@ -1,7 +1,7 @@
-From 1f7af19ad816e94aa815505357b6ffcded130551 Mon Sep 17 00:00:00 2001
+From 56fa991f959f344566df95c642eea166e62afea9 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Tue, 29 Dec 2026 20:10:49 +0530
-Subject: [PATCH 64/87] econet-eth: do not reuse receive buffers after a failed
+Subject: [PATCH 64/88] econet-eth: do not reuse receive buffers after a failed
  refill
 
 When the page pool had no memory, the next poll started with ring entries

@@ -1,7 +1,7 @@
-From c1b60f2b0b5bc15cbe2fb90f8b597255b7d6fcc2 Mon Sep 17 00:00:00 2001
+From b1b4a59d6b3dc53c9c54500eafd786be50aa6991 Mon Sep 17 00:00:00 2001
 From: dttos <dttos@localhost>
 Date: Tue, 29 Dec 2026 20:01:20 +0530
-Subject: [PATCH 71/87] econet: free squashfs buffers that are not in use
+Subject: [PATCH 71/88] econet: free squashfs buffers that are not in use
 
 The four xz decompressors and three cached fragments of the root file
 system took 1.9 MiB all the time. They are needed while services start;

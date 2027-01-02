@@ -1,7 +1,7 @@
-From 32e3e2e723c0f503b50bbcf9c8f564f45a7c93f7 Mon Sep 17 00:00:00 2001
+From bfed170f6793ce77f8f31412956b4b6d1bc03d99 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Wed, 30 Dec 2026 02:05:05 +0530
-Subject: [PATCH 78/87] rpcd: compile the ucode plugins when the image is built
+Subject: [PATCH 78/88] rpcd: compile the ucode plugins when the image is built
 
 rpcd now frees a plugin nobody has used for five minutes, and compiles it again
 when it is called. On this router that takes 894 ms for all 22 plugins, and up

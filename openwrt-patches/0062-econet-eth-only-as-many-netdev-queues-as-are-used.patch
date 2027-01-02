@@ -1,7 +1,7 @@
-From 70960ca02f343b5f5a934919fe3f8fc2c13c96a4 Mon Sep 17 00:00:00 2001
+From 6396eba38f92b3bacb36f8d44fe0a659f511eda1 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Tue, 29 Dec 2026 19:27:55 +0530
-Subject: [PATCH 62/87] econet-eth: only as many netdev queues as are used
+Subject: [PATCH 62/88] econet-eth: only as many netdev queues as are used
 
 eth0 had 264 TX queues, and the stack gives 256 of them their own fq_codel
 of 68 KB: 17 MB of idle memory on a router with 256 MB. Traffic behind the

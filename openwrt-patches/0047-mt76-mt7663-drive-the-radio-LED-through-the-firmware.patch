@@ -1,7 +1,7 @@
-From 0d7f9ef462b16a70cfc1eb9597f9f006e5a3cf19 Mon Sep 17 00:00:00 2001
+From 603f36eada64cf25422826a10c1613e7a96fdaba Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Fri, 4 Dec 2026 23:57:11 +0530
-Subject: [PATCH 47/87] mt76: mt7663: drive the radio LED through the firmware
+Subject: [PATCH 47/88] mt76: mt7663: drive the radio LED through the firmware
 
 On MT7663 the LED registers mt7615 programs have no visible effect, so
 the G-2425G's WLAN 5G LED never lit. Add two mt76 patches:

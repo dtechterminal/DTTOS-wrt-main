@@ -1,7 +1,7 @@
-From a7ac500a5f02d9952ac6c3575f6fe5fa7b3ac708 Mon Sep 17 00:00:00 2001
+From 1ef543c00f9497ab0def7b63b649aff6f9873eea Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Tue, 1 Dec 2026 20:04:18 +0530
-Subject: [PATCH 18/87] build: add CONFIG_PKG_NO_MIPS16, a per-image list of
+Subject: [PATCH 18/88] build: add CONFIG_PKG_NO_MIPS16, a per-image list of
  packages built without MIPS16
 
 MIPS16 halves the code size but costs a lot of speed in interpreters and

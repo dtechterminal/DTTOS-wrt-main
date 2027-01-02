@@ -1,7 +1,7 @@
-From f972b4f3ddd9d43fad5c0f9955b0ab4e7a4cd7c7 Mon Sep 17 00:00:00 2001
+From 73f99e17b2148ef5a70aa918567d6f2429217a4c Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Tue, 1 Dec 2026 19:53:59 +0530
-Subject: [PATCH 17/87] econet: route the 1004K perf counter interrupt through
+Subject: [PATCH 17/88] econet: route the 1004K perf counter interrupt through
  the GIC
 
 The EN7528 runs the MIPS GIC in EIC mode and has no

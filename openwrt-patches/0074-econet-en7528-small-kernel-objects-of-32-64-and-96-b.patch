@@ -1,7 +1,7 @@
-From 219ac182dbdfc01322f13148af30c585791f2852 Mon Sep 17 00:00:00 2001
+From 705ac7faeb7d9155e9cc9953ee9c35109ef1aca0 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Tue, 29 Dec 2026 19:17:52 +0530
-Subject: [PATCH 73/87] econet: en7528: small kernel objects of 32, 64 and 96
+Subject: [PATCH 73/88] econet: en7528: small kernel objects of 32, 64 and 96
  bytes
 
 The smallest kmalloc() object was 128 bytes, the safe default for MIPS

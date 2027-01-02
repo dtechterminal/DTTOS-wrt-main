@@ -1,7 +1,7 @@
-From 6996c76281b299e3d9deb547721a5ff3290c3a4e Mon Sep 17 00:00:00 2001
+From bbc9aaeae4f3aee0e8f0963d221e9360fe6e27a8 Mon Sep 17 00:00:00 2001
 From: dttos <dttos@localhost>
 Date: Sun, 27 Dec 2026 01:33:43 +0530
-Subject: [PATCH 59/87] fstools: leave UBI volumes out of anonymous mounts
+Subject: [PATCH 59/88] fstools: leave UBI volumes out of anonymous mounts
 
 DTTOS switches anon_mount on for USB disks. block then also tried to mount
 the UBIFS volumes in the router's flash read-write: on the MT41P those of the

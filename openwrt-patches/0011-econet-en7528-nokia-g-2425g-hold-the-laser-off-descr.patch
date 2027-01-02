@@ -1,7 +1,7 @@
-From b13c11d854637840e3030012a03f5b0d83baaac9 Mon Sep 17 00:00:00 2001
+From b9aa3994f270df05c79a6c81c4a3508e80013b99 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Tue, 1 Dec 2026 14:03:13 +0530
-Subject: [PATCH 11/87] econet: en7528: nokia g-2425g: hold the laser off,
+Subject: [PATCH 11/88] econet: en7528: nokia g-2425g: hold the laser off,
  describe the PON blocks
 
 GPIO21 is the optical transmitter's TX_DISABLE line (stock gpio_mgr

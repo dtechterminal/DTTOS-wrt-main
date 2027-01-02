@@ -1,7 +1,7 @@
-From c1f0234433380a0d35dcc76a16f323bcf1968678 Mon Sep 17 00:00:00 2001
+From 6beb3d9beec048cb84716e555387980e0cc9a03f Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Thu, 31 Dec 2026 11:19:16 +0530
-Subject: [PATCH 84/87] econet: nokia g-2425g: make the data partition writable
+Subject: [PATCH 84/88] econet: nokia g-2425g: make the data partition writable
 
 The stock firmware has a 110 MiB UBI partition for add-on apps, nearly
 always empty. /usr/sbin/g2425g-apps keeps the apps there. The volume stays

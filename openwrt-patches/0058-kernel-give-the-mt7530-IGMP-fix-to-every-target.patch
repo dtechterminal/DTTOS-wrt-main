@@ -1,7 +1,7 @@
-From 51d05e01e2a6560bb853d8518636192240ecaa59 Mon Sep 17 00:00:00 2001
+From 93126aa1681c0e3dcd32d1bd5d880f046bf8df3d Mon Sep 17 00:00:00 2001
 From: dttos <dttos@localhost>
 Date: Sun, 27 Dec 2026 00:42:13 +0530
-Subject: [PATCH 58/87] kernel: give the mt7530 IGMP fix to every target
+Subject: [PATCH 58/88] kernel: give the mt7530 IGMP fix to every target
 
 The switch of the Airoha EN7523 (GX Group MT41P) runs on the same driver
 functions as the one of the EcoNet EN7528, and has the same fault: with

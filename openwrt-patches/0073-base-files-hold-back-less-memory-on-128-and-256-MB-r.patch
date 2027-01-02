@@ -1,7 +1,7 @@
-From 7a23c982aaf9dd1705f3a831bd65da7459120f2e Mon Sep 17 00:00:00 2001
+From a5702daa98d8553691f35cc0ed3d555c0fc3eab2 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Tue, 29 Dec 2026 19:17:52 +0530
-Subject: [PATCH 72/87] base-files: hold back less memory on 128 and 256 MB
+Subject: [PATCH 72/88] base-files: hold back less memory on 128 and 256 MB
  routers
 
 min_free_kbytes was 16 MB for every router with more than 64 MB. The

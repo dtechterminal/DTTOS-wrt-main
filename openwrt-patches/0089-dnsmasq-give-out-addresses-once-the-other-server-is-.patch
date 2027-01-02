@@ -1,7 +1,8 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From dfe78f949c337271ad25478811d068cc9308af5b Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Sat, 2 Jan 2027 02:10:22 +0530
-Subject: [PATCH] dnsmasq: give out addresses once the other server is gone
+Subject: [PATCH 88/88] dnsmasq: give out addresses once the other server is
+ gone
 
 Where another DHCP server answered on an interface, this one stayed silent
 until the next start, a change of the ports of the bridge or the interface
@@ -34,7 +35,7 @@ index 27d3339c..f2df8c64 100644
  PKG_SOURCE:=$(PKG_NAME)-$(PKG_UPSTREAM_VERSION).tar.xz
  PKG_SOURCE_URL:=https://thekelleys.org.uk/dnsmasq/
 diff --git a/package/network/services/dnsmasq/files/dnsmasq.init b/package/network/services/dnsmasq/files/dnsmasq.init
-index 2eb243ea..e4f9cef0 100755
+index 226e40cf..28792af8 100755
 --- a/package/network/services/dnsmasq/files/dnsmasq.init
 +++ b/package/network/services/dnsmasq/files/dnsmasq.init
 @@ -116,6 +116,9 @@ dhcp_calc() {
@@ -156,7 +157,7 @@ index 2eb243ea..e4f9cef0 100755
  dhcp_probe_running() {
  	local start pid
  
-@@ -168,13 +266,34 @@ dhcp_probe_take() {
+@@ -179,13 +277,34 @@ dhcp_probe_take() {
  	# In this order: a run which takes the second away has seen
  	# the first
  	mv -f "$stamp.res.$token" "$stamp.dhcp"
@@ -191,7 +192,7 @@ index 2eb243ea..e4f9cef0 100755
  	# Not taken: the service was stopped, or the device probed again
  	rm -f "$DHCPPROBEDIR/$1.res.$2"
  }
-@@ -183,7 +302,7 @@ dhcp_probe_start() {
+@@ -194,7 +313,7 @@ dhcp_probe_start() {
  	local ifname="$1"
  	local stamp="$DHCPPROBEDIR/$ifname"
  	local now="$(dhcp_probe_now)"
@@ -200,10 +201,10 @@ index 2eb243ea..e4f9cef0 100755
  
  	mkdir -p "$DHCPPROBEDIR"
  
-@@ -197,14 +316,18 @@ dhcp_probe_start() {
- 
+@@ -209,14 +328,18 @@ dhcp_probe_start() {
  	# Not with the lock of the service, which is file descriptor 1000
  	(
+ 		dnsmasq_leave_cgroup
 -		udhcpc -n -q -s /bin/true -t 1 -i "$ifname" && rv=1 || rv=0
 +		dhcp_probe_ask "$ifname" && rv=1 || rv=0
 +		links="$(dhcp_probe_links "$ifname")"
@@ -222,9 +223,9 @@ index 2eb243ea..e4f9cef0 100755
 +		)
 +		[ "$rv" = 0 ] || dhcp_probe_watch "$ifname" "$token" "$links"
  	) </dev/null >/dev/null 2>&1 1000>&- &
+ 	dnsmasq_leave_cgroup "$!"
  
- 	echo "$now $! $token" > "$stamp.probing"
-@@ -233,11 +356,11 @@ dhcp_probe_begin() {
+@@ -246,11 +369,11 @@ dhcp_probe_begin() {
  		ifname="${f##*/}"
  		ifname="${ifname%.dhcp}"
  		case "$(devstatus "$ifname" | jsonfilter -e @.up)" in
@@ -239,5 +240,5 @@ index 2eb243ea..e4f9cef0 100755
  	done
  }
 -- 
-2.56.1
+2.47.3
 

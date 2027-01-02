@@ -1,7 +1,7 @@
-From e1f355e81dfe3b636ebd502e648b03f152b7a2d3 Mon Sep 17 00:00:00 2001
+From 45a8ef865c337b1b3f287bcef0008b549ae4e927 Mon Sep 17 00:00:00 2001
 From: dttos <dttos@localhost>
 Date: Tue, 29 Dec 2026 19:27:45 +0530
-Subject: [PATCH 76/87] kernel: pack modules on MIPS, optional sections files
+Subject: [PATCH 76/88] kernel: pack modules on MIPS, optional sections files
  and compressed kallsyms
 
 Three ways to spend less memory on the kernel and its modules.
@@ -30,7 +30,7 @@ Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
  create mode 100644 target/linux/generic/hack-6.18/213-module-make-the-sections-files-in-sysfs-optional.patch
 
 diff --git a/config/Config-kernel.in b/config/Config-kernel.in
-index 7c531cef..28f26b92 100644
+index f133be13..a28a8862 100644
 --- a/config/Config-kernel.in
 +++ b/config/Config-kernel.in
 @@ -371,6 +371,23 @@ config KERNEL_KALLSYMS
@@ -70,10 +70,10 @@ index 724bcbab..f731bebb 100644
  	$(SCRIPT_DIR)/kconfig.pl 'm+' '+' $(LINUX_DIR)/.config.target /dev/null $(LINUX_DIR)/.config.override > $(LINUX_DIR)/.config.set
  	$(call Kernel/SetNoInitramfs)
 diff --git a/target/linux/generic/config-6.18 b/target/linux/generic/config-6.18
-index 2293a0e8..3a2a6556 100644
+index 6ca2ef3e..b1f3262a 100644
 --- a/target/linux/generic/config-6.18
 +++ b/target/linux/generic/config-6.18
-@@ -4095,6 +4095,7 @@ CONFIG_MODULES=y
+@@ -4094,6 +4094,7 @@ CONFIG_MODULES=y
  # CONFIG_MODULE_SIG is not set
  # CONFIG_MODULE_SRCVERSION_ALL is not set
  CONFIG_MODULE_STRIPPED=y

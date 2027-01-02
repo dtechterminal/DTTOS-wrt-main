@@ -1,7 +1,7 @@
-From 55f07637fbb91aaa13ea59370434c669e5c687a1 Mon Sep 17 00:00:00 2001
+From da8a7ac26f605a95ecfb1671935bba4f3625ea98 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Thu, 31 Dec 2026 23:32:13 +0530
-Subject: [PATCH 86/87] econet: nokia g-2425g: poll the reset button
+Subject: [PATCH 86/88] econet: nokia g-2425g: poll the reset button
 
 The reset button was the only one on an interrupt. No press of it was ever
 seen on a router. The other three buttons are polled every 100 ms already,

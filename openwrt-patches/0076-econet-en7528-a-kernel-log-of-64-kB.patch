@@ -1,7 +1,7 @@
-From 6120d33bb95446c27ada8bea18b514471a96cddb Mon Sep 17 00:00:00 2001
+From cf7d5243a50c43b15a4eb91182f5465eb2227dba Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Tue, 29 Dec 2026 19:17:53 +0530
-Subject: [PATCH 75/87] econet: en7528: a kernel log of 64 kB
+Subject: [PATCH 75/88] econet: en7528: a kernel log of 64 kB
 
 The kernel log took 528 kB: 128 kB of text and 400 kB of records for it.
 A boot of the G-2425G writes 30 kB of text in 485 records, so half of that

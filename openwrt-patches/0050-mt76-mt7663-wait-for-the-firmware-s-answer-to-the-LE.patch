@@ -1,7 +1,7 @@
-From b5d8aeb949cf1b9689f9bb05fc59ecb25bab2e7d Mon Sep 17 00:00:00 2001
+From 06c29febf76da160bb7251a08257c47917777639 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Sun, 6 Dec 2026 23:06:04 +0530
-Subject: [PATCH 50/87] mt76: mt7663: wait for the firmware's answer to the LED
+Subject: [PATCH 50/88] mt76: mt7663: wait for the firmware's answer to the LED
  command
 
 The firmware answers every LED command. Unawaited answers stayed on the

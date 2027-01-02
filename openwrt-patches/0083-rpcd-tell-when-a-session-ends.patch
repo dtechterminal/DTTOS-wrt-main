@@ -1,7 +1,7 @@
-From ebe4d1cf6cb314b96ef431aa5aef917975a8a52a Mon Sep 17 00:00:00 2001
+From 119a876e27b925c4c2b023aca0b23e4ac10d16b8 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Thu, 31 Dec 2026 10:51:58 +0530
-Subject: [PATCH 82/87] rpcd: tell when a session ends
+Subject: [PATCH 82/88] rpcd: tell when a session ends
 
 Whoever keeps something open for a session, such as an event stream of the
 web server, does not hear of a sign-out, and the stream goes on. The object

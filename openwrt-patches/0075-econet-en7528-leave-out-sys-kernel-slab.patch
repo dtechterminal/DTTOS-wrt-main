@@ -1,7 +1,7 @@
-From 03a4bb862fb7bdab6db42de98f251fa027a2b26b Mon Sep 17 00:00:00 2001
+From 163d01de61908f146e53be083869c66dc6926ce5 Mon Sep 17 00:00:00 2001
 From: Ankur Pandey <ankurpandeyvns@gmail.com>
 Date: Tue, 29 Dec 2026 19:17:52 +0530
-Subject: [PATCH 74/87] econet: en7528: leave out /sys/kernel/slab
+Subject: [PATCH 74/88] econet: en7528: leave out /sys/kernel/slab
 
 It is 3165 entries in sysfs, about 290 kB of memory that is never given
 back, and nothing on the router reads it. To look into slab memory, build
