@@ -687,7 +687,7 @@ static void openssl_crypt(const char *mode, const u8 *key, int klen, const u8 *i
 {
 	const char *m = strstr(mode, "cbc(") ? "CBC" : strstr(mode, "ecb(") ? "ECB" : "CTR";
 	EVP_CIPHER_CTX *c = EVP_CIPHER_CTX_new();
-	u8 k[32], riv[16] = { 0 };
+	u8 k[36], riv[16] = { 0 };
 	char name[32];
 	int l;
 

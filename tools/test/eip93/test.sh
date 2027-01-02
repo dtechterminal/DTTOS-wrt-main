@@ -57,7 +57,7 @@ fi
 sed -n 's/^#include <\(.*\)>.*/\1/p' "$W/linux/$D"/*.[ch] | sort -u | while read -r h; do
 	mkdir -p "$W/inc/$(dirname "$h")"; : > "$W/inc/$h"
 done
-"${CC:-cc}" -g -O1 -Wall -Werror -Wno-unused -Wno-address-of-packed-member \
+"${CC:-cc}" -g -O1 -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3 -fstack-protector-strong -Wall -Werror -Wno-unused -Wno-address-of-packed-member \
 	-I"$W/linux/$D" -I"$W/inc" -include "$HERE/pc/kernel.h" \
 	-o "$W/pc" "$HERE/pc/pc.c" "$W/linux/$D"/eip93-*.c -lcrypto
 "$W/pc"
