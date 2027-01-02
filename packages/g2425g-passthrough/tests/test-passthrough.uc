@@ -55,6 +55,11 @@ n = pt.next_state(s, CFG, wan('192.0.2.77', '10'), wan6(P1), 12); s = n.state;
 eq([ s.prefix, s.preferred, s.valid, s.at, s.since, n.flush, n.again ], [ `${P1}/64`, 3600, 7200, 12, 10, [], null ], 'the prefix arrives: nothing is flushed');
 eq(pt.next_state(s, CFG, wan('192.0.2.77', '10'), wan6(P1), 60).flush, [], 'the same again: nothing is flushed');
 
+/* what luci-cortex's cortex/flows.uc (ucode) reads: change it there too */
+eq([ pt.STATE_DIR, pt.lease_file(s), s.x, s.prefix, s.ppp, s.downstream, pt.parse_lease('40000 02:00:5e:00:4e:12 192.0.2.77 gateway *\n')?.mac ],
+	[ '/var/run/g2425g-passthrough', '/var/run/g2425g-passthrough/leases.192.0.2.77', '192.0.2.77', `${P1}/64`, 'pppoept-wan', 'lan1.100', '02:00:5e:00:4e:12' ],
+	'the files that cortex.flows reads');
+
 /* a short drop, the same address back */
 n = pt.next_state(s, CFG, DOWN, null, 100);
 eq([ n.state.up, n.state.lost4, n.state.prefix, n.flush, n.again ], [ true, 100, `${P1}/64`, [ 'all' ], pt.GRACE ], 'dropped: kept for the grace time, flows ended');
