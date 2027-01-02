@@ -320,6 +320,12 @@ void en75_pon_detach(void);
 int en75_pon_xmit(struct sk_buff *skb, const u32 *msg);
 
 /*
+ * econet-eth's count of everything that crosses the fibre port, hardware NAT
+ * included (patch 127), optional.
+ */
+int en75_pon_get_stats64(struct rtnl_link_stats64 *s);
+
+/*
  * econet-eth hardware NAT towards pon0 (patch 113), optional: flows the
  * router sends out through pon0 are bound in the PPE and leave through the
  * WAN QDMA with the GEM port, channel and queue onu_flow_egress() gives,
@@ -432,6 +438,7 @@ struct gpon_onu {
 	typeof(&en75_pon_attach) pon_attach;
 	typeof(&en75_pon_detach) pon_detach;
 	typeof(&en75_pon_xmit) pon_xmit;
+	typeof(&en75_pon_get_stats64) pon_stats;
 	typeof(&g2425g_omci_rx) omci_rx;
 	typeof(&g2425g_omci_set_xmit) omci_set_xmit;
 	bool dp_up;
@@ -1243,13 +1250,36 @@ static int onu_ndev_stop(struct net_device *nd)
 	return 0;
 }
 
+/*
+ * rx and tx from the fibre port's own counters: the hardware NAT forwards
+ * most frames without this driver. They hold the frames of the functions
+ * above too, so they replace what those counted. Drops stay ours.
+ */
+static void onu_ndev_get_stats64(struct net_device *nd, struct rtnl_link_stats64 *s)
+{
+	struct gpon_onu *o = ((struct onu_ndev *)netdev_priv(nd))->o;
+
+	netdev_stats_to_stats64(s, &nd->stats);
+	if (o->pon_stats)
+		o->pon_stats(s);
+}
+
 static const struct net_device_ops onu_ndev_ops = {
 	.ndo_open = onu_ndev_open,
 	.ndo_stop = onu_ndev_stop,
 	.ndo_start_xmit = onu_ndev_xmit,
 	.ndo_set_mac_address = eth_mac_addr,
 	.ndo_validate_addr = eth_validate_addr,
+	.ndo_get_stats64 = onu_ndev_get_stats64,
 };
+
+/* after pon0 is gone */
+static void onu_ndev_put_stats(struct gpon_onu *o)
+{
+	if (o->pon_stats)
+		symbol_put(en75_pon_get_stats64);
+	o->pon_stats = NULL;
+}
 
 static int onu_ndev_create(struct gpon_onu *o)
 {
@@ -1277,8 +1307,10 @@ static int onu_ndev_create(struct gpon_onu *o)
 		dev_put(base);
 	SET_NETDEV_DEV(nd, o->dev);
 	netif_carrier_off(nd);
+	o->pon_stats = symbol_get(en75_pon_get_stats64);
 	ret = register_netdev(nd);
 	if (ret) {
+		onu_ndev_put_stats(o);
 		free_netdev(nd);
 		return ret;
 	}
@@ -2819,6 +2851,7 @@ static void onu_teardown(void *data)
 		WRITE_ONCE(o->ndev, NULL);
 		synchronize_net();	/* no RX poll still holds it */
 		unregister_netdev(nd);
+		onu_ndev_put_stats(o);
 		free_netdev(nd);
 	}
 

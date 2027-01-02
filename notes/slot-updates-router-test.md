@@ -15,7 +15,7 @@ priority. That was fixed afterwards, and `--check-priority` says "granted" there
 | Test | Result |
 |---|---|
 | 3 | Passed. Slot A started at the first try, root filesystem and WiFi calibration from slot A, fibre O5. Not confirmed on purpose and restarted: slot B came back by itself, `kind=broken failed=test`. |
-| 4 | The update part passed: written, started and confirmed from slot A 3.5 minutes after the write began (`commit=0 next_active=0 active=0`, `other=B kind=openwrt`). All settings in `/etc/config` the same line by line, all packages there, fibre O5, 48 MB/s with the processor over 90 % idle. **Open:** the factory reset and the phone port after it. |
+| 4 | The update part passed: written, started and confirmed from slot A 3.5 minutes after the write began (`commit=0 next_active=0 active=0`, `other=B kind=openwrt`). All settings in `/etc/config` the same line by line, all packages there, fibre O5. **Open:** the factory reset and the phone port after it, and hardware NAT from slot A under load: the download of that test (48 MB/s) did not go through this router. |
 | 5 | Passed. Update into slot B, confirmed after 3.5 minutes; the voice software came back by itself. "Start the previous version" to slot A and again to slot B, 2.5 minutes each until confirmed, with settings, packages and phone. Slot A's kernel was the same afterwards. `check` of v2027.1.1, from before this feature: exit 10, over the slot that runs. It was only asked, not installed. |
 | 6 to 8 | Not run yet. |
 
