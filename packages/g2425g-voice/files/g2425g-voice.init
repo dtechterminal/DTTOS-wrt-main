@@ -170,7 +170,8 @@ start_service() {
 
 	if [ ! -x "$ASTERISK_BIN" ] || [ ! -f "$MODULE_DIR/chan_en75xx.so" ]; then
 		log_once no-asterisk "Asterisk or asterisk-chan-en75xx is not installed; not starting"
-		set_state no-asterisk "install asterisk, asterisk-pjsip, asterisk-chan-en75xx (notes/research/fxs.md)"
+		# the web UI shows this text as it is
+		set_state no-asterisk "the voice add-on is not installed"
 		# after a firmware update: the add-on of this release, in the
 		# background (it waits for the internet), once per boot. fd 1000
 		# is procd's lock of this service (procd.sh procd_lock): closed,

@@ -37,6 +37,11 @@ if grep -nE '[^&]&[ \t]*$' "$here/../files/g2425g-voice.init" | grep -v '1000>&-
 	echo "g2425g-voice.init: close fd 1000 (1000>&-) on every background job" >&2
 	exit 1
 fi
+# the web UI shows set_state's text as it is: no file of this repo in it
+if grep -nE 'set_state .*notes/' "$here/../files/g2425g-voice.init" "$here/../files/g2425g-voice.run"; then
+	echo "set_state: the text is for the person at the web UI, not a path in this repo" >&2
+	exit 1
+fi
 # the shell scripts' copy of the paths (files/voice-paths.sh) has the
 # g2425g.voice values; sh -n on every shipped script
 for f in voice-paths.sh g2425g-voice.init g2425g-voice.run calllog.sh voice-addon.sh; do
