@@ -63,7 +63,7 @@ static long one(const char *hw, const char *sw, size_t len, unsigned int off)
 	for (at = 0; at < len; at++)
 		((u8 *)page_address(pages[(at + off) >> PAGE_SHIFT]))[(at + off) & ~PAGE_MASK] = pattern(at);
 	err = crypt(hw, CRYPTO_ALG_INTERNAL, CRYPTO_ALG_INTERNAL, key, iv, len, true);
-	if (err == -ENOENT)	/* not an internal one */
+	if (err == -ENOENT || err == -EINVAL)	/* not an internal one */
 		err = crypt(hw, 0, 0, key, iv, len, true);
 	if (!err)
 		err = crypt(sw, 0, CRYPTO_ALG_ASYNC, key, iv, len, false);
