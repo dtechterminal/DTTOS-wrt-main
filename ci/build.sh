@@ -507,7 +507,7 @@ stage_image() {
 # a kernel module they depend on would build the kernel. Its feed and version
 # are the prepare stage's.
 stage_cortex() {
-	local feed=$OPENWRT_DIR/feeds/cortex names n d src='' libs=''
+	local feed=$OPENWRT_DIR/feeds/cortex names n d src='' libs='' nokmod
 	[ -f "$OPENWRT_DIR/.config" ] || die "run the prepare stage first"
 	names=$("$TOP/ci/cortex.sh" names "$feed" "$OPENWRT_DIR/.config")
 	# the source of each library a compiled package (no PKGARCH all) names
@@ -524,8 +524,13 @@ stage_cortex() {
 	# shellcheck disable=SC2086
 	[ -z "$libs" ] || owmake -j"$JOBS" $libs || owmake -j1 V=s $libs
 	n=$(printf ' package/feeds/cortex/%s/compile' $names)
+	# no kernel is built here, and a kernel module is firmware: a package that has
+	# one next to its programs (cortex-speedtest) is built without it. OpenWrt
+	# wants to see a kernel's .config all the same: an empty one
+	mkdir -p "$OPENWRT_DIR/tmp/no-kernel"; : > "$OPENWRT_DIR/tmp/no-kernel/.config"
+	nokmod="KERNEL_MAKE=: LINUX_DIR=$OPENWRT_DIR/tmp/no-kernel $(sed -n 's/^define KernelPackage\/\([a-z0-9-]*\)$/CONFIG_PACKAGE_kmod-\1=/p' "$feed"/packages/*/Makefile | tr '\n' ' ')"
 	# shellcheck disable=SC2086
-	owmake -j"$JOBS" $n NO_DEPS=1 || owmake -j1 V=s $n NO_DEPS=1
+	owmake -j"$JOBS" $n NO_DEPS=1 $nokmod || owmake -j1 V=s $n NO_DEPS=1 $nokmod
 	mkdir -p "$DIST"
 	"$TOP/ci/cortex.sh" bundle "$feed" "$OPENWRT_DIR" "$DIST"
 }
