@@ -398,6 +398,9 @@ struct gpon_onu {
 	struct phy *phy;
 	const struct onu_optics_ops *opt;	/* the optics chip's module */
 	bool opt_en7571;
+#ifdef G2425G_GN25L98_TX
+	bool opt_gn25l98;
+#endif
 	void *ux;				/* and its chip */
 	struct device *ux_dev;
 	unsigned int txdis_pin;
@@ -2782,6 +2785,11 @@ static int onu_optics_get_ops(struct gpon_onu *o, struct device_node *fe)
 	o->opt_en7571 = of_device_is_compatible(fe, "airoha,en7571");
 	if (o->opt_en7571)
 		o->opt = symbol_get(g2425g_en7571_optics);
+#ifdef G2425G_GN25L98_TX
+	/* the same node; its module is loaded in place of the UX3320's */
+	else if ((o->opt = symbol_get(g2425g_gn25l98_optics)))
+		o->opt_gn25l98 = true;
+#endif
 	else
 		o->opt = symbol_get(g2425g_ux3320_optics);
 	return o->opt ? 0 : -EPROBE_DEFER;
@@ -2791,6 +2799,10 @@ static void onu_optics_put_ops(struct gpon_onu *o)
 {
 	if (o->opt && o->opt_en7571)
 		symbol_put(g2425g_en7571_optics);
+#ifdef G2425G_GN25L98_TX
+	else if (o->opt && o->opt_gn25l98)
+		symbol_put(g2425g_gn25l98_optics);
+#endif
 	else if (o->opt)
 		symbol_put(g2425g_ux3320_optics);
 	o->opt = NULL;

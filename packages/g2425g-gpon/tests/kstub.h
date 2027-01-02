@@ -17,7 +17,7 @@
 #include <sys/types.h>
 
 typedef uint8_t u8; typedef uint16_t u16; typedef uint32_t u32;
-typedef int16_t s16; typedef int32_t s32; typedef unsigned long long u64; typedef long long s64;
+typedef int8_t s8; typedef int16_t s16; typedef int32_t s32; typedef unsigned long long u64; typedef long long s64;
 typedef uintptr_t resource_size_t;
 
 #define BIT(n)			(1U << (n))
@@ -123,6 +123,7 @@ struct device_driver {
 	const struct of_device_id *of_match_table;
 	const struct attribute_group **dev_groups;
 	struct module *owner;
+	bool suppress_bind_attrs;
 };
 struct device {
 	void *drvdata;
@@ -229,6 +230,7 @@ struct i2c_device_id { const char *name; };
 struct i2c_driver {
 	struct device_driver driver;
 	int (*probe)(struct i2c_client *client);
+	void (*remove)(struct i2c_client *client);
 	const struct i2c_device_id *id_table;
 };
 #define I2C_M_RD		1
@@ -237,6 +239,10 @@ struct i2c_driver {
 #define i2c_set_clientdata(c, v) ((c)->dev.drvdata = (v))
 #define i2c_get_clientdata(c)	((c)->dev.drvdata)
 #define to_i2c_client(d)	container_of(d, struct i2c_client, dev)
+#define device_lock(d)		((void)(d))
+#define device_unlock(d)	((void)(d))
+#define put_device(d)		((void)(d))
+struct i2c_client *of_find_i2c_device_by_node(struct device_node *np);
 int i2c_master_send(struct i2c_client *c, const u8 *buf, int len);
 int i2c_transfer(struct i2c_adapter *a, struct i2c_msg *msgs, int n);
 #define module_i2c_driver(d)	struct i2c_driver *d##_get(void) { return &(d); } \

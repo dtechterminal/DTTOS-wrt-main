@@ -101,6 +101,37 @@ pin goes into the PHY, what about two dozen other settings of stock do. Those ar
 left alone, and the status line `differs` names the ones the unit has other than
 stock.
 
+### Transmit: written, in no image
+
+`packages/g2425g-gpon-onu/src/gn25l98-onu.c` is the chip's part for `gpon-onu.ko`.
+It is built only with `G2425G_GN25L98_TX=m`, which nothing of ours sets
+(`ci/ssot.d/hw-fibre.tsv` checks that, and `ci/build.sh` refuses an image with the
+module).
+It stays out until `bosa-rx` has worked on a real unit.
+
+- It sets the chip up as stock does. *Run* with 40 made-up records, 2022 and 2025
+  stock driver: every register of every bank the same. Left alone, unlike stock:
+  the lower page from 0x60 on (readings, flags, two timers, password).
+- Bias and modulation by temperature are stock's constants, the same on every
+  unit. The unit's own record gives the power target (0xa8), its range (0xa5), a
+  6-bit trim (0xb0), the APD table and the measurement scales.
+- The record is checked before the first write: head, checksum, and the ranges of
+  everything that decides over the laser. The ranges are ours. If one is wrong or
+  the record is missing, the laser stays off. Stock goes on with what it has.
+- Everything is written with soft TX disable on and without the startup key, read
+  back, then started and looked at: current or light now means no.
+- Before each release the tables and settings are read again.
+- While released: once a second current, light and temperature against stock's own
+  alarm limits (100 mA, 3.2 mW, 90 degrees). Over one: off until the driver is
+  loaded again, and `gpon-onu` halts. The checks against light outside our time
+  slots are `gpon-onu`'s, the same for every chip.
+
+Not known: whether bit 5 of bank 2 register 0xa2 has to be set for light. The open
+driver sets it to transmit; stock never does, and we follow stock. That driver also
+adds two record fields (75, 77) to the tables; neither Nokia driver we read does.
+Whether the alarm limits are where the chip looks for them is stock's claim. The
+time the laser takes to switch on and off in a burst has never been measured.
+
 ## GN28L95 (Semtech)
 
 The same pages and the same fields; the settings are at other places, the key is

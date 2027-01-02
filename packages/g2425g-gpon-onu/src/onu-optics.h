@@ -43,5 +43,6 @@ struct onu_optics_ops {
 
 extern const struct onu_optics_ops g2425g_ux3320_optics;	/* ux3320-onu.ko */
 extern const struct onu_optics_ops g2425g_en7571_optics;	/* en7571-laser.ko */
+extern const struct onu_optics_ops g2425g_gn25l98_optics;	/* gn25l98-onu.ko, in no image */
 
 #endif /* G2425G_ONU_OPTICS_H */

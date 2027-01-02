@@ -9,6 +9,10 @@ compares what it leaves in the chip with what our driver leaves there
 as data; neither it nor anything of it belongs in the repository.
 
   optics_emu.py gn25l98 bosa_gn25l98.ko test-optics [records]
+  optics_emu.py gn25l98-tx bosa_gn25l98.ko test-gn25l98 [records]
+
+The second compares the GN25L98's transmit part, which is in no image
+(packages/g2425g-gpon-onu/tests/test_gn25l98.c): every register of every bank.
 """
 import os
 import random
@@ -96,12 +100,43 @@ def stock(ko, rec):
     return chip, cpu, log
 
 
+# not compared: the lower page's readings, flags, timers and password, which our
+# transmit part leaves alone, and two state registers of bank 2 (0xc0, 0xd1) that
+# both write and only one of the two made-up chips takes
+TX_SKIP = {(-1, r) for r in range(0x60, 0x80)} | {(2, 0x40), (2, 0x51)}
+
+
+def tx_image(tool, path, chip):
+    p = subprocess.run([tool, '--image', path], capture_output=True, text=True)
+    if p.returncode:
+        return ['our driver refused it (%d)' % p.returncode]
+    pages = [bytes.fromhex(x) for x in p.stdout.split()]
+    diff = []
+    for bank in range(-1, 7):
+        ours = pages[bank + 1]
+        theirs = bytes(chip.lower[:128]) if bank < 0 else bytes(chip.bankbuf(bank))
+        diff += ['bank %d %02x: stock %02x ours %02x' % (bank, r + (bank >= 0) * 128, theirs[r], ours[r])
+                 for r in range(128) if theirs[r] != ours[r] and (bank, r) not in TX_SKIP]
+    return diff
+
+
 def main():
     name, ko, tool = sys.argv[1:4]
+    tx = name.endswith('-tx')
+    name = name.removesuffix('-tx')
     n = int(sys.argv[4]) if len(sys.argv) > 4 else 40
     spec, rnd, bad = CHIPS[name], random.Random(7), 0
     for i in range(n):
         rec = record(name, rnd)
+        if tx:
+            # numbers our transmit part takes: see gn25_make_image()
+            r = bytearray(rec)
+            r[27], r[28], r[53] = rnd.randrange(1, 255), rnd.randrange(16), rnd.randrange(-32, 32) & 0xff
+            struct.pack_into('<H', r, 54, rnd.randrange(0xab, 0x2ad))
+            r[41] |= 1
+            r[42] &= 0x7f
+            struct.pack_into('<H', r, 126, crc16(r[:126]))
+            rec = bytes(r)
         chip, cpu, log = stock(ko, rec)
         if not i:
             print('stock: %d writes, externals not modelled: %s' % (len(chip.writes), sorted(cpu.unknown_stubs)))
@@ -111,6 +146,12 @@ def main():
         with tempfile.NamedTemporaryFile() as f:
             f.write(rec)
             f.flush()
+            if tx:
+                diff = tx_image(tool, f.name, chip)
+                if diff:
+                    bad += 1
+                    print('record %d: %d: %s' % (i, len(diff), '; '.join(diff[:12])))
+                continue
             p = subprocess.run([tool, '--image', name, f.name], capture_output=True, text=True)
         if p.returncode:
             print('record %d: our driver refused it (%d)' % (i, p.returncode))

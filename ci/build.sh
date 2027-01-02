@@ -655,6 +655,8 @@ check_rootfs() {
 		grep -qa 'libssl\.so\.3' "$tmp/r/$f" 2>/dev/null || die "the image's /$f is not built on OpenSSL (libssl.so.3)"
 	done
 	check_no_builder "$tmp/root" "$tmp/r/lib/apk/db/installed"
+	! "$OPENWRT_DIR/staging_dir/host/bin/unsquashfs4" -l -d '' "$tmp/root" | grep '/gn25l98-onu\.ko$' ||
+		die "the image has the GN25L98's untested transmit part (notes/research/optics-chips.md)"
 	check_one_sqlite
 	echo "rootfs: authorized_keys $( [ -s "$tmp/r/etc/dropbear/authorized_keys" ] && echo present || echo absent), overlay files present, dropbear key exchange: $(for k in $SSH_KEX; do printf '%s ' "${k%%:*}"; done), TLS on OpenSSL ($TLS_PQ_GROUP)"
 	rm -rf "$tmp"
@@ -709,7 +711,7 @@ check_device_rootfs() {
 		[ "$p" != etc/rc.local ] || continue
 		! grep -qxF -- "$p" <<<"$list" || die "the image has /$p ($DEVICE files.drop)"
 	done <"$DEVICE_DIR/files.drop"
-	p=${DROP_FILES:-'/(gpon-onu|gpon-rxmon|ux3320[a-z-]*|bosa-rx[a-z-]*|en7571[a-z-]*|phy-airoha-xpon[a-z0-9-]*|optical[-_]frontend|i2c-en7528-sif|en75xx[a-z0-9_-]*|drv_tapi_dxs|slic-dxs[a-z0-9-]*)\.ko$|^usr/s?bin/(asterisk|omcid)$'}
+	p=${DROP_FILES:-'/(gpon-onu|gpon-rxmon|ux3320[a-z-]*|bosa-rx[a-z-]*|gn25l98[a-z-]*|en7571[a-z-]*|phy-airoha-xpon[a-z0-9-]*|optical[-_]frontend|i2c-en7528-sif|en75xx[a-z0-9_-]*|drv_tapi_dxs|slic-dxs[a-z0-9-]*)\.ko$|^usr/s?bin/(asterisk|omcid)$'}
 	! grep -E "^usr/sbin/g2425g-(bootflag|kernelwrite|slots)$|$p" <<<"$list" ||
 		die "the image has a part that $DEVICE must not have (above)"
 	# base-files is not rebuilt for a new CONFIG_TARGET_PREINIT_IP alone

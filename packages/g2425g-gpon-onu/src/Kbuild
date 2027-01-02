@@ -4,6 +4,10 @@
 ccflags-y += -I$(src)/include -include $(src)/onu-phy-rename.h
 
 obj-m += ux3320-onu.o
+# The GN25L98's transmit part: untested, so nothing of ours sets this variable
+# and no image has it (notes/research/optics-chips.md, "Transmit").
+obj-$(G2425G_GN25L98_TX) += gn25l98-onu.o
+ccflags-$(G2425G_GN25L98_TX:m=y) += -DG2425G_GN25L98_TX
 # The EN7571's transmit-capable driver (Richerlink RH821GWV-DG): the sources of
 # package g2425g-optics-en7571, copied to en7571/ by Build/Prepare.
 obj-m += en7571-laser.o

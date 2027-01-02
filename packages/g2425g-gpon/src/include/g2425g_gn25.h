@@ -1,8 +1,10 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * The factory record of Nokia units with a Semtech GN25L98 or GN28L95 optics
- * chip, and the APD voltages worked out from it, for bosa-rx-semtech.c.
- * Sources of the facts: notes/research/optics-chips.md.
+ * chip, and the APD voltages worked out from it. Shared by the receive-only
+ * driver (bosa-rx-semtech.c) and the GN25L98's transmit part, which is not in
+ * any image (package g2425g-gpon-onu, gn25l98-onu.c). Sources of the facts:
+ * notes/research/optics-chips.md.
  */
 #ifndef G2425G_GN25_H
 #define G2425G_GN25_H
@@ -21,6 +23,8 @@
 #define GN25_KEY		0x6a
 
 /* fields of the record, the same in both chips' */
+#define REC_POWER_TARGET	27	/* the laser's, with its range in the next */
+#define REC_POWER_RANGE		28
 #define REC_VBR			29	/* le16, 10 mV: APD breakdown voltage */
 #define REC_VBR_SLOPE_COLD	31	/* le32, 10 mV per degree */
 #define REC_VBR_SLOPE_HOT	35
@@ -29,6 +33,7 @@
 #define REC_RX_SCALE		45	/* le16 square, slope, offset */
 #define REC_LOS_LEVEL		51
 #define REC_VERSION		52
+#define REC_LASER_TRIM		53	/* signed, 6 bits in the chip */
 #define REC_TEMP_SLOPE_LO	54
 #define REC_TEMP_SLOPE_HI	55
 #define REC_APD_CTRL		56
