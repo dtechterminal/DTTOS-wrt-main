@@ -91,14 +91,20 @@ The router CPU stayed ~66 % idle without SQM at these rates.
 **measured**, **read** in the source or a flash copy, **worked out** from those, or
 **assumed**. No radiated power has been measured: [the test](../wifi-5ghz-power-test.md).)
 
-- **Power on Auto is not below stock's** (worked out). mt76 reads the same calibration
-  fields as MediaTek's own driver. At 80 MHz our slowest rate gets about 1 dB more
-  per antenna than stock's India table allows, the fastest gets the same.
+- **A phone heard Auto and 20 dBm equally strong** (measured 2027-01-02: one G-2425G on
+  v2027.1.6, channel 36, a phone at 2 to 3 m, 72 scans in the order Auto, 20, Auto, 20). The
+  medians were -48, -48, -49 and -48.5 dBm, while the driver reported 27 and 20 dBm. So the power
+  figures below are what the driver asks for. Whether the MT7663 follows them is open, and so is
+  the reason. Only the network's beacons were measured, not data packets.
+- **The driver asks for no less on Auto than stock's** (worked out). mt76 reads the same calibration
+  fields as MediaTek's own driver. At 80 MHz it asks for about 1 dB more
+  per antenna at the slowest rate than stock's India table allows, and for the same at the fastest.
   Two units: one with its calibration in extfs, one with it in the config volume.
-- mt76 counts both antennas: 27 dBm on the page is 24 dBm each at most, and a saved "20" is 17 each.
-- **An empty calibration gives exactly 3.00 dBm, in every country** (read). That was
+- mt76 counts both antennas: 27 dBm on the page stands for 24 dBm each at most, and a
+  saved "20" for 17 each.
+- **With an empty calibration the driver asks for exactly 3.00 dBm, in every country** (read). That was
   issue #28, repaired 2026-12-13. But the pages saved High, Medium and Low as the number
-  they gave at that moment (3, 0, 0), so the repair did not help whoever had picked one.
+  they gave at that moment (3, 0, 0), so the repair did not change the saved number of whoever had picked one.
   Now the choice is saved (`txpower_choice`), and `95-g2425g-wifi-power` takes a stuck 3
   or 0 away once. It can still hit somebody who picked exactly 3 or 0 between
   2026-12-13 and that update, on that kind of unit: the log says so.
