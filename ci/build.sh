@@ -229,6 +229,17 @@ tree_patches() {
 	done
 }
 
+# Each file a patch changes needs its "diff --git" line: git applies the patch
+# without it too, but patch_ids() then sees another patch than the tree has, and
+# the second prepare refuses the tree.
+check_patch_files() {
+	local p bad
+	while read -r p; do
+		bad=$(awk '/^diff --git / { d = 1 } /^\+\+\+ / && old != "" { if (!d) print old; d = 0 } { old = /^--- ./ ? $2 : "" }' "$p")
+		[ -z "$bad" ] || die "$(basename "$p"): no \"diff --git\" line above \"---\" of $(echo $bad)"
+	done < <(tree_patches)
+}
+
 prepare_tree() {
 	local patches
 	mapfile -t patches < <(tree_patches)
@@ -521,6 +532,10 @@ stage_toolchain() {
 	[ -f "$OPENWRT_DIR/.config" ] || die "run the prepare stage first"
 	log "download"
 	owmake -j"$JOBS" download || owmake -j1 download V=s
+	# now and not after the toolchain, where the kernel would stop
+	log "kernel options without an answer"
+	"$TOP/ci/kernel-asks.sh" "$OPENWRT_DIR" ||
+		die "the kernel's configuration would stop and ask for the options above (none above: the check itself failed). Answer each in the KCONFIG of the package that opens it"
 	log "tools and toolchain"
 	owmake -j"$JOBS" tools/install toolchain/install || owmake -j1 V=s tools/install toolchain/install
 }
@@ -1244,6 +1259,7 @@ lint_nokia_pages() {
 stage_lint() {
 	local m f
 	m=$(deadman_minutes)
+	check_patch_files
 	for f in installer/install.sh installer/install-from-pc.ps1; do
 		grep -q "$m minutes" "$TOP/$f" || die "$f does not say \"$m minutes\" (release LIMIT in sbin/g2425g-deadman)"
 	done
