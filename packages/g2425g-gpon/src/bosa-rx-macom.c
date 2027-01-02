@@ -27,7 +27,7 @@
 /*
  * The access code is the same in every chip of this kind: Nokia's drivers for
  * both models send these four bytes to whatever unit they run on. It is no secret
- * of one router, and all it does is open the chip's settings pages.
+ * of one router. It opens bank 4 and bank 0x82; the write gate stays shut there.
  */
 static const u8 macom_code[BOSA_CODE_LEN] = { 0x53, 0x60, 0x67, 0x73 };
 
