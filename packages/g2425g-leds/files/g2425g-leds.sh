@@ -13,7 +13,12 @@
 # and phone LEDs fall back to the names the DASAN H660GM-A's device tree
 # gives them (green:wan, green:tel). Without an AUTH LED the PON one tells the
 # registration (on: O5, blink: light but not registered), and with a LOS LED it
-# stays off while there is no light.
+# stays off while there is no light. Two more that the H660GM-A has:
+#   PON red  (red:pon)          on: the fibre is in use and has no light (the
+#                               other colour of green:pon, off meanwhile)
+#   AUTH red (red:auth)         on: the fibre is in use and the ONU is not in O5
+# Its phone has one LED: without a VOIP one, TEL is on only while a SIP account
+# is registered, and blinks as always.
 # "g2425g-leds off" turns the LEDs below off once and exits (the init
 # script's stop).
 
@@ -26,7 +31,7 @@ NET=green:wan-online
 TEL=green:tel-1
 [ -d "$D/$NET" ] || NET=green:wan
 [ -d "$D/$TEL" ] || TEL=green:tel
-LEDS="green:pon green:auth red:los $NET green:voip $TEL"
+LEDS="green:pon red:pon green:auth red:auth red:los $NET green:voip $TEL"
 # the phone's state, by the phone service's own rules (g2425g-voice)
 # VOIP/TEL1 follow the phone service's own rules (g2425g-voice 1.0-r20 and
 # later ship phone-state); without it both stay off
@@ -63,7 +68,7 @@ forget() {
 }
 
 gpon() {
-	local sync onu nolight link=off auth=off los=off
+	local sync onu nolight link=off auth=off los=off dark=off refused=off
 	[ -d "$D/green:pon" ] || return 0
 	json_init
 	json_load "$(ubus -t 2 call cortex.gpon status 2>/dev/null)" 2>/dev/null && {
@@ -80,13 +85,18 @@ gpon() {
 	O2|O3|O4) auth=slow ;;
 	esac
 	# no sync at all: the fibre is not in use. jshn gives a JSON true as 1
-	[ -n "$sync" ] && [ "$nolight" = 1 ] && los=slow
+	[ -n "$sync" ] && [ "$nolight" = 1 ] && los=slow dark=on
+	[ -n "$sync" ] && [ "$onu" != O5 ] && refused=on
 	if [ ! -d "$D/green:auth" ] && [ "$sync" = locked ]; then
 		[ "$onu" = O5 ] || link=slow
 	fi
-	[ -d "$D/red:los" ] && [ "$los" != off ] && link=off
+	if [ -d "$D/red:los" ] || [ -d "$D/red:pon" ]; then
+		[ "$los" = off ] || link=off
+	fi
 	led green:pon $link
+	led red:pon $dark
 	led green:auth $auth
+	led red:auth $refused
 	led red:los $los
 }
 
@@ -124,6 +134,7 @@ EOF
 			fi
 		fi
 		[ "$registered" = 1 ] && voip=on
+		[ ! -d "$D/green:voip" ] && [ "$tel" = on ] && tel=$voip
 	fi
 	led green:voip $voip
 	led $TEL $tel
