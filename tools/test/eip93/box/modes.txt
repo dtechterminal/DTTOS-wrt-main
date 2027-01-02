@@ -1,0 +1,1 @@
+cmac(aes)=cmac(aes-eip93);gcm(aes)=gcm(aes-eip93);rfc4106(gcm(aes))=rfc4106(gcm(aes-eip93))
