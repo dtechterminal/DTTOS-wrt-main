@@ -26,7 +26,7 @@ mkdir -p "$T/bin"
 if [ -n "${BUSYBOX:-}" ]; then
 	SH="$BUSYBOX sh"
 	for a in $("$BUSYBOX" --list); do ln -s "$BUSYBOX" "$T/bin/$a"; done
-	rm -f "$T/bin/mount" "$T/bin/umount" "$T/bin/logger" "$T/bin/logread" "$T/bin/uci" "$T/bin/ubiattach" "$T/bin/ubimkvol"
+	rm -f "$T/bin/mount" "$T/bin/umount" "$T/bin/logger" "$T/bin/logread" "$T/bin/uci" "$T/bin/ubiattach" "$T/bin/ubimkvol" "$T/bin/sync"
 else
 	SH=sh
 fi
@@ -37,6 +37,8 @@ stub mount '[ -e "$R/nomount" ] && exit 1; echo "$5 $(readlink -f "$6") ubifs rw
 stub umount ': > "$R/mounts"; echo 1 >> "$R/umounts"'
 stub ubiattach '[ -e "$R/noattach" ] && exit 1; echo 1 >> "$R/attaches"; mkdir -p "$R/sys/ubi/ubi1"; echo "$2" > "$R/sys/ubi/ubi1/mtd_num"
 if [ -e "$R/vol" ]; then echo 1 > "$R/sys/ubi/ubi1/volumes_count"; mkdir -p "$R/sys/ubi/ubi1_0"; cat "$R/vol" > "$R/sys/ubi/ubi1_0/name"; else echo 0 > "$R/sys/ubi/ubi1/volumes_count"; fi'
+# the real one waits for every disk of the PC, seconds on a busy one
+stub sync ':'
 stub ubimkvol 'echo "$*" >> "$R/mkvol"'
 stub logread 'echo "$*" >> "$R/logread"; cat "$R/log" 2>/dev/null; trap "exit 0" TERM; while :; do sleep 0.1; done'
 
@@ -102,7 +104,7 @@ for r in 2 3 4; do
 	until_ [ -e "$R/m/openwrt/messages.00000$r.gz" ]
 	until_ [ ! -s "$R/m/openwrt/messages" ]
 done
-sleep 0.3
+until_ [ ! -e "$R/m/openwrt/messages.000001.gz" ]
 no "the oldest goes over the limit" [ -e "$R/m/openwrt/messages.000001.gz" ]
 yes "the newest stays" [ -e "$R/m/openwrt/messages.000004.gz" ]
 eq "read: in order" "$(g read 1 | grep -o ': r[0-9]' | uniq | tr -d ':\n ')" "$(ls "$R"/m/openwrt/messages.*.gz | sed 's/.*messages.00000\(.\).gz/r\1/' | tr -d '\n')"
@@ -117,6 +119,7 @@ stop
 rm "$R/tmp/g2425g-logs-boot"; : > "$R/clear"; echo 'Thu Dec 31 13:00:00 2026 daemon.info x: three' > "$R/log"
 start; until_ has ': three' "$R/m/openwrt/messages"
 eq "a reset empties the store" "$(g read 1 | grep -c ': r4\|: one')" 0
+until_ [ ! -e "$R/clear" ]
 no "and is done once" [ -e "$R/clear" ]
 eq "stock's config backup is still untouched" "$(cat "$R/m/configs_key_data_bak/bosa/cal")" cal
 stop
