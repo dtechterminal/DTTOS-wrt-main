@@ -9,7 +9,43 @@ passed. Three updates in a row counted 0, 1, 2; slot A had the same sum after ea
 the phone port's files came back; the setting "Stock firmware" survived an update.
 The dead moment took 1.7 ms on average and 2.9 ms at most, then without real-time
 priority. That was fixed afterwards, and `--check-priority` says "granted" there.
-**Test 3, the first write into slot A, and all later ones have not been run.**
+
+**2027-01-02, evening, the same router, without the serial cable (see below):**
+
+| Test | Result |
+|---|---|
+| 3 | Passed. Slot A started at the first try, root filesystem and WiFi calibration from slot A, fibre O5. Not confirmed on purpose and restarted: slot B came back by itself, `kind=broken failed=test`. |
+| 4 | The update part passed: written, started and confirmed from slot A 3.5 minutes after the write began (`commit=0 next_active=0 active=0`, `other=B kind=openwrt`). All settings in `/etc/config` the same line by line, all packages there, fibre O5, 48 MB/s with the processor over 90 % idle. **Open:** the factory reset and the phone port after it. |
+| 5 | Passed. Update into slot B, confirmed after 3.5 minutes; the voice software came back by itself. "Start the previous version" to slot A and again to slot B, 2.5 minutes each until confirmed, with settings, packages and phone. Slot A's kernel was the same afterwards. `check` of v2027.1.1, from before this feature: exit 10, over the slot that runs. It was only asked, not installed. |
+| 6 to 8 | Not run yet. |
+
+Open as well: WiFi with a phone (no WiFi network is set up on this router) and a real
+call. The web UI was looked at on a PC, with the answers this router gave: "The last
+update did not work" after test 3, "Way back: DTTOS v2027.1.6 (slot B)" in test 4, and no
+setting "Stock firmware" any more.
+
+What we learned:
+
+- **The time the first page was missing is not in any log.** `slot A: first page missing
+  for N us` goes to the serial console only. Without the cable there is only the
+  measurement with `--time-erase`.
+- **Stop `g2425g-bootcount` only when it runs.** In test 3 it was stopped before the
+  system had started it, so it came up later. Look first that it is there
+  (`/tmp/g2425g-bootcount.pid`, `kill -0`), then stop it, then look that it is gone.
+- **"Use its place" counts once.** After the first write into slot A the setting
+  `keep_stock` is empty again. That is by design.
+- `g2425g-slots status` without its file `/tmp/g2425g-slots` says `why=store count=0`, as it
+  does not open its records. It writes nothing wrong: `g2425g-slots started` makes the
+  file again. Not while a start is not confirmed yet.
+- **A test image has no voice software of its own to download** (no release of that
+  name), so the phone is off until `/usr/libexec/g2425g-voice/addon install-file
+  voice-addon.tar SHA256SUMS` with the files of the same build.
+- The checksum of the whole of slot A changes while slot A runs: its settings are in there.
+  Compare the kernel part, or take the sum while slot B runs.
+- A backup of the settings made in the first minutes waits until every service has
+  started. With a block list to build that takes some minutes.
+
+At the end slot B ran v2027.1.6, slot A held the test image, and `slot_a` was off again.
 
 **Serial cable:** tests 1 and 2 do without. From test 3 on it is a must, connected
 and logged, before slot A is written for the first time. There is one moment in
@@ -155,8 +191,10 @@ ssh $R 'sysupgrade -v /tmp/new.bin'
 - On the serial console: "the update goes into slot A", the root filesystem, the
   kernel, `slot A: first page missing for N us`, "slot A is written and starts next".
   Then the bootloader starts slot A.
-- As soon as SSH answers, and within a minute: `ssh $R '/etc/init.d/g2425g-bootcount
-  stop'`, so that nobody confirms it. LOOK: `commit=1 active=0`, `running=A other=B`,
+- As soon as SSH answers, and within a minute, so that nobody confirms it (it waits until
+  the program that confirms is there, then stops it):
+  `ssh $R 'while ! kill -0 $(cat /tmp/g2425g-bootcount.pid) 2>/dev/null; do sleep 1; done;
+  /etc/init.d/g2425g-bootcount stop'`. LOOK: `commit=1 active=0`, `running=A other=B`,
   the root filesystem and WiFi calibration come from slot A (`dmesg`, no WiFi
   calibration error).
 - `ssh $R reboot`: **slot B must start again**, with its settings. LOOK: `running=B
@@ -175,6 +213,21 @@ and the setting **Stock firmware** is no longer shown.
   that were installed, the web UI with the slot card ("Way back").
 - A factory reset in slot A, then the phone port: it must still work (the files come
   from the `log` partition). Put the settings back from `dump/settings.tar.gz`.
+
+**Before the reset: can you still reach the router after it?** A release image has no
+SSH key, and the way from your PC may need the router's own settings. On the router of
+2027-01-02 it does: the PC is behind another router, and a fixed neighbour entry on the
+Nokia makes the answers come back. Without that entry (taken out of the running system
+for 25 seconds) it answered neither ping nor web. The reset takes the Internet of the
+home away as well. So do not reset before one of these is ready:
+
+- a PC by cable on LAN 2 to LAN 4 of the router, or
+- **by WiFi, no cable moved:** after a reset the router sends the network from its label. A
+  script on the PC joins it, signs in to the web UI as a new owner does, puts the backup
+  back and restarts. It has to run by itself, as the PC is offline meanwhile. If it
+  fails: join that network with a phone, open the router's address and press "Start the
+  previous version". The reset erased the settings of the running slot only.
+  To find out first: whether the PC's WiFi is free, and whether the router's WiFi reaches it.
 
 ## 5. From A to B, and back with "Start the previous version"
 
