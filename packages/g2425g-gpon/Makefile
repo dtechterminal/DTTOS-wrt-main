@@ -5,6 +5,7 @@
 #   i2c-en7528-sif   SIF I2C master 0 @1fbf8000 (i2c-mt7621 + airoha caps)
 #   optical_frontend optical frontend class + hwmon bridge
 #   ux3320           UX3320 optics controller @0x51 (UX3320S0 on the G-2425G), read-only
+#   bosa-rx          other optics chips @0x51 (GN25L98, ...), receive-only, untested
 #   phy-airoha-xpon, phy-airoha-xpon-en7528   EN7528 PON PHY
 #   phy-airoha-xpon-en7523   the same for the EN7523 (GX Group MT41P), has never
 #                    received anything; replaces the en7528 and ux3320 modules
@@ -30,7 +31,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=g2425g-gpon
 PKG_VERSION:=0.1
-PKG_RELEASE:=15
+PKG_RELEASE:=16
 PKG_LICENSE:=GPL-2.0-only GPL-2.0
 PKG_MAINTAINER:=Ankur Pandey <ankurpandeyvns@gmail.com>
 
@@ -71,9 +72,11 @@ endef
 
 define KernelPackage/g2425g-optics
   SUBMENU:=Other modules
-  TITLE:=UX3320 optics, read-only (G-2425G GPON RX-only)
+  TITLE:=Optics, read-only (G-2425G GPON RX-only)
   DEPENDS:=@TARGET_econet +kmod-g2425g-sif-i2c +kmod-g2425g-optical-frontend +kmod-hwmon-core
-  FILES:=$(PKG_BUILD_DIR)/src/ux3320.ko
+  FILES:= \
+	$(PKG_BUILD_DIR)/src/ux3320.ko \
+	$(PKG_BUILD_DIR)/src/bosa-rx.ko
 endef
 
 define KernelPackage/g2425g-optics/description
@@ -82,8 +85,10 @@ define KernelPackage/g2425g-optics/description
  are the bank selector, the stock soft-TX-disable value 0x42 for 0x6e, and
  (rx_init) the receive-side volatile registers: the bank 6 APD table and
  non-TX bank 3 device settings. No laser calibration, no bias/modulation
- LUT, no NVM; it cannot enable the laser. Not
- autoloaded.
+ LUT, no NVM; it cannot enable the laser.
+ bosa-rx is for units with another chip (GN25L98, GN28L95): it holds the laser
+ off, sets the receiver up and reads the light level. It has not run on a real
+ unit yet. Neither is autoloaded.
 endef
 
 define KernelPackage/g2425g-pon-phy

@@ -5,7 +5,8 @@
 #   g2425g-gpon softdis        UX3320 0x6e <- 0x42 (stock value: soft TX disable on)
 #   g2425g-gpon rxinit FILE..  UX3320 receive-side volatile init, one batch per file
 #                              ("B RR VV" hex lines; bank 6 APD table, non-TX bank 3)
-#   g2425g-gpon load optics    I2C master + UX3320 (read-only)
+#   g2425g-gpon load optics    I2C master + UX3320 (read-only), or bosa-rx if
+#                              another chip answers (receive-only, untested)
 #   g2425g-gpon load phy       + PON PHY, started by gpon-rxmon with mac=0
 #   g2425g-gpon load mac       + GPON MAC downstream monitor (held at O2)
 #   g2425g-gpon unload         remove every GPON module (MAC, PHY, optics, I2C)
@@ -13,6 +14,8 @@
 #
 # Extra module options for the PHY: PHY_OPTS="pon_pinmux=1" g2425g-gpon load phy
 # (routes pads 17-20 to the PHY, GPIO18 included: only with the owner's OK)
+# For bosa-rx: OPTICS_OPTS="chip=gn25l98" (its ID is not known to us) or
+# "startup_key=1" (out of its safe mode, the laser still held off).
 # The modules are built RX-only (g2425g_rx_only.h): no code path in them can
 # enable the laser, and gpon-rxmon refuses to start unless GPIO21 is driven
 # high and the optics report TX disabled.
@@ -24,6 +27,7 @@ GPON_SH=/lib/g2425g/gpon.sh
 [ -r "$GPON_SH" ] || { echo "g2425g-gpon: $GPON_SH is missing (package g2425g-gpon): nothing done" >&2; exit 1; }
 . "$GPON_SH"
 UX=$GPON_UX_RX
+OTHER=$GPON_BOSA_RX
 RXMON=$GPON_RXMON
 
 die() { echo "g2425g-gpon: $*" >&2; mark "failed: $*"; exit 1; }
@@ -32,8 +36,15 @@ mark() { echo "gpon-step: $*" > /dev/kmsg 2>/dev/null; }
 
 ux_status() {
 	local f
-	for f in "$UX"/*/status; do [ -r "$f" ] && { cat "$f"; return 0; }; done
+	for f in "$UX"/*/status "$OTHER"/*/status; do [ -r "$f" ] && { cat "$f"; return 0; }; done
 	return 1
+}
+
+# the optics chip: bosa-rx names it, the ux3320 driver has only the one
+chip() {
+	local c
+	c=$(ux_status 2>/dev/null | sed -n 's/^chip=//p')
+	echo "${c:-UX3320}"
 }
 
 rxmon_status() {
@@ -43,7 +54,7 @@ rxmon_status() {
 }
 
 laser() {
-	local st pin soft
+	local st pin soft chip
 	if txdis_gpio_ok; then
 		echo "GPIO21 TX_DISABLE: output, driven high (laser off)"
 	else
@@ -52,19 +63,20 @@ laser() {
 	fi
 	grep -E "gpio-$GPON_TXDIS_GPIO " /sys/kernel/debug/gpio 2>/dev/null
 	st=$(ux_status 2>/dev/null) || { echo "UX3320 not loaded: chip-side check unavailable"; return 0; }
+	chip=$(chip)
 	pin=$(echo "$st" | sed -n 's/^tx_disable_pin=//p')
 	soft=$(echo "$st" | sed -n 's/^soft_tx_disable=//p')
 	# A2 0x6e bit 7 (pin sense) only reads 1 once stock's volatile chip
 	# configuration is loaded; after a power cycle the chip is blank and
 	# reports 0 although GPIO21 is high (notes/research/gpon.md 12.9). So
 	# the optics must report TX disabled by the pin bit or the soft bit.
-	[ "$pin" = 1 ] && echo "UX3320 sees TX_DISABLE asserted (A2 0x6e bit 7)"
-	[ "$soft" = 1 ] && echo "UX3320 soft TX disable on (A2 0x6e bit 6)"
+	[ "$pin" = 1 ] && echo "$chip sees TX_DISABLE asserted (A2 0x6e bit 7)"
+	[ "$soft" = 1 ] && echo "$chip soft TX disable on (A2 0x6e bit 6)"
 	if [ "$pin" != 1 ] && [ "$soft" != 1 ]; then
-		echo "UX3320 reports TX enabled (pin sense 0, soft TX disable 0): run 'g2425g-gpon softdis'"
+		echo "$chip reports TX enabled (pin sense 0, soft TX disable 0): run 'g2425g-gpon softdis'"
 		return 1
 	fi
-	[ "$pin" = 1 ] || echo "note: UX3320 pin sense 0 (chip configuration not loaded)"
+	[ "$pin" = 1 ] || echo "note: $chip pin sense 0 (chip configuration not loaded)"
 	return 0
 }
 
@@ -123,14 +135,30 @@ load() {
 	esac
 	ins i2c-en7528-sif
 	ins optical_frontend
-	ins ux3320
+	if ! grep -q "^bosa_rx " /proc/modules; then
+		ins ux3320
+	fi
 	mark "laser-off check"
 	sleep 1
+	if ! ux_status >/dev/null && ! grep -q "^bosa_rx " /proc/modules; then
+		mark "no UX3320: looking for another optics chip"
+		rmmod ux3320
+		ins bosa-rx $OPTICS_OPTS
+		sleep 1
+		# neither: the next try starts with ux3320 again
+		ux_status >/dev/null || rmmod bosa-rx
+	fi
+	if ux_status | grep -q '^level=none$'; then
+		[ "$1" = optics ] || die "optics chip $(chip): no driver for it, the laser stays held off"
+		echo "optics chip $(chip): no driver for it, the laser stays held off by GPIO21"
+		return 0
+	fi
 	ux_status >/dev/null || die "ux3320 did not bind (see dmesg); not going further"
 	ux_status | grep -q '^soft_tx_disable=1$' || softdis
 	laser || die "laser-off check failed after loading the optics driver"
-	ux_status | grep -q '^tx_enabled=0$' || die "UX3320 does not report TX disabled: not going further"
+	ux_status | grep -q '^tx_enabled=0$' || die "$(chip) does not report TX disabled: not going further"
 	[ "$1" = optics ] && return 0
+	ux_status | grep -q '^level=readings$' && die "optics chip $(chip): readings only, its receiver is not set up"
 	ins phy-airoha-xpon $PHY_OPTS
 	ins phy-airoha-xpon-en7528
 	if grep -q "^gpon_rxmon " /proc/modules; then
@@ -164,5 +192,5 @@ case "$1" in
 	load) load "$2" ;;
 	unload) unload ;;
 	status|"") status ;;
-	*) sed -n '2,16p' "$0"; exit 1 ;;
+	*) sed -n '2,19p' "$0"; exit 1 ;;
 esac

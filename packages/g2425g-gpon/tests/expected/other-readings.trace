@@ -1,0 +1,26 @@
+== trace
+devmem 0x1fbf0220 32
+devmem 0x1fbf0214 32
+devmem 0x1fbf0204 32
+gpon-step: insmod i2c-en7528-sif 
+insmod i2c-en7528-sif 
+gpon-step: insmod optical_frontend 
+insmod optical_frontend 
+gpon-step: insmod ux3320 
+insmod ux3320 
+gpon-step: laser-off check
+gpon-step: no UX3320: looking for another optics chip
+rmmod ux3320
+gpon-step: insmod bosa-rx 
+insmod bosa-rx 
+devmem 0x1fbf0220 32
+devmem 0x1fbf0214 32
+devmem 0x1fbf0204 32
+gpon-step: failed: optics chip GN28L96: readings only, its receiver is not set up
+== output
+GPIO21 TX_DISABLE: output, driven high (laser off)
+ gpio-21  (                    |tx-disable          ) out hi
+GN28L96 sees TX_DISABLE asserted (A2 0x6e bit 7)
+GN28L96 soft TX disable on (A2 0x6e bit 6)
+g2425g-gpon: optics chip GN28L96: readings only, its receiver is not set up
+== exit 1

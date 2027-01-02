@@ -67,6 +67,13 @@ fi
 if [ -z "$(onu_dir)" ]; then
 	if [ "$GPON_RXINIT" = 1 ]; then
 		$GPON load optics >/dev/null 2>&1 || { log "optics load failed"; exit 1; }
+		# another optics chip (bosa-rx): watch the light, never transmit
+		other=$(sed -n 's/^chip=//p' "$GPON_BOSA_RX"/*/status 2>/dev/null)
+		if [ -n "$other" ]; then
+			$GPON load mac >/dev/null 2>&1 ||
+				waitfor rx-only "optics chip $other: this firmware has no fibre driver for it; the laser is held off. Please send us the line id_raw of 'g2425g-gpon status'"
+			waitfor rx-only "optics chip $other: receive-only and untested, the laser is held off. The fibre link can't work yet"
+		fi
 		if [ -z "$src" ]; then
 			id=$(chip_id); lm=$(bosa_loop_mode)
 			case "$id" in

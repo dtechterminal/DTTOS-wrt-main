@@ -84,6 +84,8 @@ identity() {
 
 load() {
 	txdis_gpio_ok || die "GPIO$GPON_TXDIS_GPIO is not driven high: refusing to load anything"
+	# another chip than the UX3320 answered: no transmitter for it
+	loaded bosa_rx && die "the optics chip is not a UX3320: receive-only, no transmit-capable driver for it"
 	if [ "$GPON_RXINIT" = 1 ]; then
 		loaded i2c_en7528_sif || die "load the I2C master first: g2425g-gpon load optics (and rxinit)"
 	else

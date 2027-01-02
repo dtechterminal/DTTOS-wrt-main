@@ -17,7 +17,7 @@
 #include <sys/types.h>
 
 typedef uint8_t u8; typedef uint16_t u16; typedef uint32_t u32;
-typedef int32_t s32; typedef unsigned long long u64; typedef long long s64;
+typedef int16_t s16; typedef int32_t s32; typedef unsigned long long u64; typedef long long s64;
 typedef uintptr_t resource_size_t;
 
 #define BIT(n)			(1U << (n))
@@ -203,7 +203,7 @@ struct device_attribute { struct attribute attr; };
 #define strscpy(d, s, n)	snprintf(d, n, "%s", s)
 struct dentry;
 struct seq_file { void *private; };
-struct file_operations { void *show; };
+struct file_operations { void *show, *owner, *open, *read, *llseek; };
 #define seq_printf(s, ...)	((void)(s), klog(__VA_ARGS__))
 #define seq_puts(s, t)		((void)(s), klog(t))
 #define DEFINE_SHOW_ATTRIBUTE(n) static const struct file_operations n##_fops = { (void *)n##_show }
@@ -213,10 +213,73 @@ struct dentry *debugfs_create_file(const char *name, int mode, struct dentry *di
 void debugfs_remove(struct dentry *file);
 #define debugfs_remove_recursive(d) ((void)(d))
 static inline u16 get_unaligned_be16(const u8 *p) { return p[0] << 8 | p[1]; }
+static inline u16 get_unaligned_le16(const u8 *p) { return p[1] << 8 | p[0]; }
+static inline u32 get_unaligned_le32(const u8 *p) { return (u32)get_unaligned_le16(p + 2) << 16 | get_unaligned_le16(p); }
+static inline void put_unaligned_be16(u16 v, u8 *p) { p[0] = v >> 8; p[1] = v; }
 static inline void put_unaligned_be32(u32 v, u8 *p)
 {
 	p[0] = v >> 24; p[1] = v >> 16; p[2] = v >> 8; p[3] = v;
 }
+
+/* I2C, flash: the optics drivers (test_optics.c has the chips behind them) */
+struct i2c_adapter { int nr; };
+struct i2c_client { struct device dev; u16 addr; struct i2c_adapter *adapter; };
+struct i2c_msg { u16 addr, flags, len; u8 *buf; };
+struct i2c_device_id { const char *name; };
+struct i2c_driver {
+	struct device_driver driver;
+	int (*probe)(struct i2c_client *client);
+	const struct i2c_device_id *id_table;
+};
+#define I2C_M_RD		1
+#define I2C_FUNC_I2C		1
+#define i2c_check_functionality(a, f) ((void)(a), 1)
+#define i2c_set_clientdata(c, v) ((c)->dev.drvdata = (v))
+#define i2c_get_clientdata(c)	((c)->dev.drvdata)
+#define to_i2c_client(d)	container_of(d, struct i2c_client, dev)
+int i2c_master_send(struct i2c_client *c, const u8 *buf, int len);
+int i2c_transfer(struct i2c_adapter *a, struct i2c_msg *msgs, int n);
+#define module_i2c_driver(d)	struct i2c_driver *d##_get(void) { return &(d); } \
+	extern int unused_param
+struct mtd_info { u64 size; };
+struct mtd_info *get_mtd_device_nm(const char *name);
+#define put_mtd_device(m)	((void)(m))
+int mtd_read(struct mtd_info *m, long long at, size_t len, size_t *got, u8 *buf);
+#define mtd_is_bitflip(r)	((r) == -EUCLEAN)
+extern int warned;
+#define WARN_ON_ONCE(c)		({ bool w_ = (c); warned += w_; w_; })
+#define msleep(n)		delay_us((n) * 1000)
+#define min_t(t, a, b)		((t)(a) < (t)(b) ? (t)(a) : (t)(b))
+#define clamp_t(t, v, l, h)	((t)(v) < (t)(l) ? (t)(l) : (t)(v) > (t)(h) ? (t)(h) : (t)(v))
+#define div_s64(a, b)		((s64)(a) / (b))
+#define scnprintf		snprintf
+#define kzalloc(n, f)		calloc(1, n)
+#define kcalloc(k, n, f)	calloc(k, n)
+#define kfree(p)		free((void *)(p))
+#define kfree_sensitive(p)	free(p)
+#define memzero_explicit(p, n)	memset(p, 0, n)
+static inline void *memchr_inv(const void *p, int c, size_t n)
+{
+	const u8 *b = p;
+
+	for (; n; n--, b++)
+		if (*b != (u8)c)
+			return (void *)b;
+	return NULL;
+}
+static inline int kstrtobool(const char *s, bool *v)
+{
+	*v = *s == '1';
+	return *s == '0' || *s == '1' ? 0 : -EINVAL;
+}
+#define DEVICE_ATTR_WO(n) struct device_attribute dev_attr_##n = { { #n } }; \
+	static void *use_##n __maybe_unused = (void *)n##_store
+struct file { void *private_data; };
+#define __user
+#define simple_open		NULL
+#define default_llseek		NULL
+#define simple_read_from_buffer(u, n, pos, from, len) ((void)(u), (void)(pos), (void)(from), (ssize_t)(len))
+#define dev_name(d)		((void)(d), "test")
 
 #define EXPORT_SYMBOL_GPL(x)	extern int unused_param
 #define module_param(n, t, m)	extern int unused_param

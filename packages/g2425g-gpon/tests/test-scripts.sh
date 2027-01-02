@@ -64,10 +64,16 @@ insmod() {
 	m=$(echo "$m" | tr - _)
 	echo "$m 1 0 - Live 0x0" >> "$F/modules"
 	case $m in
-	ux3320) status_file "$F/sys/bus/i2c/drivers/ux3320b1/0-0050" driver='ux3320 0.1-rx' \
+	ux3320) [ -z "$OTHER_CHIP" ] || return 0
+		status_file "$F/sys/bus/i2c/drivers/ux3320b1/0-0050" driver='ux3320 0.1-rx' \
 		chip_id=UX3320S0 soft_tx_disable=1 tx_disable_pin=1 tx_enabled=0 bias_ua=0 tx_power_nw=0
 		: > "$F/sys/bus/i2c/drivers/ux3320b1/0-0050/rx_init"
 		: > "$F/sys/bus/i2c/drivers/ux3320b1/0-0050/rx_ctrl" ;;
+	bosa_rx) [ "$OTHER_CHIP" != nothing ] || return 0
+		status_file "$F/sys/bus/i2c/drivers/bosa-rx/0-0051" driver='bosa-rx 0.1-rx' \
+		chip="${OTHER_CHIP%:*}" tested=0 level="${OTHER_CHIP#*:}"
+		[ "${OTHER_CHIP#*:}" = none ] || printf '%s\n' soft_tx_disable="${SOFT:-1}" tx_disable_pin=1 tx_enabled=0 \
+			bias_ua=0 tx_power_nw=0 >> "$F/sys/bus/i2c/drivers/bosa-rx/0-0051/status" ;;
 	ux3320_onu) status_file "$F/sys/bus/i2c/drivers/ux3320-onu/0-0050" driver='ux3320 0.2-onu' \
 		chip_id=UX3320S0 soft_tx_disable=1 tx_enabled=0 ;;
 	en7571_laser) status_file "$F/sys/bus/i2c/drivers/en7571-laser/0-0070" driver='en7571 0.1' \
@@ -83,10 +89,11 @@ insmod() {
 rmmod() {
 	echo "rmmod $*" >> "$F/trace"
 	[ "$1" = "$RMMOD_FAIL" ] && return 1
-	grep -v "^$1 " "$F/modules" > "$F/modules.new"; mv "$F/modules.new" "$F/modules"
-	case $1 in
+	grep -v "^$(echo "$1" | tr - _) " "$F/modules" > "$F/modules.new"; mv "$F/modules.new" "$F/modules"
+	case $(echo "$1" | tr - _) in
 	ux3320) rm -rf "$F/sys/bus/i2c/drivers/ux3320b1" ;;
 	ux3320_onu) rm -rf "$F/sys/bus/i2c/drivers/ux3320-onu" ;;
+	bosa_rx) rm -rf "$F/sys/bus/i2c/drivers/bosa-rx" ;;
 	en7571_laser) rm -rf "$F/sys/bus/i2c/drivers/en7571-laser" ;;
 	gpon_rxmon) rm -rf "$F/sys/bus/platform/drivers/gpon-rxmon" ;;
 	gpon_onu) rm -rf "$F/sys/bus/platform/drivers/gpon-onu" ;;
@@ -208,6 +215,19 @@ esac
 EOS
 ON_SLEEP=$tmp/backoff BACKOFF=o5 RXINIT_DIR=$tmp/rxinit MAX_SLEEPS=12 run fibre-backoff-o5 g2425g-fibre
 ON_SLEEP=$tmp/backoff BACKOFF=halt RXINIT_DIR=$tmp/rxinit MAX_SLEEPS=12 run fibre-backoff-halt g2425g-fibre
+
+# another optics chip than the UX3320: bosa-rx in its place, never the ONU driver
+OTHER_CHIP=GN25L98:receive run other-load-mac g2425g-gpon load mac
+KEEP=1 OTHER_CHIP=GN25L98:receive run other-load-again g2425g-gpon load mac
+KEEP=1 run other-onu-refused g2425g-gpon-onu load
+KEEP=1 run other-unload g2425g-gpon unload
+OTHER_CHIP=GN25L98:receive OPTICS_OPTS=startup_key=1 run other-load-key g2425g-gpon load optics
+OTHER_CHIP=GN25L98:receive SOFT=0 run other-not-held-off g2425g-gpon load mac
+OTHER_CHIP=unknown:none run other-unknown g2425g-gpon load mac
+OTHER_CHIP=nothing run other-nothing g2425g-gpon load mac
+OTHER_CHIP=GN28L96:readings run other-readings g2425g-gpon load mac
+OTHER_CHIP=GN25L98:receive RXINIT_DIR=$tmp/rxinit run other-fibre g2425g-fibre
+OTHER_CHIP=unknown:none RXINIT_DIR=$tmp/rxinit run other-fibre-unknown g2425g-fibre
 
 # the Richerlink RH821GWV-DG: GPIO 16 and the EN7571, with no receive init; the
 # fibre service loads everything from nothing

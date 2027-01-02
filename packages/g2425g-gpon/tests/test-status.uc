@@ -55,7 +55,7 @@ put('/sys/kernel/debug/gpio', ' gpio-21  (   |tx-disable   ) out hi\n gpio-2  ( 
 put(RX, 'driver=ux3320 0.1-rx\nrx_power_nw=1234\nrx_los=0\ntx_disable_pin=1\nsoft_tx_disable=1\ntx_enabled=0\n');
 let s = status();
 eq(s.netdev, 'pon0', 'netdev from gpon.sh');
-eq(s.modules, { i2c_en7528_sif: true, optical_frontend: true, ux3320: true, phy_airoha_xpon: false,
+eq(s.modules, { i2c_en7528_sif: true, optical_frontend: true, ux3320: true, bosa_rx: false, phy_airoha_xpon: false,
 	phy_airoha_xpon_en7528: false, gpon_rxmon: false, ux3320_onu: false, phy_airoha_xpon_onu: false,
 	phy_airoha_xpon_en7528_onu: false, gpon_onu: false }, 'modules, load order');
 eq(s.loaded, { i2c: true, optics: true, phy: false, mac: false }, 'loaded');
@@ -65,6 +65,19 @@ eq(s.rx_power_uw, 1, 'rx_power_uw in whole microwatts');
 eq(s.rx_power_dbm, -29.09, 'rx_power_dbm');
 eq(s.tx_power_dbm, null, 'no tx power without the ONU driver');
 eq([ s.build, s.onu, s.service, s.provider_wan ], [ 'rx-only', null, null, null ], 'rx-only build');
+
+eq(s.optics, null, 'a UX3320 is not another chip');
+
+/* another optics chip: named, untested, its readings in the same places */
+clean();
+put('/lib/g2425g/gpon.sh', fs.readfile(include));
+put('/proc/modules', 'bosa_rx 1 0 - Live 0x0\n');
+put('/sys/bus/i2c/drivers/bosa-rx/0-0051/status', 'driver=bosa-rx 0.1-rx\nchip=GN25L98\ntested=0\nlevel=receive\nid_raw=x\nrx_power_nw=10000\nrx_los=0\nsoft_tx_disable=1\ntx_enabled=0\ncalibration_loaded=1\n');
+put('/var/run/g2425g-fibre/phase', 'rx-only\n');
+s = status();
+eq(s.optics, { chip: 'GN25L98', tested: false, level: 'receive', id_raw: 'x' }, 'another chip');
+eq([ s.rx_power_dbm, s.ddm_calibrated, s.loaded.optics, s.drivers.ux3320, s.build, s.tx_disable.optics_tx_enabled, s.service.phase ],
+	[ -20.0, true, true, null, 'rx-only', false, 'rx-only' ], 'another chip: readings');
 
 /* the Richerlink RH821GWV-DG: its own GPIO and optics over the same include */
 clean();
