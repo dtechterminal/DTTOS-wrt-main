@@ -109,7 +109,7 @@ index 2815fb2..04242d4 100644
  				"cortex.clientid": [ "list", "history", "get_settings" ],
 -				"cortex.hw": [ "gpon", "gpon_serial", "fxs", "offload" ],
 +				"cortex.hw": [ "gpon", "gpon_serial", "fxs", "offload", "temperature" ],
- 				"cortex.flows": [ "query", "status", "live", "counts", "kept" ],
+ 				"cortex.flows": [ "query", "status", "live", "counts", "kept", "apps" ],
  				"cortex.brand": [ "logo" ],
  				"cortex.pagereports": [ "add" ],
 diff --git a/packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-hw.uc b/packages/luci-app-cortex/root/usr/share/rpcd/ucode/cortex-hw.uc
