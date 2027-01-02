@@ -41,7 +41,32 @@ and counters recorded on a router).
 - A line with a VLAN on the fibre and NAT in this router, LAN and WiFi devices
   behind it: no router here has it.
 
-## Proof on an EN7528 router without touching a line
+## Proof with one short cable, no PC at it
+
+`tools/test/true-counters/one-cable.sh`, for the H660GM-A (it refuses any other router). The cable goes
+from LAN 3 to LAN 4 of the router itself, with two VLANs in it: 77 plays the Internet, 78 a home. The
+ends on LAN 4 live in name spaces of their own, so every packet crosses the cable, and the router does
+NAT between the two ends on LAN 3. Everything is in RAM; the way in over WiFi stays.
+
+1. Copy it to `/tmp/one-cable.sh` on the router. `sh /tmp/one-cable.sh check` only reads.
+2. `sh /tmp/one-cable.sh start`. It says when LAN 3 and LAN 4 are out of the LAN. **Only then** the cable:
+   while both are in the LAN it makes a loop, and the LAN and its WiFi stand still.
+3. `sh /tmp/one-cable.sh run`, about 2 minutes: a download, an upload, 100 downloads at once. The last
+   line is `ALL PASSED` or the number of failures. Keep the whole output.
+4. `sh /tmp/one-cable.sh back`, **then** pull the cable. The sockets go back when it is out. Without `back`
+   the same happens 30 minutes after `start`, by itself.
+
+If the router restarts with the cable in, pull the cable: after a start both sockets are in the LAN.
+Nobody may save settings, or reload the network or the firewall, while it runs.
+
+It shows that the counters of a VLAN are right in both directions (against the socket's own counters, the
+other VLAN and the size of the files), that they move every second, that 100 connections are still
+counted, and that the hardware forwards: a counter before the flow table says how much the processor saw.
+
+It does not show the full speed or the load of forwarding alone, as the router also makes and takes the
+traffic. Nor a fibre, WiFi devices or PPPoE. Host test: `tools/test/one-cable`.
+
+## The full speed: a PC and one cable
 
 One network cable from a PC to a free socket (here `lan3`) and two VLANs in it:
 77 plays the Internet, 78 a home network. Nothing is written to the flash, and a
