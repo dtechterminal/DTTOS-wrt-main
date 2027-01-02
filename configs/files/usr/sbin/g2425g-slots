@@ -12,6 +12,12 @@
 # choice "use its place" (0) and the $ORDER of an update that a person started, so
 # neither an automatic update nor an order alone ever erases it.
 #
+# OFF IN RELEASES: no update writes into slot A, until the router tests have passed
+# (notes/slot-updates-router-test.md). slot_a_on() is the one switch, for those
+# tests, by hand: uci set system.@system[0].slot_a=1; uci commit system
+# Without it updates are written over slot B, also where slot A has OpenWrt already;
+# a router that runs from A still updates slot B, and the web UI has no setting.
+#
 # Where things are kept:
 #   $STORE/updates  on the stock firmware's "log" partition, which both slots
 #                   share and no update or factory reset touches. Lines:
@@ -58,7 +64,7 @@ DEV=${SLOTS_DEV:-/dev}
 PART=log
 VOL=logs
 FOLDER=g2425g		# g2425g-logs leaves it alone (ci/ssot.d/slots.tsv)
-COUNT_MIN=2
+COUNT_MIN=2		# 0 for the web UI: no update takes the Nokia firmware's place
 RETRY=${SLOTS_RETRY:-2}
 STORE=
 MINE=
@@ -74,6 +80,8 @@ part_of() { [ "$1" = A ] && echo linux || echo image1; }
 mtd_of() { sed -n "s/^mtd\([0-9]*\): .* \"$1\"\$/\1/p" "${STOCK_PROC_MTD:-/proc/mtd}" | head -n 1; }
 
 release_here() { sed -n "s/^RELEASE=['\"]\{0,1\}\([A-Za-z0-9._+-]*\).*/\1/p" "$R/etc/g2425g-release" 2>/dev/null; }
+
+slot_a_on() { [ "$(uci -q get system.@system[0].slot_a)" = 1 ]; }
 
 # ---- the store ---------------------------------------------------------------
 
@@ -175,6 +183,8 @@ cache() {
 		why=store
 	elif [ "$k" != stock ]; then
 		ready=1
+	elif ! slot_a_on; then
+		why=off
 	elif ! tested; then
 		why=untested
 	elif ! voice_ok; then
@@ -192,7 +202,7 @@ cache() {
 		echo "release=$([ "$k" != openwrt ] || [ -z "$STORE" ] || get "$other")"
 		echo "failed=$([ "$k" != broken ] || echo "${t#* }")"
 		echo "count=$([ -n "$STORE" ] && count || echo 0)"
-		echo "count_min=$COUNT_MIN"
+		echo "count_min=$(slot_a_on && echo $COUNT_MIN || echo 0)"
 		echo "ready=$ready"
 		echo "why=$why"
 	} > "$CACHE.new" && mv "$CACHE.new" "$CACHE"
@@ -288,7 +298,7 @@ way() {
 
 	if [ "$k" = stock ]; then
 		# every doubt: in place, as ever
-		if [ -n "$STORE" ] && [ "$(count)" -ge $COUNT_MIN ] && [ $ab = 1 ] && settled "$run" && voice_ok &&
+		if slot_a_on && [ -n "$STORE" ] && [ "$(count)" -ge $COUNT_MIN ] && [ $ab = 1 ] && settled "$run" && voice_ok &&
 		   { tested || [ "$(ordered untested)" = yes ]; } &&
 		   [ "$(uci -q get system.@system[0].keep_stock)" = 0 ] &&
 		   [ -n "$(ordered replace_stock)" ] && [ "$(ordered replace_stock)" = "$(sha256sum < "$1" | cut -d ' ' -f 1)" ] &&
@@ -300,6 +310,13 @@ way() {
 	elif ! settled "$run"; then
 		why_not_settled "$run"
 		rc=74
+	elif [ "$OTHER" = A ] && ! slot_a_on; then
+		if [ "$k" = openwrt ]; then
+			rc=10
+		else
+			refuse "The last update into slot A was not finished, and updates into slot A are switched off: there would be no way back." "Ask for help, or see notes/slot-updates-router-test.md (slot_a)."
+			rc=74
+		fi
 	elif [ "$OTHER" = A ] && [ $ab = 0 ]; then
 		# an older release: it only runs from slot B
 		if [ "$k" = openwrt ]; then

@@ -1,3 +1,4 @@
 rm -f /tmp/g2425g-slots
 echo 3 > "$MNT/g2425g/updates"
 [ "$version" = OpenWrt-415M-AB-r1 ]
+if [ "$(uci -q get system.@system[0].slot_a)" = 1 ]; then

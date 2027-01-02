@@ -109,7 +109,8 @@ class Router:
         for n in ("sync", "sleep"):
             self.script(t / "bin" / n, ":")
         # one option of one file, which lies with the other settings
-        self.script(t / "bin/uci", f'f={t}/r/etc/config/system-keep_stock; case "$*" in *" get "*) cat "$f" ;; *" delete "*) rm "$f" ;; esac')
+        # and the switch for slot A, which releases do not have on
+        self.script(t / "bin/uci", f'f={t}/r/etc/config/system-keep_stock; case "$*" in *.slot_a) exec cat {t}/r/etc/config/system-slot_a ;; esac; case "$*" in *" get "*) cat "$f" ;; *" delete "*) rm "$f" ;; esac')
         for n in ("pidof", "ip"):
             self.script(t / "bin" / n, f'[ ! -e {t}/sick ] && echo "inet 192.0.2.1/24"')
         for n in ("kernelwrite", "bootflag", "dxs-extract"):
@@ -346,10 +347,12 @@ class Tests:
     def has(self, what, text, want):
         self.res.append((want in text, what if want in text else f"{what} (got {text!r})"))
 
-    def new(self, **k):
+    def new(self, slot_a=True, **k):
         self.n += 1
         r = Router(self.work / f"r{self.n}", self.pack, **k)
         r.boot()
+        if slot_a:
+            switch(r, True)
         return r
 
     def kept(self, **k):
@@ -368,6 +371,12 @@ class Tests:
         r.upgrade(b + "4", True)
         r.up()
         return r
+
+
+def switch(r, on):
+    p = r.t / "r/etc/config/system-slot_a"
+    p.parent.mkdir(exist_ok=True)
+    p.write_text("1") if on else p.unlink(missing_ok=True)
 
 
 def keep(r):
@@ -470,6 +479,50 @@ def t_choice(x):
     r.upgrade("v5", False)
     r.up()
     x.eq("the stock firmware put back from a backup: no old choice, and it stays", (r.running, r.says("kind"), choice(r)), ("B", "stock", None))
+
+
+def t_switch(x):
+    """as released: no update writes into slot A, whatever it holds and whoever says yes"""
+    def slot_a(r):
+        return part(r, 2)
+
+    r = x.kept(slot_a=False)
+    nokia = slot_a(r)
+    for n, v in enumerate(("v2", "v3", "v4", "v5"), 1):
+        r.upgrade(v, True)
+        x.eq(f"switched off, update {n} with a yes: starts from slot B", (r.up(), r.running, r.rec()[:2]), (v, "B", [1, 1]))
+        x.eq(f"switched off, update {n}: slot A is what it was", slot_a(r) == nokia, True)
+    x.eq("the page has no setting, and is told why", r.says("kind", "count", "count_min", "ready", "why"), "stock 4 0 0 off")
+    switch(r, True)
+    r.up()
+    x.eq("switched on by hand: the setting is there", r.says("count_min", "ready", "why"), "2 1 -")
+    r.upgrade("v6", True)
+    x.eq("and the next goes into slot A", (r.up(), r.running), ("v6", "A"))
+
+    r = x.both()
+    switch(r, False)
+    old = slot_a(r)
+    r.upgrade("v5")
+    x.eq("it runs from A: the next goes into B, as before", (r.up(), r.running, r.says("kind")), ("v5", "B", "openwrt"))
+    for v in ("v6", "v7"):
+        r.upgrade(v, True)
+        x.eq(f"OpenWrt is in A: {v} over slot B", (r.up(), r.running, r.rec()[:2]), (v, "B", [1, 1]))
+    x.eq("slot A is what it was", slot_a(r) == old, True)
+    x.eq("the version before in it still starts", (r.previous("--write")[0], r.boot(), r.running), (0, "v4", "A"))
+
+    # an update into A that never got through, from before the switch went off
+    r = x.both()
+    r.upgrade("v5")
+    r.up()
+    (r.t / "ubi/log/0-logs/g2425g/updates").open("a").write("trying=A v6\n")
+    switch(r, False)
+    r.healthy()
+    old, run = slot_a(r), r.says("running", "kind")
+    rc, out = r.check("v7")
+    x.eq("slot A is broken: refused", (run, rc), ("B broken", 74))
+    x.has("slot A is broken: and why", out, "updates into slot A are switched off")
+    r.upgrade("v7")
+    x.eq("nothing was written", (r.up(), slot_a(r) == old), ("v5", True))
 
 
 def t_big(x):

@@ -21,6 +21,18 @@ format of issue #67, needs its own run by somebody who owns one. Until then
 `g2425g-slots` never offers slot A there (`why=untested`, function `tested`). In such a
 run, test 3 needs one more line in `/tmp/g2425g-update`: `untested=yes`.
 
+**Switched off in releases.** Until the tests below have passed, no update writes
+into slot A: `g2425g-slots status` says `count_min=0` and `why=off`, the web UI has no
+setting "Stock firmware", and every update goes over slot B. For these tests switch it
+on first, and off again at the end:
+
+```sh
+ssh $R 'uci set system.@system[0].slot_a=1; uci commit system; rm -f /tmp/g2425g-slots; g2425g-slots status'
+ssh $R 'uci delete system.@system[0].slot_a; uci commit system; rm -f /tmp/g2425g-slots; g2425g-slots status'
+```
+
+It is one of the settings: updates and backups keep it, a factory reset takes it out.
+
 ## Before the first test
 
 On the PC. `R` is the router, `OLD` the release it runs, `NEW` and `NEW2` two newer
@@ -212,7 +224,8 @@ The steps of the install guide, "Your own copy of the stock firmware", with
 
 ## 9. Then
 
-A pre-release, and some days on the owner's router, before any router is offered it.
+A pre-release, and some days on the owner's router. Then `slot_a_on` can go, and
+routers are offered it.
 
 ## If nothing starts any more
 
