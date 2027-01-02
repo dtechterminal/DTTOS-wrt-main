@@ -108,6 +108,23 @@ wlan; eq "button never opens an open network" "$(val default_radio0 disabled)-$(
 mv "$T/x" "$T/root/dev/mtd12"; echo 'mtd12: 00040000 00020000 "ri"' >"$T/root/proc/mtd"
 ri ALCL '\001\043\253\315'
 
+# another router: its label.sh names the place (here the MAC base at 10, the
+# LAN 7 above it, and the serial as text at 80)
+other() { # serial text
+	{ head -c 10 /dev/zero; printf '\002\000\136\000\253\377'; head -c 64 /dev/zero; printf "$1"; head -c 164 /dev/zero; } >"$T/root/dev/mtd1"
+}
+mkdir -p "$T/root/lib/g2425g"; echo 'mtd1: 00040000 00020000 "dzs"' >>"$T/root/proc/mtd"
+printf "%s\n" WIFI_RI_PART=dzs "WIFI_RI_VENDOR='80 4'" "WIFI_RI_SERIAL='84 8'" "WIFI_RI_MAC='10 6'" WIFI_RI_MAC_ADD=7 >"$T/root/lib/g2425g/label.sh"
+at() { (. "$F/lib/g2425g/wifi.sh"; "$@"); }
+other ABCD0123CDEF
+eq "label.sh: serial" "$(at wifi_label_serial)" ABCD0123CDEF
+eq "label.sh: name, with a carry" "$(at wifi_default_name)" DTTOS-AC06
+for bad in 'ABCD0123CDE\377' 'ABCD0123 DEF' 'ABCD\0\0\0\0\0\0\0\0' '\377\377\377\3770123CDEF'; do
+	other "$bad"; fresh; at wifi_apply_defaults
+	eq "label.sh: bad serial $bad: WiFi stays off" "$?-$(val default_radio0 disabled)" 1-1
+done
+rm -r "$T/root/lib"
+
 # the owner's networks are left alone
 fresh; uci set wireless.default_radio0.ssid=Home; uci set wireless.default_radio0.encryption=psk2; uci set wireless.default_radio0.key=ownersecret
 wifi_apply_defaults
