@@ -427,6 +427,9 @@ Found while reading the driver for 7.2b and with its test, all with the made-up 
 - 332: a hash request was touched after its owner could have freed it.
 - 333: authenc with an authentication key of more than 64 bytes made wrong tags. IPsec's keys are shorter.
 
+For a router there is `tools/test/eip93/big`: the engine encrypts up to 4 MiB at once, software decrypts, every
+byte is compared. Without 330 it reports wrong bytes from 1 MiB on.
+
 ### 7.3 Speed (tcrypt, `sec=1`, AES-128, 8 requests in flight, MB/s, encrypt)
 
 | size | cbc(aes) CPU | cbc(aes-eip93) | cbc eip93 raw¹ | ctr eip93 raw¹ (CPU 9.5-13.9) | 3DES-CBC CPU | 3DES eip93 | authenc sha1+aes CPU | authenc eip93 | authenc sha256+aes CPU | authenc eip93 |
