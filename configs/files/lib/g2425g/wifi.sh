@@ -11,12 +11,20 @@
 # Only OpenWrt's own untouched default network is ever renamed: disabled, open
 # and called "OpenWrt". The owner's networks are not touched.
 #
-# Test hook (host only): WIFI_ROOT is put before /proc and /dev.
+# Another router keeps these in another place: its /lib/g2425g/label.sh (from
+# the child repository's device/files) sets the WIFI_RI_* below.
+#
+# Test hook (host only): WIFI_ROOT is put before /proc, /dev and /lib.
 
 # "ri" fields: offset and length (also in cwmp-dm.uc and ims-identity.uc)
+WIFI_RI_PART=ri
 WIFI_RI_VENDOR='2 4'
+# 4 bytes, or the 8 hex digits as text
 WIFI_RI_SERIAL='88 4'
 WIFI_RI_MAC='62 6'
+# the LAN MAC is this much above the one in the record
+WIFI_RI_MAC_ADD=0
+[ ! -r "${WIFI_ROOT:-}/lib/g2425g/label.sh" ] || . "${WIFI_ROOT:-}/lib/g2425g/label.sh"
 # set in /etc/config/system on routers that started with WiFi on by default
 WIFI_NEW='system.@system[0].g2425g_wifi'
 
@@ -25,7 +33,7 @@ wifi_log() { logger -t wifi "$*"; }
 # the factory record's device
 wifi_ri_dev() {
 	local n
-	n=$(sed -n 's/^mtd\([0-9]*\): [0-9a-f]* [0-9a-f]* "ri"$/\1/p' "${WIFI_ROOT:-}/proc/mtd" 2>/dev/null)
+	n=$(sed -n 's/^mtd\([0-9]*\): [0-9a-f]* [0-9a-f]* "'"$WIFI_RI_PART"'"$/\1/p' "${WIFI_ROOT:-}/proc/mtd" 2>/dev/null)
 	case $n in ''|*[!0-9]*) return 1 ;; esac
 	echo "${WIFI_ROOT:-}/dev/mtd$n"
 }
@@ -42,6 +50,11 @@ wifi_label_serial() {
 	local vendor serial
 	vendor=$(wifi_ri $WIFI_RI_VENDOR) || return 1
 	serial=$(wifi_ri $WIFI_RI_SERIAL) || return 1
+	case $WIFI_RI_SERIAL in
+	*' 8')
+		echo "$serial" | grep -Eqx '(3[0-9]|4[1-6]){8}' || return 1
+		serial=$(dd if="$(wifi_ri_dev)" bs=1 skip="${WIFI_RI_SERIAL% *}" count=8 2>/dev/null) ;;
+	esac
 	case $serial in ????????) ;; *) return 1 ;; esac
 	case $serial in 00000000|FFFFFFFF) return 1 ;; esac
 	# four letters or digits
@@ -52,7 +65,10 @@ wifi_label_serial() {
 wifi_default_name() {
 	local mac
 	mac=$(wifi_ri $WIFI_RI_MAC)
-	case $mac in ????????????) echo "DTTOS-${mac#????????}" ;; *) echo DTTOS ;; esac
+	case $mac in
+	????????????) printf 'DTTOS-%04X\n' $(((0x${mac#????????} + WIFI_RI_MAC_ADD) & 0xffff)) ;;
+	*) echo DTTOS ;;
+	esac
 }
 
 wifi_sections() { # $1: wifi-device or wifi-iface

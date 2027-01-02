@@ -101,10 +101,13 @@ slot 1 B; eq "kept" "$(get wait)" 0
 slot 0 A; eq "kept, in slot A" "$(get wait)" 0
 echo '{"available":false}' >"$T/slot"; eq "no second firmware" "$(get wait)" 0
 # the image with a key: no DHCP, no WiFi, on purpose
-fresh; mkdir -p "$R/rom/etc/uci-defaults"; : >"$R/rom/etc/uci-defaults/99-g2425g-slotb-test"
+fresh; mkdir -p "$R/rom/etc/uci-defaults"; cp "$F/etc/uci-defaults/99-g2425g-slotb-test" "$R/rom/etc/uci-defaults/"
 echo 'g2425g_flavour() { echo dev; }' >"$R/lib/g2425g/flavour.sh"; echo 'wifi_label_serial() { echo ALCL0123ABCD; }' >"$R/lib/g2425g/wifi.sh"
 eq "image with a key" "$(get dhcp)-$(get wifi)" 0-0
 echo 'g2425g_flavour() { echo release; }' >"$R/lib/g2425g/flavour.sh"; eq "same router, release image" "$(get dhcp)-$(get wifi)" 1-1
+/bin/rm "$R/rom/etc/uci-defaults/"*; echo '# no wifi_apply_defaults here' >"$R/rom/etc/uci-defaults/99-other"
+eq "another router whose WiFi starts off" "$(get dhcp)-$(get wifi)" 1-0
+echo '	wifi_apply_defaults' >"$R/rom/etc/uci-defaults/99-other"; eq "another router whose WiFi starts on" "$(get dhcp)-$(get wifi)" 1-1
 
 # erase and run
 fresh; reset erase test; eq "erase" "$?-$(left)-$(did)" "0-0-factoryreset -y,"

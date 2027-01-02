@@ -67,7 +67,8 @@ is_dev() {
 # label's serial number (wifi.sh)
 wifi_on() {
 	[ -z "$(jsonfilter -i "$R/etc/board.json" -e '@.wlan.defaults.ssids.*.key' 2>/dev/null)" ] || return 0
-	[ -e "$R/rom/etc/uci-defaults/99-g2425g-slotb-test" ] && ! is_dev || return 1
+	# a first-start script of this image switches WiFi on
+	grep -qs '^[^#]*wifi_apply_defaults' "$R"/rom/etc/uci-defaults/* && ! is_dev || return 1
 	. "$R/lib/g2425g/wifi.sh"
 	[ -n "$(wifi_label_serial)" ]
 }
