@@ -47,10 +47,12 @@ if [ -n "$ip" ]; then
 	done
 fi
 
-# releases are made by the parent's workflows, at its main
+# releases are made by the parent's workflows, at its main. Offering one to
+# routers is optional: a router with test builds only has no such job
 w=.github/workflows/release.yml
 if [ -f "$w" ]; then
 	for u in build-child promote-child; do
+		[ "$u" = build-child ] || grep -q 'promote' "$w" || continue
 		grep -qxE " *uses: dtechterminal/DTTOS-wrt-main/\.github/workflows/$u\.yml@main" "$w" || no "$w does not call the parent's $u.yml@main"
 	done
 fi

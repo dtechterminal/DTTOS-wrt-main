@@ -7,13 +7,15 @@
 #
 # The child holds device/ (ci/build.sh DEVICE_DIR), parent.lock (the parent
 # commit its last release was built from) and, if it likes, device/release.md
-# (text for the top of every release), notes/releases/<tag>.md (what is new,
-# by hand) and a README with ci/build.sh readme's one-liner markers: that gets
+# (text for the top of every release; @TAG@ in it becomes the release's tag),
+# notes/releases/<tag>.md (what is new, by hand) and a README with ci/build.sh readme's one-liner markers: that gets
 # a pull request after each release (the caller grants pull-requests: write).
 #
 #   plan     take the newest parent commit whose tests passed. A parent
 #            change, a daily check: build only when it changes the firmware.
-#            A change in the child, or a run by hand: always build
+#            A change in the child, or a run by hand: always build.
+#            with: { parent: lock }: the commit in the child's parent.lock on
+#            main instead, for a router whose parent a person moves
 #   build    the image (build-image.yml); no write token
 #   publish  commit the new parent.lock, tag it, and publish a PRE-RELEASE.
 #            Where main takes only pull requests, the commit is on the tag
@@ -25,6 +27,10 @@ name: build-child
 
 on:
   workflow_call:
+    inputs:
+      parent:   # newest, or lock (see plan)
+        type: string
+        default: newest
 
 env:
   PARENT: dtechterminal/DTTOS-wrt-main
@@ -63,11 +69,20 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
           REF: ${{ github.ref }}
+          WHICH: ${{ inputs.parent }}
         run: |
           [ "$REF" = refs/heads/main ] || { echo "::error::releases are built from main, not $REF"; exit 1; }
-          new=$(gh run list --repo "$PARENT" --workflow test.yml --branch main --event push \
-            --status success --limit 1 --json headSha --jq '.[0].headSha // empty')
-          printf '%s' "$new" | grep -Eqx '[0-9a-f]{40}' || { echo "::error::no tested commit on the parent's main"; exit 1; }
+          case "$WHICH" in
+          newest)
+            new=$(gh run list --repo "$PARENT" --workflow test.yml --branch main --event push \
+              --status success --limit 1 --json headSha --jq '.[0].headSha // empty')
+            none="no tested commit on the parent's main" ;;
+          lock)
+            new=$(head -1 child/parent.lock)
+            none="no commit in parent.lock" ;;
+          *) echo "::error::parent is newest or lock, not $WHICH"; exit 1 ;;
+          esac
+          printf '%s' "$new" | grep -Eqx '[0-9a-f]{40}' || { echo "::error::$none"; exit 1; }
           git -C parent merge-base --is-ancestor "$new" origin/main || { echo "::error::$new is not on the parent's main"; exit 1; }
           # the newest release says what it was built from; main's copy can
           # be older (a protected main), or newer (the first release)
@@ -76,7 +91,7 @@ jobs:
           lock=$(git -C child show "refs/tags/${last:-none}:parent.lock" 2>/dev/null | grep -Eox '[0-9a-f]{40}' || true)
           if [ -n "$lock" ] && { [ -z "$old" ] || git -C parent merge-base --is-ancestor "$old" "$lock"; }; then old=$lock; fi
           # never go back to an older parent (a rerun of its tests)
-          if [ -n "$old" ] && git -C parent merge-base --is-ancestor "$new" "$old"; then new=$old; fi
+          if [ "$WHICH" = newest ] && [ -n "$old" ] && git -C parent merge-base --is-ancestor "$new" "$old"; then new=$old; fi
           build=yes
           case "$EVENT" in
           repository_dispatch|schedule)
@@ -135,7 +150,7 @@ jobs:
         run: |
           prev=$(git tag --sort=-v:refname --list 'v[0-9]*' | head -1)
           {
-            if [ -f device/release.md ]; then cat device/release.md; echo; fi
+            if [ -f device/release.md ]; then sed "s/@TAG@/$TAG/g" device/release.md; echo; fi
             cat dist/release-notes.md
             own=$(git log --no-merges --format='- %s' ${prev:+"$prev.."}HEAD -- device | sed 's/[<>]/\\&/g')
             if [ -n "$own" ]; then printf '### Only on this router\n\n%s\n\n' "$own"; fi
