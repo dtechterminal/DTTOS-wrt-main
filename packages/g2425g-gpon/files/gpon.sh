@@ -8,9 +8,11 @@
 # kernel sources.
 
 # where the drivers publish their status (<dir>/<device>/status): the
-# receive-only and the transmit-capable optics driver, the receive-only
-# GPON MAC monitor and the ONU driver
+# receive-only optics driver for the UX3320 and the one for other chips
+# (bosa-rx, untested on real units), the transmit-capable optics driver, the
+# receive-only GPON MAC monitor and the ONU driver
 GPON_UX_RX=/sys/bus/i2c/drivers/ux3320b1
+GPON_BOSA_RX=/sys/bus/i2c/drivers/bosa-rx
 GPON_UX_ONU=/sys/bus/i2c/drivers/ux3320-onu
 GPON_RXMON=/sys/bus/platform/drivers/gpon-rxmon
 GPON_ONU=/sys/bus/platform/drivers/gpon-onu
@@ -24,8 +26,9 @@ GPON_NETDEV=pon0
 
 # the kernel modules, as src/Kbuild names them, in load order; unloaded
 # in reverse. The receive-only stack, then the transmit-capable one that
-# replaces all of it but the I2C master and the optical frontend.
-GPON_RX_MODULES="i2c-en7528-sif optical_frontend ux3320 phy-airoha-xpon phy-airoha-xpon-en7528 gpon-rxmon"
+# replaces all of it but the I2C master and the optical frontend. bosa-rx is
+# loaded in place of ux3320, and only where that one found another chip.
+GPON_RX_MODULES="i2c-en7528-sif optical_frontend ux3320 bosa-rx phy-airoha-xpon phy-airoha-xpon-en7528 gpon-rxmon"
 GPON_ONU_MODULES="ux3320-onu phy-airoha-xpon-onu phy-airoha-xpon-en7528-onu gpon-onu"
 
 # the transmit-capable optics: the module, its options, and the line of its

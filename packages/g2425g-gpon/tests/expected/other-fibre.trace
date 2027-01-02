@@ -1,0 +1,36 @@
+== trace
+devmem 0x1fbf0220 32
+devmem 0x1fbf0214 32
+devmem 0x1fbf0204 32
+gpon-step: insmod i2c-en7528-sif 
+insmod i2c-en7528-sif 
+gpon-step: insmod optical_frontend 
+insmod optical_frontend 
+gpon-step: insmod ux3320 
+insmod ux3320 
+gpon-step: laser-off check
+gpon-step: no UX3320: looking for another optics chip
+rmmod ux3320
+gpon-step: insmod bosa-rx 
+insmod bosa-rx 
+devmem 0x1fbf0220 32
+devmem 0x1fbf0214 32
+devmem 0x1fbf0204 32
+devmem 0x1fbf0220 32
+devmem 0x1fbf0214 32
+devmem 0x1fbf0204 32
+gpon-step: insmod i2c-en7528-sif 
+gpon-step: insmod optical_frontend 
+gpon-step: laser-off check
+devmem 0x1fbf0220 32
+devmem 0x1fbf0214 32
+devmem 0x1fbf0204 32
+gpon-step: insmod phy-airoha-xpon 
+insmod phy-airoha-xpon 
+gpon-step: insmod phy-airoha-xpon-en7528 
+insmod phy-airoha-xpon-en7528 
+gpon-step: insmod gpon-rxmon mac=1
+insmod gpon-rxmon mac=1
+logger -t g2425g-fibre optics chip GN25L98: receive-only and untested, the laser is held off. The fibre link can't work yet
+== output
+== exit 0

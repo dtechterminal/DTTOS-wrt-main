@@ -10,6 +10,8 @@
 //                                                          //  reads 0 while the chip is unconfigured)
 //                     optics_soft: true | false | null,    // A2 0x6e bit 6, soft TX disable
 //                     optics_tx_enabled: true | false | null }, // neither bit set
+//     optics:       { chip, tested, level, id_raw } | null,  // an optics chip other than the
+//                   // UX3320 (bosa-rx): level none | readings | receive, never transmit
 //     loaded:       { i2c, optics, phy, mac },              // booleans
 //     drivers:      { ux3320: "0.1-rx" | null (none, or other optics),
 //                     "gpon-rxmon": "0.1-rx" | null },
@@ -47,12 +49,13 @@
 //     fibre_service: bool,           // the g2425g-fibre service is installed
 //     service:      { phase, last } | null  // g2425g-fibre: phase is one of
 //                   // starting | registering | up | no-signal | no-rxinit |
+//                   // rx-only (another optics chip than the UX3320) |
 //                   // halted (written by g2425g-fibre.sh), last its message
 //   }
 // With gpon-onu bound, build is "onu-tx", laser and onu_state come from it
 // (O1..O7) and "upstream" is null: upstream bursts are expected there.
 //
-// Only reads files: the status files of the ux3320 and gpon-rxmon drivers,
+// Only reads files: the status files of the optics and gpon-rxmon drivers,
 // /proc/modules and /sys/kernel/debug/gpio. No register, I2C or GPIO
 // access, and no per-unit identity (serial, password, calibration, PON-ID).
 // The driver paths, module names, TX_DISABLE GPIO and netdev come from the
@@ -169,7 +172,8 @@ const methods = {
 			const g = facts();
 			const st = (dir) => dir ? kv(`${dir}/*/status`) : null;
 			const mods = readfile('/proc/modules') ?? '';
-			const ux = st(g.GPON_UX_RX) ?? st(g.GPON_UX_ONU);
+			const other = st(g.GPON_BOSA_RX);
+			const ux = st(g.GPON_UX_RX) ?? other ?? st(g.GPON_UX_ONU);
 			const rx = st(g.GPON_RXMON);
 			const onu = st(g.GPON_ONU);
 			const modules = {};
@@ -188,9 +192,10 @@ const methods = {
 					optics_soft: ux ? bool(ux.soft_tx_disable) : null,
 					optics_tx_enabled: ux ? bool(ux.tx_enabled) : null
 				},
+				optics: other ? { chip: other.chip, tested: other.tested == '1', level: other.level, id_raw: other.id_raw } : null,
 				loaded: {
 					i2c: loaded(mods, 'i2c_en7528_sif'),
-					optics: loaded(mods, 'ux3320') || loaded(mods, replace(g.GPON_ONU_OPTICS ?? 'ux3320_onu', /-/g, '_')),
+					optics: loaded(mods, 'ux3320') || loaded(mods, 'bosa_rx') || loaded(mods, replace(g.GPON_ONU_OPTICS ?? 'ux3320_onu', /-/g, '_')),
 					phy: loaded(mods, 'phy_airoha_xpon_en7528') || loaded(mods, 'phy_airoha_xpon_en7528_onu'),
 					mac: !!(rx && rx.mac_state != 'off')
 				},

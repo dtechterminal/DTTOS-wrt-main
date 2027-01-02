@@ -1,0 +1,25 @@
+== trace
+devmem 0x1fbf0220 32
+devmem 0x1fbf0214 32
+devmem 0x1fbf0204 32
+gpon-step: insmod i2c-en7528-sif 
+insmod i2c-en7528-sif 
+gpon-step: insmod optical_frontend 
+insmod optical_frontend 
+gpon-step: insmod ux3320 
+insmod ux3320 
+gpon-step: laser-off check
+gpon-step: no UX3320: looking for another optics chip
+rmmod ux3320
+gpon-step: insmod bosa-rx 
+insmod bosa-rx 
+devmem 0x1fbf0220 32
+devmem 0x1fbf0214 32
+devmem 0x1fbf0204 32
+gpon-step: insmod i2c-en7528-sif 
+gpon-step: insmod optical_frontend 
+gpon-step: laser-off check
+gpon-step: failed: optics chip unknown: no driver for it, the laser stays held off
+logger -t g2425g-fibre optics chip unknown: this firmware has no fibre driver for it; the laser is held off. Please send us the line id_raw of 'g2425g-gpon status'
+== output
+== exit 0

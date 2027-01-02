@@ -1,0 +1,21 @@
+== trace
+gpon-step: rmmod gpon_rxmon
+rmmod gpon_rxmon
+gpon-step: rmmod phy_airoha_xpon_en7528
+rmmod phy_airoha_xpon_en7528
+gpon-step: rmmod phy_airoha_xpon
+rmmod phy_airoha_xpon
+gpon-step: rmmod bosa_rx
+rmmod bosa_rx
+gpon-step: rmmod optical_frontend
+rmmod optical_frontend
+gpon-step: rmmod i2c_en7528_sif
+rmmod i2c_en7528_sif
+devmem 0x1fbf0220 32
+devmem 0x1fbf0214 32
+devmem 0x1fbf0204 32
+== output
+GPIO21 TX_DISABLE: output, driven high (laser off)
+ gpio-21  (                    |tx-disable          ) out hi
+UX3320 not loaded: chip-side check unavailable
+== exit 0

@@ -709,7 +709,7 @@ check_device_rootfs() {
 		[ "$p" != etc/rc.local ] || continue
 		! grep -qxF -- "$p" <<<"$list" || die "the image has /$p ($DEVICE files.drop)"
 	done <"$DEVICE_DIR/files.drop"
-	p=${DROP_FILES:-'/(gpon-onu|gpon-rxmon|ux3320[a-z-]*|en7571[a-z-]*|phy-airoha-xpon[a-z0-9-]*|optical[-_]frontend|i2c-en7528-sif|en75xx[a-z0-9_-]*|drv_tapi_dxs|slic-dxs[a-z0-9-]*)\.ko$|^usr/s?bin/(asterisk|omcid)$'}
+	p=${DROP_FILES:-'/(gpon-onu|gpon-rxmon|ux3320[a-z-]*|bosa-rx[a-z-]*|en7571[a-z-]*|phy-airoha-xpon[a-z0-9-]*|optical[-_]frontend|i2c-en7528-sif|en75xx[a-z0-9_-]*|drv_tapi_dxs|slic-dxs[a-z0-9-]*)\.ko$|^usr/s?bin/(asterisk|omcid)$'}
 	! grep -E "^usr/sbin/g2425g-(bootflag|kernelwrite|slots)$|$p" <<<"$list" ||
 		die "the image has a part that $DEVICE must not have (above)"
 	# base-files is not rebuilt for a new CONFIG_TARGET_PREINIT_IP alone

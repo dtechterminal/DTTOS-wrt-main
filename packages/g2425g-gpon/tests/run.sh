@@ -24,6 +24,15 @@ ${CC:-cc} -std=gnu11 -O1 -g -Wall -Wextra -Werror -Wno-unused-parameter -Wno-unu
 	-fsanitize=address,undefined -fno-sanitize-recover=undefined -pthread \
 	-I"$tmp/inc" -I"$here" -I"$src/include" -o "$tmp/test-en7523" "$here/test_en7523.c"
 "$tmp/test-en7523" "$here"
+# the optics drivers against made-up chips
+for f in "$here/test_optics.c" "$src/bosa-rx-semtech.c" "$src/ux3320.c"; do
+	${CC:-cc} -std=gnu11 -O1 -g -Wall -Wextra -Werror -Wno-unused-parameter -Wno-unused-variable \
+		-Wno-sign-compare -Wno-missing-field-initializers -Wno-format -Wno-pointer-sign \
+		-fsanitize=address,undefined -fno-sanitize-recover=undefined \
+		-I"$tmp/inc" -I"$here" -I"$src" -I"$src/include" -c -o "$tmp/$(basename "$f" .c).o" "$f"
+done
+${CC:-cc} -fsanitize=address,undefined -o "$tmp/test-optics" "$tmp/test_optics.o" "$tmp/bosa-rx-semtech.o" "$tmp/ux3320.o"
+ASAN_OPTIONS=detect_leaks=0 "$tmp/test-optics"
 # recorded with the sources from before the EN7523 came, with the MAC and without
 for t in rx phy; do
 	a=--en7528

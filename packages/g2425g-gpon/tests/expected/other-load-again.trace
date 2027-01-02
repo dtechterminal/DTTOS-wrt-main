@@ -1,0 +1,21 @@
+== trace
+devmem 0x1fbf0220 32
+devmem 0x1fbf0214 32
+devmem 0x1fbf0204 32
+gpon-step: insmod i2c-en7528-sif 
+gpon-step: insmod optical_frontend 
+gpon-step: laser-off check
+devmem 0x1fbf0220 32
+devmem 0x1fbf0214 32
+devmem 0x1fbf0204 32
+gpon-step: insmod phy-airoha-xpon 
+gpon-step: insmod phy-airoha-xpon-en7528 
+rmmod gpon-rxmon
+gpon-step: insmod gpon-rxmon mac=1
+insmod gpon-rxmon mac=1
+== output
+GPIO21 TX_DISABLE: output, driven high (laser off)
+ gpio-21  (                    |tx-disable          ) out hi
+GN25L98 sees TX_DISABLE asserted (A2 0x6e bit 7)
+GN25L98 soft TX disable on (A2 0x6e bit 6)
+== exit 0
