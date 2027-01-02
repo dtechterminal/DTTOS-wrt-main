@@ -92,6 +92,10 @@ fresh; expect_pass "unchanged tree"
 [ "$(RELEASE=test "$tmp/t/ci/build.sh" base)" = "$(sed -n 's/^OPENWRT_BASE=//p' "$TOP/ci/build.sh")" ] &&
 	ok "base prints OPENWRT_BASE" || { echo "base: wrong output" >"$tmp/out"; bad "base prints OPENWRT_BASE"; }
 
+# a patch without its diff line applies, but prepare then refuses its own tree
+fresh; f=$(ls "$tmp"/t/openwrt-patches/*.patch | tail -1); sed -i '0,/^diff --git /{/^diff --git /d}' "$f"
+expect_fail "a kernel patch without its diff line" "$(basename "$f"): no \"diff --git\" line"
+
 fresh; echo "export const SLOT_ORDER = '/tmp/g2425g-update';" >>"$tmp/t/update.uc"; expect_pass "the updater's note for the slots"
 fresh; echo "export const SLOT_ORDER = '/tmp/g2425g-order';" >>"$tmp/t/update.uc"; expect_fail "the updater writes another note" 'is not the ORDER of g2425g-slots'
 
@@ -350,10 +354,16 @@ else bad "dev prepare with authorized_keys (wrong error)"; fi
 # autoconf (host tool) takes a RELEASE from its environment as its version
 fresh; rm -rf -- "$ow"; mkdir -p "$ow"; : >"$ow/.config"
 printf 'download tools/install toolchain/install:\n\t@echo "make sees [$$RELEASE]"\n.PHONY: download tools/install toolchain/install\n' >"$ow/Makefile"
+printf '#!/bin/sh\n' >"$tmp/t/ci/kernel-asks.sh"; chmod +x "$tmp/t/ci/kernel-asks.sh"	# (test: tools/test/kernel-asks)
 if run env RELEASE=dev-0123456789 OPENWRT_DIR="$ow" "$tmp/t/ci/build.sh" toolchain &&
 	grep -qF 'make sees []' "$tmp/out" && ! grep -qF 'make sees [dev' "$tmp/out"; then
 	ok "the release name stays out of the build's environment"
 else bad "the release name stays out of the build's environment"; fi
+# a kernel that would ask stops the build before the toolchain, not after it
+printf '#!/bin/sh\necho CONFIG_X=n; exit 1\n' >"$tmp/t/ci/kernel-asks.sh"
+if run env RELEASE=test OPENWRT_DIR="$ow" "$tmp/t/ci/build.sh" toolchain; then bad "an open kernel option (the build went on)"
+elif grep -q '^CONFIG_X=n' "$tmp/out" && [ "$(grep -c 'make sees' "$tmp/out")" = 1 ]; then ok "an open kernel option stops the build before the toolchain"
+else bad "an open kernel option (wrong error)"; fi
 
 # --- check stage (check_image) on fixture images ---
 if command -v mksquashfs >/dev/null && command -v unsquashfs >/dev/null; then
