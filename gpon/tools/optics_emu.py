@@ -14,8 +14,8 @@ as data; neither it nor anything of it belongs in the repository.
   optics_emu.py m02181c bosa_m02181c.ko test-optics
 
 The MACOM chips have no record: what counts there is that neither driver writes
-a setting. Their access code is taken from the stock module's own writes, given
-to our driver as its option, and never printed.
+a setting. Their access code is taken from the stock module's own writes and
+must be the one our driver sends.
 """
 import os
 import random

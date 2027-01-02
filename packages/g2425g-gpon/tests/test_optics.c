@@ -7,7 +7,7 @@
  *
  *   test-optics                    run
  *   test-optics --writes CHIP ADDR CODE   every write to a MACOM chip that wants
- *                                  the access code CODE
+ *                                  the access code CODE (the stock driver's)
  *   test-optics --image CHIP FILE  the chip's pages after the set-up with the
  *                                  record in FILE, as hex (gpon/tools/optics_emu.py)
  */
@@ -26,7 +26,7 @@ static bool stuck_soft, keep_key, no_answer;
 static int fail_at, n_write, n_xfer;	/* the n-th transfer fails */
 static int sick_bias;			/* bias reading, 2 uA units */
 static struct { u8 bank, reg, val; } log_[8192];
-/* a MACOM chip: its address, what it refuses without its code (made up here) */
+/* a MACOM chip: its address, what it refuses without its code */
 static u16 chip_at;
 static bool lock_banks, lock_soft;
 static u8 chip_code[4], code_in[4];
@@ -214,11 +214,10 @@ static void fresh(enum model m, bool warm)
 	fail_at = n_xfer = n_write = warned = sick_bias = 0;
 	fe_ops = NULL;
 	chip = NULL;
-	code = NULL;
 	chip_at = 0x51;
 	lock_banks = lock_soft = false;
 	memset(code_in, 0, sizeof(code_in));
-	memcpy(chip_code, "\xa1\xb2\xc3\xd4", sizeof(chip_code));
+	memcpy(chip_code, macom_code, sizeof(chip_code));
 	startup_key = false;
 	all_log[0] = 0;
 	model = m;
@@ -350,7 +349,7 @@ static void no_light(const char *what, bool key_allowed)
 			continue;
 		if (is_macom())		/* nothing above 0x7f: bank 4 and 0x82 take commands */
 			bad = !(r == 0x6e && v == 0x40) &&
-			      !(key_allowed && r >= 0x7b && r <= 0x7e && v == chip_code[r - 0x7b]);
+			      !(key_allowed && r >= 0x7b && r <= 0x7e && v == macom_code[r - 0x7b]);
 		else if (r < 0x80)
 			bad = r != 0x6e || v != 0x40;
 		else if (b == 4 || b == 5)
@@ -623,10 +622,9 @@ static void test_macom(enum model m, const char *name, const char *mark)
 	u8 settings = m == M02180 ? 2 : 0x80;
 	int i, k, total;
 
-	/* open: named, held off and read; the code stays out even when it is given */
-	for (i = 0; i < 4; i++) {
+	/* open: named, held off and read; it needs no code, so it gets none */
+	for (i = 0; i < 2; i++) {
 		fresh(m, i & 1);
-		code = i & 2 ? "a1b2c3d4" : NULL;
 		memcpy(before, bank, sizeof(bank));
 		ok(probe() == 0, "%s probes: %s", name, all_log);
 		no_light(name, false);
@@ -673,15 +671,19 @@ static void test_macom(enum model m, const char *name, const char *mark)
 	/* the address register says something else: not taken */
 	fresh(m, false);
 	bank[settings][0x40] = 0x27;
-	code = "a1b2c3d4";
 	ok(probe() == 0 && !strcmp(stat("chip"), "unknown") && pages_only(), "%s: one sign is not enough", name);
 
 	/* settings locked: nothing tells that it is ours, so no code */
 	fresh(m, false);
 	lock_banks = true;
-	code = "a1b2c3d4";
 	ok(probe() == 0 && !strcmp(stat("chip"), "unknown") && pages_only(), "%s locked, no hint", name);
-	for (i = 0; i < 16; i++) {	/* hint: mark or option; code: none, right, wrong; 0x4f */
+	fresh(m, false);	/* nor at the second address, which others may have */
+	lock_banks = true;
+	chip_at = 0x4f;
+	bank[settings][0x40]--;
+	probe();
+	ok(pages_only() && !fe_ops, "%s locked at 0x4f, no hint: page only", name);
+	for (i = 0; i < 16; i++) {	/* hint: mark or option; our code fits or not; 0x4f */
 		bool by_mark = i & 1, right = i & 2, at4f = i & 4, soft = i & 8;
 
 		fresh(m, false);
@@ -695,41 +697,27 @@ static void test_macom(enum model m, const char *name, const char *mark)
 			memcpy(flash + sizeof(flash) - strlen(mark), mark, strlen(mark));
 		else
 			chip = (char *)name;
-		code = right ? "a1b2c3d4" : NULL;
+		if (!right)
+			memcpy(chip_code, "\1\2\3\4", 4);
 		ok(probe() == 0, "%s locked (%d): %s", name, i, all_log);
-		no_light("locked", right);
+		no_light("locked", true);
 		is("locked", "chip", name);
 		is("locked", "identified_by", by_mark ? "factory-mark" : "option");
-		is("locked", "code_sent", right ? "1" : "0");
+		is("locked", "code_sent", "1");
 		is("locked", "level", !right ? "none" : at4f ? "readings" : "receive");
 		ok(!!fe_ops == (right && !at4f), "%s locked (%d): frontend", name, i);
-		ok(!strstr(all_log, "a1b2"), "the code is not in the log");
 	}
-	/* named, but without the code it takes no soft TX disable */
+	/* named, but without its code it takes no soft TX disable */
 	for (i = 0; i < 2; i++) {
 		fresh(m, true);
 		lock_soft = true;
-		code = i ? "a1b2c3d4" : NULL;
+		if (!i)
+			memcpy(chip_code, "\1\2\3\4", 4);
 		ok(probe() == 0, "%s: soft TX disable locked", name);
-		no_light("soft locked", i);
+		no_light("soft locked", true);
 		is("soft locked", "chip", name);
 		is("soft locked", "level", i ? "receive" : "none");
-		is("soft locked", "code_sent", i ? "1" : "0");
-	}
-	/* another code: still held by the board's line, no driver beyond the name */
-	fresh(m, true);
-	lock_soft = true;
-	memcpy(chip_code, "\1\2\3\4", 4);
-	code = "a1b2c3d4";
-	ok(probe() == 0 && !strcmp(stat("level"), "none"), "%s: wrong code", name);
-	for (i = 0; i < 3; i++) {
-		static const char *const bad[] = { "", "a1b2c3", "a1b2c3dg" };
-
-		fresh(m, true);
-		lock_soft = true;
-		code = (char *)bad[i];
-		ok(probe() == -EINVAL, "%s: no code: '%s'", name, bad[i]);
-		no_light("no code", false);
+		is("soft locked", "code_sent", "1");
 	}
 
 	/* laser current although held off, a switch that does not hold */
@@ -745,7 +733,6 @@ static void test_macom(enum model m, const char *name, const char *mark)
 	for (i = 0; i < 3; i++) {
 		fresh(m, false);
 		bank[2][0x51] = 0xc2;
-		code = "a1b2c3d4";
 		if (i == 1)
 			memcpy(flash + 700, mark, strlen(mark));
 		if (i == 2)
@@ -762,7 +749,6 @@ static void test_macom(enum model m, const char *name, const char *mark)
 			fresh(m, true);
 			lock_banks = lock_soft = k;
 			chip = (char *)name;
-			code = "a1b2c3d4";
 			fail_at = i;
 			ok(!i == !bosa_rx_driver.probe(&client), "%s: transfer %d fails, probe does not", name, i);
 			no_light("failure", k);
@@ -792,14 +778,13 @@ static void test_macom(enum model m, const char *name, const char *mark)
 	/* the gate itself, every register and value of every page, after the code */
 	fresh(m, false);
 	lock_soft = true;
-	code = "a1b2c3d4";
 	ok(probe() == 0, "%s for the gate", name);
 	for (i = 0; i < 256 * 256 * 6; i++) {
 		static const u8 pages[] = { 0, 2, 4, 0x80, 0x81, 0x82 };
 		struct bosa_rx *b = client.dev.drvdata;
 		u8 reg = i, val = i >> 8;
 		bool may = (reg == 0x6e && val == 0x40) ||
-			   (reg >= 0x7b && reg <= 0x7e && val == chip_code[reg - 0x7b]);
+			   (reg >= 0x7b && reg <= 0x7e && val == macom_code[reg - 0x7b]);
 
 		if (reg == 0x7f)
 			continue;
@@ -818,10 +803,9 @@ static int writes(const char *name, const char *addr, const char *with)
 	chip_at = strtoul(addr, NULL, 0);
 	bank[model == M02180 ? 2 : 0x80][0x40] = chip_at >> 1;
 	lock_banks = lock_soft = true;
-	if (hex2bin(chip_code, with, sizeof(chip_code)))
+	if (sscanf(with, "%2hhx%2hhx%2hhx%2hhx", chip_code, chip_code + 1, chip_code + 2, chip_code + 3) != 4)
 		return 1;
 	chip = (char *)name;
-	code = (char *)with;
 	if (probe() || !strcmp(stat("level"), "none"))
 		return 1;
 	for (i = 0; i < n_write; i++)

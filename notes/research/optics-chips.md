@@ -141,10 +141,11 @@ and bank 0x82 hold reset and "save to the EEPROM".
   0x4f nothing has set the receiver up, so there are readings only. The
   M02181C's driver searches every address; we look at these two.
 - **Access code:** four bytes into 0x7b to 0x7e, the same in both drivers. Stock
-  sends it before it reads the name. Its value is not in this repository. The
-  driver takes it from the option `code=`, and sends it only to a chip that is
-  known as MACOM (its name, the mark in `bosa`, the option `chip=`, or the address
-  0x4f) and that can't be read or held off without it.
+  sends it before it reads the name, the same on every unit. *Read; run.* It opens
+  the settings pages and is no secret of one router, so the driver has it built in
+  (`macom_code`; the owner's decision, 2027-01-02). It goes only to a chip that is
+  known as MACOM (its name, the mark in `bosa`, or the option `chip=`) and that
+  can't be read or held off without it. The address 0x4f alone is not enough.
 - **Soft TX disable:** 0x6e bit 6. *Read* for the M02180 (its driver switches it
   on while it measures the temperature scale). The M02181C's driver never uses
   it. We read it back: a chip that does not take it is named and nothing more.
