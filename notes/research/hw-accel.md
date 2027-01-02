@@ -416,12 +416,13 @@ for callers that must not. Upstream wants the crypto_engine queue for that (Herb
 
 ### 7.2c Large requests and three small faults (2027-01-02, openwrt-patches/0092)
 
-Found while reading the driver for 7.2b and with its test, all with the made-up engine. **Not run on a router yet.**
+Found while reading the driver for 7.2b and with its test, all with the made-up engine. Then run on an
+H660GM-A (below).
 
 - 330: a descriptor's length has 20 bits and the driver did not check. Of 1 MiB + 80 bytes the engine did 80,
   and the request ended without an error. The one user that sends such requests is the network share, when a
   client uses SMB encryption: ksmbd's gcm(aes) takes its ctr(aes) from this driver (up to 4 MiB at once).
-  [I] from the code; to be seen on a router. Shares without encryption never use the engine.
+  [V] on a router, below. Shares without encryption never use the engine.
 - 331: bounce buffers are one piece of memory as long as the request. None free: software now (AES), before
   an error. Bounce buffers of a request that failed were never given back.
 - 332: a hash request was touched after its owner could have freed it.
@@ -429,6 +430,16 @@ Found while reading the driver for 7.2b and with its test, all with the made-up 
 
 For a router there is `tools/test/eip93/big`: the engine encrypts up to 4 MiB at once, software decrypts, every
 byte is compared. Without 330 it reports wrong bytes from 1 MiB on.
+
+On an H660GM-A, driver loaded from memory [V]: 30 of 30 large jobs right (with only 0091, AES-CBC was wrong from
+1 MiB + 80 on), and the self-tests with random data passed. A 20 MiB file to an encrypted share and back over WiFi:
+
+| Driver | File | To the router |
+|---|---|---|
+| 0091 only | **wrong both ways** | 9.7 MB/s |
+| none, CPU alone | right | 7.8 MB/s |
+| 0091 and 0092 | right, twice | 14.4 and 13.7 MB/s |
+| 0091 and 0092, share signed, not encrypted (CPU does the signing) | right | 8.4 MB/s |
 
 ### 7.3 Speed (tcrypt, `sec=1`, AES-128, 8 requests in flight, MB/s, encrypt)
 
